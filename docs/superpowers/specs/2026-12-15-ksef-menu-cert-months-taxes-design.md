@@ -263,7 +263,7 @@ Announcement is at-least-once: a crash between the report and the mark repeats a
 5. **Read-compatibility goldens (P3's rule).** The inherited data-format fixtures (`formats.json` `indexLines`, `stateJson`, `snapshotJson`, and the new shapes) are read-compatibility goldens. They are never edited, and readers must keep reading them. A writer may change only additively, or as an applied decision such as P14; the writer test then changes and states why. Display formats (`amounts`, `notifications`, `reportFile`, view URLs) stay byte-pinned, because the owner's existing reports and links use them.
 6. **Round trips.** For `Settings`, the ledger state and the reminder and announce files, load(save(x)) == x.
 
-**7.3.1 The shapes fixture** holds these keys, values as today's writers produce them for fixed example inputs (NIP `5265877635`, `dataDir` `/Volumes/Dane/KSeF`, no personal data):
+**7.3.1 The shapes fixture** holds these keys, values as today's writers produce them for fixed example inputs (NIP `5265877635`, `dataDir` `/Volumes/Example/KSeF`, no personal data):
 
 | Key | Content |
 |---|---|

@@ -1,5 +1,5 @@
 {
-  "settings": "{\n  \"nip\": \"5265877635\",\n  \"environment\": \"prod\",\n  \"startDate\": \"2026-02-01\",\n  \"dataDir\": \"/Volumes/Dane/KSeF\",\n  \"verified\": true\n}\n",
+  "settings": "{\n  \"nip\": \"5265877635\",\n  \"environment\": \"prod\",\n  \"startDate\": \"2026-02-01\",\n  \"dataDir\": \"/Volumes/Example/KSeF\",\n  \"verified\": true\n}\n",
   "identity": "{\"nip\":\"5265877635\",\"environment\":\"prod\"}\n",
   "state": "{\"checkpoint\":\"2026-12-15T09:00:00.1234567+00:00\"}\n",
   "ledgerLine": "{\"ksefNumber\":\"5265877635-20261120-0123456789AB-CD\",\"subjectType\":\"Subject2\",\"issueDate\":\"2026-11-20\",\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":43.6,\"grossAmount\":53.63,\"vatAmount\":10.03}\n",

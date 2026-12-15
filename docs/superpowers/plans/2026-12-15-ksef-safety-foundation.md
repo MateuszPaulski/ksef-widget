@@ -164,7 +164,7 @@ Spec 7.3, ADR-0015. Size: small–medium. Verified headlessly: fully, plus a mut
 - Produces: `ShapesFixture` (in `ShapeTests.swift`), decoded from the new file with string fields `settings`, `identity`, `state`, `ledgerLine`, `ledgerState`, `snapshot`.
 
 - [ ] **Step 1: Capture today's shapes, once.** Before changing any code, add a temporary test that writes each file with today's writers into a temp folder and prints its exact text:
-  - `SettingsFile.save(Settings(nip: "5265877635", environment: .prod, startDate: "2026-02-01", dataDir: "/Volumes/Dane/KSeF", verified: true))`;
+  - `SettingsFile.save(Settings(nip: "5265877635", environment: .prod, startDate: "2026-02-01", dataDir: "/Volumes/Example/KSeF", verified: true))`;
   - `writeDataFolderMarker` for those settings;
   - `Store.writeCheckpoint("2026-12-15T09:00:00.1234567+00:00")`;
   - `Ledger.add` of the ADR-0013 example line (`5265877635-20261120-0123456789AB-CD`, `Subject2`, `2026-11-20`, `Vat`, PLN, 43.6 / 53.63 / 10.03);

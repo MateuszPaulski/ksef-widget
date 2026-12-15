@@ -22,7 +22,7 @@ struct ShapesFixture: Decodable {
 }
 
 final class ShapeTests: XCTestCase {
-    private let settings = Settings(nip: "5265877635", environment: .prod, startDate: "2026-02-01", dataDir: "/Volumes/Dane/KSeF", verified: true)
+    private let settings = Settings(nip: "5265877635", environment: .prod, startDate: "2026-02-01", dataDir: "/Volumes/Example/KSeF", verified: true)
     private let checkpoint = "2026-12-15T09:00:00.1234567+00:00"
     private let exampleNumber = "5265877635-20261120-0123456789AB-CD"
 
