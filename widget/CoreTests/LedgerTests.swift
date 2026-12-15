@@ -36,9 +36,10 @@ private func queries(
 
 final class LedgerTests: XCTestCase {
     private func sync(
-        _ subject: Subject, _ ledger: Ledger, _ query: @escaping Query, log: @escaping @Sendable (String) -> Void = { _ in }
+        _ subject: Subject, _ ledger: Ledger, _ query: @escaping Query, year: Int = 2026, floorYear: Int? = nil,
+        now: Date = NOW, log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> SyncOutcome {
-        try await syncLedger(subject, ledger: ledger, query: query, year: 2026, now: { NOW }, log: log)
+        try await syncLedger(subject, ledger: ledger, query: query, year: year, floorYear: floorYear, now: { now }, log: log)
     }
 
     func testGroszeAreExact() {
@@ -156,10 +157,50 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(laterWindows.value.first?.from, "2026-11-20T00:00:00.000Z")
 
         let earlier = try Ledger.open(dataDir: try temporaryDirectory())
-        try earlier.writeCheckpoint(.buyer, "2025-06-01T00:00:00.000Z")
+        try earlier.writeCheckpoint(.buyer, "2024-06-01T00:00:00.000Z")
         let earlierWindows = Locked<[Window]>([])
         _ = try await sync(.buyer, earlier, queries(earlierWindows))
         XCTAssertEqual(earlierWindows.value.first?.from, "2026-01-01T00:00:00+01:00")
+    }
+
+    func testResumesFromAPreviousYearCheckpointAfterNewYear() async throws {
+        let dir = try temporaryDirectory()
+        let ledger = try Ledger.open(dataDir: dir)
+        try ledger.writeCheckpoint(.buyer, "2026-12-31T21:00:00.000Z")
+        let windows = Locked<[Window]>([])
+        let lateInvoice = metadata(issueDate: "2026-12-31", storedAt: "2026-12-31T22:30:00.0000000+00:00")
+
+        let outcome = try await sync(
+            .buyer, ledger, queries(windows) { $0.from == "2026-12-31T21:00:00.000Z" ? [lateInvoice] : [] },
+            year: 2027, now: instant("2027-01-01T08:00:00Z")
+        )
+
+        XCTAssertEqual(outcome, .complete)
+        XCTAssertEqual(windows.value.first?.from, "2026-12-31T21:00:00.000Z")
+        XCTAssertEqual(try text(dir.appendingPathComponent("ledger.jsonl")).split(separator: "\n").count, 1)
+    }
+
+    func testAnOlderCheckpointStartsAtTheCurrentYear() async throws {
+        let ledger = try Ledger.open(dataDir: try temporaryDirectory())
+        try ledger.writeCheckpoint(.buyer, "2025-06-01T00:00:00.000Z")
+        let windows = Locked<[Window]>([])
+
+        _ = try await sync(.buyer, ledger, queries(windows), year: 2027, now: instant("2027-01-01T08:00:00Z"))
+
+        XCTAssertEqual(windows.value.first?.from, "2027-01-01T00:00:00+01:00")
+    }
+
+    func testAnExplicitRebuildYearSetsTheFloor() async throws {
+        let fresh = try Ledger.open(dataDir: try temporaryDirectory())
+        let freshWindows = Locked<[Window]>([])
+        _ = try await sync(.buyer, fresh, queries(freshWindows), year: 2027, floorYear: 2026, now: instant("2027-01-01T08:00:00Z"))
+        XCTAssertEqual(freshWindows.value.first?.from, "2026-01-01T00:00:00+01:00")
+
+        let resumed = try Ledger.open(dataDir: try temporaryDirectory())
+        try resumed.writeCheckpoint(.buyer, "2025-03-01T00:00:00.000Z")
+        let resumedWindows = Locked<[Window]>([])
+        _ = try await sync(.buyer, resumed, queries(resumedWindows), year: 2027, floorYear: 2025, now: instant("2027-01-01T08:00:00Z"))
+        XCTAssertEqual(resumedWindows.value.first?.from, "2025-03-01T00:00:00.000Z")
     }
 
     func testAppendsEachInvoiceOnceAcrossReListedWindows() async throws {

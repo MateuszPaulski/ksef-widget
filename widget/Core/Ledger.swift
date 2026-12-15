@@ -164,13 +164,16 @@ func yearStart(_ year: Int) -> String { "\(year)-01-01T00:00:00+01:00" }
 
 /// An invoice whose metadata cannot be summed is recorded as skipped and logged, unless its KSeF number is itself
 /// malformed: that cannot be recorded safely, so the error stops the ledger.
+///
+/// Starts at the checkpoint when it is at or after `yearStart(min(year - 1, floorYear ?? year))`, else at `yearStart(floorYear ?? year)` (ADR-0016).
 func syncLedger(
-    _ subject: Subject, ledger: Ledger, query: Query, year: Int, now: @Sendable () -> Date, log: @Sendable (String) -> Void
+    _ subject: Subject, ledger: Ledger, query: Query, year: Int, floorYear: Int? = nil,
+    now: @Sendable () -> Date, log: @Sendable (String) -> Void
 ) async throws -> SyncOutcome {
-    let start = yearStart(year)
-    var from = start
+    let floor = floorYear ?? year
+    var from = yearStart(floor)
     if let checkpoint = ledger.checkpoint(subject), let checkpointMillis = KsefTime.millis(checkpoint),
-       let startMillis = KsefTime.millis(start), checkpointMillis > startMillis {
+       let resumeMillis = KsefTime.millis(yearStart(min(year - 1, floor))), checkpointMillis >= resumeMillis {
         from = checkpoint
     }
     return try await walkWindows(
@@ -197,7 +200,7 @@ func syncLedger(
 /// Pauses before every metadata query, the first included, so that it stays under KSeF's 8 queries per second.
 func updateLedger(
     dataDir: URL, query: (Subject) -> Query, now: @Sendable () -> Date, sleep: @escaping @Sendable (Int) async -> Void,
-    log: @Sendable (String) -> Void
+    log: @Sendable (String) -> Void, rebuildFrom: Int? = nil
 ) async -> Bool {
     let ledger: Ledger
     do {
@@ -214,7 +217,9 @@ func updateLedger(
             return try await unpaced(window, pageOffset)
         }
         do {
-            if case .partial(let reason) = try await syncLedger(subject, ledger: ledger, query: paced, year: year, now: now, log: log) {
+            if case .partial(let reason) = try await syncLedger(
+                subject, ledger: ledger, query: paced, year: year, floorYear: rebuildFrom, now: now, log: log
+            ) {
                 log("ledger \(subject.rawValue) stopped: \(reason)")
                 return false
             }
