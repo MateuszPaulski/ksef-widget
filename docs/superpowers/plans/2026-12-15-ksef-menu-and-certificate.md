@@ -1,111 +1,84 @@
-# KSeF Menu Parity and Certificate Expiry Implementation Plan (PR A)
+# KSeF Menu Parity and Credential Validity Implementation Plan (PR A, F1)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The menu-bar menu shows what the widget shows: the year summary line and the latest invoices with their KSeF links. The owner is warned before their KSeF certificate expires: notifications at 30, 7 and 1 days left, a visible state in the menu, the settings window and the widget, and a failure that names the expired certificate.
+**Goal:**
+- The menu-bar menu shows what the widget shows: the year summary and the latest invoices with their NIPs and KSeF links.
+- One health model drives the icon, the menu and the widget banner, and includes the credential's validity:
+  - notifications at 30, 7 and 1 days;
+  - a visible state from 30 days down;
+  - a failure that names an expired certificate.
+- The shell's decisions are tested in Core.
+- No unattended run raises a Keychain prompt.
+- The build can be identified, its entitlements are asserted exactly, and CI lays out every view.
 
 **Architecture:**
-- In `KsefCore` (test-first):
-  - the certificate's `notAfter` is parsed leniently;
-  - a pure expiry model holds the pinned Polish copy;
-  - a reminder step keeps its memory in the app folder;
-  - `run()` names an expired certificate after a failed login and writes an optional `certificateNotice` into the snapshot.
-- The widget shows that notice as its lowest-priority banner.
-- The app compiles the widget's `Snapshot` and `WidgetModel` so the menu reuses their rules through a small pure `InvoiceMenu`. The shell calls the reminder after each run.
-- Docs and a single app build close the change.
+- **Display text (P14).** `Shared/DisplayText.swift` is compiled into `KsefCore`, the app, the extension and the tests, so one function makes every sink safe. It is applied where the snapshot is written.
+- **Snapshot contract (P6).** The snapshot gains optional `sellerNip` and `credentialNotice`, and its writer and decoder are cross-tested.
+- **Health (P10).** A pure health model in `Shared/` orders the issues that the widget, the menu and the icon render. The menu model (also `Shared/`) reuses `WidgetModel` (K2).
+- **Core.** Credential validity, the reminder, the tick decision, the menu status, the password cache and the non-interactive Keychain read live in `KsefCore`, test-first (P7, P9).
+- **Build identity and CI (P15, P7).** Build scripts and CI close the change, with one app build.
 
-**Tech Stack:** Swift 6 (language mode 6.0), Xcode `xcodebuild`, XcodeGen (`/opt/homebrew/bin/xcodegen`), XCTest, Foundation, Security, AppKit, SwiftUI, WidgetKit; macOS 14.0 deployment target on Apple Silicon.
+**Tech Stack:** Swift 6 (language mode 6.0), Xcode `xcodebuild`, XcodeGen, XCTest, Foundation, Security, CryptoKit, AppKit, SwiftUI, WidgetKit, UserNotifications, ServiceManagement; zsh; GitHub Actions; macOS 14.0 on Apple Silicon.
 
-**Spec:** `docs/superpowers/specs/2026-12-15-ksef-menu-cert-months-taxes-design.md`. Read sections 1–7.5 and 8–10 first; section numbers below refer to it. ADRs: ADR-0014 (this PR), ADR-0006 (snapshot), ADR-0011 (app folder), in `ADR.md`.
+**Spec:** `docs/superpowers/specs/2026-12-15-ksef-menu-cert-months-taxes-design.md`. Read sections 1–6 and 7.4–7.11 first. ADR-0017 (this PR); ADR-0006, ADR-0011 and ADR-0015 (schema rules from PR 0).
+
+**Prerequisite:** PR 0 (`docs/superpowers/plans/2026-12-15-ksef-safety-foundation.md`) is merged into this branch's base. `KsefAppTests` already compiles `App/` except `main.swift`.
 
 ## Global Constraints
 
 **Safety — the owner's app is installed, configured and running with real credentials and real invoice data (orchestrator's hard rules, also in `AGENTS.md`):**
 - **Never read, list or touch:**
-  - `~/Applications/KSeF.app`;
+  - `~/Applications/KSeF.app`, `~/Applications/KSeF-previous.zip`;
   - `~/Library/Application Support/local.ksef-daily-fetch.KsefWidget/`;
   - `~/Library/Application Support/ksef-daily-fetch/`;
   - the owner's invoice folder (default `~/Documents/KSeF`);
   - `~/.config/ksef-daily-fetch/`;
-  - the Keychain: never run `security`, never instantiate `KeychainSecretStore`, never set `KSEF_KEYCHAIN_TEST`;
+  - the Keychain: never run `security`, never instantiate `KeychainSecretStore` (it is compiled, never called, in tests), never set `KSEF_KEYCHAIN_TEST`;
   - `config.json` in the main checkout.
 
-  Never run anything from the main checkout; work only in the worktree and on the branch the orchestrator gives you for PR A.
-- **Never launch, quit, kill or signal the app.** No unconfigured smoke launch either: the owner's app folder exists. Never run `open`, `pkill`, `killall`, `osascript`, `launchctl`, or `scripts/build-app.sh --install`. Never pass a signing identity or `DEVELOPMENT_TEAM`. Never show a real notification.
-- **Building.** The test bundles (`KsefCoreTests`, `KsefWidgetTests`, `KsefAppTests`, `KsefE2ETests`) may be built and run freely; none of them builds the app. **Build the app exactly once**, in Task 7 Step 5, with `scripts/build-app.sh` and no arguments. Never run `-scheme KsefWidget` or `-scheme SnapshotProbe` builds anywhere else.
-- **Network.** Only to `https://api-test.ksef.mf.gov.pl/v2`, and only from `KsefE2ETests`, with self-signed certificates and random NIPs.
-  - Never between 16:00 and 18:00 Europe/Warsaw: check `TZ=Europe/Warsaw date` first.
-  - Never DEMO or PROD.
-  - This plan runs only `AuthE2ETests`, once (Task 7). That is two logins and no metadata query.
-- **After Task 7's build**, run `pluginkit -m -v -p com.apple.widgetkit-extension | grep -c "/widget/build/"`. It must print `0`. The filter leaves out the owner's installed copy; never print the unfiltered list.
-  - Run `… | grep -c "/Contents/PlugIns/"` first. If that prints `0`, the output has no paths and the check proves nothing; say so in your report instead of claiming it passed.
+  Work only in the worktree and on the branch the orchestrator gives you for PR A.
+- **Never launch, quit, kill or signal the app.** Never run `open`, `pkill`, `killall`, `osascript`, `launchctl`, or `scripts/build-app.sh --install`. Never pass a signing identity or `DEVELOPMENT_TEAM`. Never show a real notification.
+  - The script's Developer ID branch (re-sign with an identity) is **owner-verified only**: agents never execute it. Task 9 changes the checks that run after it; keep them valid for a Developer ID signature too.
+- **Building.** The test bundles may be built and run freely. **Build the app exactly once**, in Task 10 Step 5, with `scripts/build-app.sh` and no arguments. Never build `-scheme KsefWidget` or `-scheme SnapshotProbe` elsewhere.
+- **Network.**
+  - KSeF: only `https://api-test.ksef.mf.gov.pl/v2`, only from `KsefE2ETests`, never between 16:00 and 18:00 Europe/Warsaw (check `TZ=Europe/Warsaw date`), never DEMO or PROD. This plan runs only `AuthE2ETests`, once (Task 10).
+  - GitHub (Task 9): only to read the action release (`gh api`), never to push.
+- **After Task 10's build:** `pluginkit -m -v -p com.apple.widgetkit-extension | grep -c "/widget/build/"` must print `0`, after first checking that `… | grep -c "/Contents/PlugIns/"` prints more than `0`.
 
 **Repository and git:**
-- Never push, never touch `main`. Run one `git` command per shell call, from the worktree directory: no heredocs, no `&&` chains with git.
-- Commit with `git commit -F <message file>`, the file outside the worktree (e.g. `$TMPDIR`). Every commit message ends with the attribution lines your harness provides.
-- The repository is **public**. Tracked files and commit messages carry no real name, e-mail, owner NIP, Team ID, signing identity, home-directory path, or names of other apps or projects; write home paths as `~/…`. Before each commit, run `git grep -n <your login name>` (type the name literally) → no output.
-- Do not edit `docs/superpowers/specs/*` or `docs/superpowers/plans/*` other than this plan's checkboxes, nor `docs/adr/*`.
+- Never push or touch `main`. Run one `git` command per shell call. Commit with `git commit -F <file outside the worktree>`, with the harness's attribution lines.
+- The repository is public: nothing personal in tracked files or messages. Run `git grep -n <your login name>` (typed literally) before each commit → nothing.
+- Do not edit specs, other plans, `docs/adr/*`, or the existing files in `widget/CoreTests/Fixtures/`.
 
-**Coding guidelines (follow them in every task):**
-1. Think first — state assumptions; push back if something simpler exists.
-2. Simplicity — minimum code; no unrequested features, single-use abstractions, speculative flexibility, or handling for impossible cases.
-3. Surgical changes — every changed line traces to the request; match existing style; don't touch adjacent code; remove what your change orphaned.
-4. Goal-driven — every task ends in a verifiable check.
-5. Comments — write code that needs none. A comment is either a directive a tool reads, or one or two lines saying what the code cannot show: why this and not the obvious alternative, a constraint, a unit, a gotcha.
+**Coding guidelines (every task):**
+1. Think first.
+2. Simplicity.
+3. Surgical changes.
+4. Every task ends in a verifiable check.
+5. Comments only for what the code cannot show.
+
+**Schema rules (ADR-0015, from PR 0).** Every new persisted field is optional or defaulted and decodes with `decodeIfPresent`. Readers ignore unknown keys. A writer that rebuilds a file starts from the previous value. Data-format fixtures are read-compatibility goldens; a writer test may change only for a recorded decision, and says so.
 
 **Swift and build:**
-- No third-party packages, no Swift Package Manager. `KsefCore` imports only `Foundation`, `Security`, `CryptoKit`, `CommonCrypto`: `grep -rhoE "^import [A-Za-z0-9]+" widget/Core | sort -u` prints only those four.
-- Regenerate the project after adding or removing a file or editing `widget/project.yml`: `xcodegen generate --spec widget/project.yml --project widget`.
-- Commands (all with `-project widget/KsefWidget.xcodeproj -destination 'platform=macOS,arch=arm64' -derivedDataPath widget/build`):
+- `KsefCore` imports only `Foundation`, `Security`, `CryptoKit`, `CommonCrypto`.
+- Regenerate after adding files or editing `widget/project.yml`: `xcodegen generate --spec widget/project.yml --project widget`.
+- `CORE_TESTS`, `WIDGET_TESTS`, `APP_TESTS`, `E2E_BUILD` and `GREEN` are as in the PR 0 plan. The render variables are `TEST_RUNNER_WIDGET_RENDER_DIR` (widget, menu) and `TEST_RUNNER_SETTINGS_RENDER_DIR` (app).
+- **Counts at the start** (after PR 0, per its plan): `KsefCoreTests` 281, `KsefWidgetTests` 46, `KsefAppTests` 7, `KsefE2ETests` 4. If they differ, start from the actual numbers and apply this plan's deltas.
 
-  | Name | Command | Notes |
-  |---|---|---|
-  | `CORE_TESTS` | `xcodebuild … -scheme KsefCoreTests test` | |
-  | `WIDGET_TESTS` | `xcodebuild … -scheme KsefWidgetTests test` | prefix `TEST_RUNNER_WIDGET_RENDER_DIR=<dir>` for PNGs |
-  | `APP_TESTS` | `xcodebuild … -scheme KsefAppTests test` | prefix `TEST_RUNNER_SETTINGS_RENDER_DIR=<dir>` for PNGs |
-  | `E2E_BUILD` | `xcodebuild … -scheme KsefE2ETests build-for-testing` | compiles, no network |
+**Clocks and certificates:**
+- The frozen fixture certificates expire 2026-12-26T18:29:26Z. Never check them against the wall clock, and never check expiry inside `Certificate.init` or `loadCredentials`.
+- `TestCredentials` certificates are made at real time; every expiry test sets its clock relative to the parsed `notAfter`.
 
-  `GREEN` means `CORE_TESTS`, `WIDGET_TESTS` and `APP_TESTS` each print `** TEST SUCCEEDED **` and `E2E_BUILD` prints `** TEST BUILD SUCCEEDED **`. Every commit is preceded by `GREEN`.
-- Test counts today (`grep -c "func test"` summed per folder): `KsefCoreTests` 260, `KsefWidgetTests` 46, `KsefAppTests` 7, `KsefE2ETests` 4. Each task states the counts after it. Report the counts `xcodebuild` prints.
-
-**Clocks and certificates (spec 5.2, 5.3):**
-- The frozen fixture certificates (`XadesVector`) expire **2026-12-26T18:29:26Z**. No code and no test may compare them with the wall clock, and nothing may check expiry inside `Certificate.init` or `loadCredentials`.
-- `TestCredentials` certificates are made at real time with 30 days of validity, while `RunTests` runs on a fake clock at 2026-11-26. Every expiry test sets its clock **relative to the parsed `notAfter`**.
-
-**Copy:**
-- Polish for every user-facing string, exactly as pinned below; English for code, comments, docs and log lines.
-- Seller names are attacker-controlled. In SwiftUI always use `Text(verbatim:)`; in the menu only plain `NSMenuItem.title`, never `attributedTitle`.
-- Log lines never carry tokens, passwords, key material or full URLs.
-
-**Pinned values (spec 7.1–7.5).** `D` is `DD.MM.YYYY HH:mm` in Europe/Warsaw; `N` is `daysLeft`.
-- Menu line:
-  - `Certyfikat KSeF wygasa za N dni (D)` (2 ≤ N ≤ 30);
-  - `Certyfikat KSeF wygasa jutro (D)` (N = 1);
-  - `Certyfikat KSeF wygasa dziś (D)` (N = 0, not expired);
-  - `Certyfikat KSeF wygasł D` (expired);
-  - nothing otherwise.
-- Settings line:
-  - `Ważny do D` (normal);
-  - `Ważny do D — wygasa za N dni. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.`, or with `— wygasa jutro.` / `— wygasa dziś.` (warning);
-  - `Wygasł D — pobieranie nie działa. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.` (expired).
-- Snapshot notice: `Certyfikat KSeF wygasa D — wybierz nowy w Ustawieniach.` / `Certyfikat KSeF wygasł D — wybierz nowy w Ustawieniach.`
-- Notification: title `KSeF: certyfikat wkrótce wygaśnie`, body `<menu line>. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach aplikacji.`
-- Run failure: `Certyfikat KSeF wygasł D. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach.`
-- Reminder state `certificate-reminder.json` in the app folder: `{"notAfter":"<KsefTime.iso>","threshold":<1|7|30>}\n`, 0600.
-- Log lines:
-  - `certificate reminder sent threshold=<t>`;
-  - `could not show the certificate reminder: <error>`;
-  - `could not save the certificate reminder: <error>`;
-  - `login failed with an expired certificate: <errorMessage>`.
-- Menu row title: `\u{2068}<seller>\u{2069} — <amount> — <DD.MM>`. The seller is sanitised first: Cc → space; U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069 removed; trimmed; cut to 40 `Character`s (39 + `…`).
+**Copy.** Polish, exactly as pinned in spec 7.4 and 7.8–7.11 (repeated below where used); English for code and logs. Attacker-controlled text always goes through `displayText`, then `Text(verbatim:)` in SwiftUI or a plain `NSMenuItem.title` (never `attributedTitle`).
 
 ## Review Focus
 
-1. **The installed widget and a newer snapshot.** A snapshot without `certificateNotice` stays byte-identical, and the decoder ignores the field. Tests: Task 3 (`testWritesTheTypeScriptBytes` unchanged) and Task 4 (`testDecodesTheCertificateNotice`).
-2. **Frozen fixture certificates after 26 December.** Nothing checks them against the clock. Tests: Task 1 (`testNotAfterOfTheFrozenCertificates`, no clock); `XadesTests` and `CertificateTests` unchanged otherwise.
-3. **A hostile seller name in a menu title** (right-to-left override, newline, Markdown, isolates) cannot reorder the amount or break the line. Test: Task 5 (`testHostileSellerCannotReorderOrBreakTheTitle`).
-4. **Reminders across restarts.** One that was posted is never repeated; one whose post failed is retried. Tests: Task 2 (`testRemindsOncePerThreshold`, `testAFailedNotificationIsRetriedAtTheNextRun`).
-5. **A clock that says "expired" while KSeF still accepts the certificate** keeps fetching (no local stop). Test: Task 3 (`testAnExpiredCertificateKsefStillAcceptsKeepsFetching`).
+1. **The installed widget and a snapshot from the new writer.** It decodes, and a snapshot from the installed writer still decodes in the new widget. Tests: Task 3 (`ContractTests`).
+2. **A hostile seller** (bidi override, controls, Markdown, 300 characters) is safe in the snapshot, the widget row and the menu title, and the NIP stays visible beside it. Tests: Task 3 (`testDisplayTextRules`, `testWritesTheCredentialNoticeAndSellerNipLast`) and Task 7 (`testHostileSellerCannotReorderOrBreakTheTitle`).
+3. **A reminder that was posted is never repeated across restarts; a failed one is retried.** Test: Task 2.
+4. **A scheduled run after a rebuild** never raises a Keychain prompt, and its failure is visible. Tests: Task 6 (`testUnattendedRunsReadTheKeychainWithoutAPrompt`, `testAnInteractionRefusalHasThePinnedMessage`). The real dialog is an owner check.
+5. **A run held for more than 15 minutes** shows in the menu and turns the icon to a warning, even with no event: the icon is re-checked on a timer. Tests: Task 5 (`testRunStuck`), Task 7 (wiring compiled).
 
 ---
 
@@ -113,469 +86,556 @@
 
 ```
 widget/
-  project.yml                                    # T5: app + KsefAppTests compile Shared/Snapshot.swift, WidgetModel.swift
+  project.yml                         # T3: KsefCore + Shared/DisplayText.swift; KsefCoreTests + Shared/Snapshot.swift;
+                                      #     app compiles Shared; T9: app info.properties KSeFBuild
+  App/Info.plist                      # T9 NEW (XcodeGen-generated, tracked)
+  Shared/
+    DisplayText.swift                 # T3 NEW
+    Snapshot.swift                    # T3: sellerNip, credentialNotice
+    Health.swift                      # T5 NEW
+    WidgetModel.swift                 # T3: sanitised seller; T5: banner from Health
+    MenuModel.swift                   # T7 NEW
   Core/
-    Certificate.swift                            # T1: notAfter, derTime
-    CertificateExpiry.swift                      # T2 NEW: expiry model, copy, reminder
-    AppPaths.swift                               # T2: certificateReminder
-    Run.swift                                    # T3: expired-certificate reason, notice into the snapshot
-    WidgetSnapshot.swift                         # T3: certificateNotice field
-  Shared/Snapshot.swift WidgetModel.swift        # T4: certificateNotice, lowest banner
+    Certificate.swift                 # T1: notAfter, fingerprint, derTime
+    CredentialValidity.swift          # T2 NEW: model, copy, reminder
+    AppPaths.swift                    # T2: credentialReminder
+    WidgetSnapshot.swift              # T3: fields, displayText, 0700/0600
+    Run.swift                         # T4: expired-credential reason, notice
+    Shell.swift                       # T6 NEW: SettingsState, shouldFetch, menuStatus, PasswordCache, keychainReadError, versionLine
+    Schedule.swift                    # T6: RunGate.startedAt
+    Secrets.swift                     # T6: readKeyPassword(interactive:)
+    StatusLine.swift                  # T6: uses menuStatus
   App/
-    InvoiceMenu.swift                            # T5 NEW: pure menu model
-    StatusMenu.swift AppDelegate.swift AppModel.swift   # T5: menu contents, link opening, reminder call
-    SettingsView.swift SettingsWindow.swift      # T6: certificate line
-  CoreTests/
-    CertificateTests.swift                       # T1
-    Support/TestCredentials.swift                # T1: days parameter
-    CertificateExpiryTests.swift                 # T2 NEW
-    SettingsTests.swift                          # T2: AppPaths assertion
-    RunTests.swift WidgetSnapshotTests.swift     # T3
-  Tests/Fixtures.swift SnapshotTests.swift WidgetModelTests.swift RenderTests.swift   # T4
-  AppTests/InvoiceMenuTests.swift                # T5 NEW
-  AppTests/SettingsRenderTests.swift             # T6
-README.md, AGENTS.md                             # T7
+    AppModel.swift AppDelegate.swift StatusMenu.swift    # T6, T7
+    SettingsView.swift SettingsWindow.swift              # T6 (auth outside gate), T8
+  CoreTests/ CertificateTests, CredentialValidityTests (NEW), DisplayTextTests (NEW), ContractTests (NEW),
+             WidgetSnapshotTests, RunTests, ShellTests (NEW), Support/FakeSecretStore.swift, Support/TestCredentials.swift
+  Tests/ HealthTests (NEW), MenuModelTests (NEW), WidgetModelTests, SnapshotTests, RenderTests, Fixtures
+  AppTests/SettingsRenderTests.swift
+scripts/build-app.sh install-app.zsh  # T9
+.github/workflows/ci.yml              # T9
+README.md AGENTS.md                   # T10
 ```
-
-Unchanged: `widget/Extension/`, `widget/Probe/`, `widget/E2ETests/`, `scripts/`, `.github/`, `widget/CoreTests/Fixtures/`.
 
 ---
 
-### Task 1: The certificate's expiry date
+### Task 1: The certificate's expiry date and fingerprint
 
-Spec 5.2, 7.2. Size: small. Verified headlessly: fully (offline tests).
+Spec 7.4. Size: small. Verified headlessly: fully.
 
-**Files:**
-- Modify: `widget/Core/Certificate.swift`, `widget/CoreTests/Support/TestCredentials.swift`, `widget/CoreTests/CertificateTests.swift`
+**Files:** Modify `widget/Core/Certificate.swift`, `widget/CoreTests/Support/TestCredentials.swift`, `widget/CoreTests/CertificateTests.swift`.
 
 **Interfaces:**
 - Produces:
   ```swift
-  struct Certificate { …; let notAfter: Date? }   // nil when the validity field cannot be read; never throws for it
-  /// UTCTime (tag 0x17, "YYMMDDHHMMSSZ", YY ≥ 50 → 19YY) or GeneralizedTime (tag 0x18, "YYYYMMDDHHMMSSZ"); nil otherwise.
+  struct Certificate { …; let notAfter: Date?; let fingerprint: String }   // fingerprint: SHA-256 of der, lowercase hex
+  /// UTCTime (0x17, "YYMMDDHHMMSSZ", YY ≥ 50 → 19YY) or GeneralizedTime (0x18, "YYYYMMDDHHMMSSZ"); nil otherwise.
   func derTime(tag: UInt8, body: [UInt8]) -> Date?
-  // TestCredentials
   static func make(nip: String, keyType: KeyType, rsaBits: Int = 2048, days: Int = 30, in dir: URL) throws -> TestCredentialFiles
   ```
 
-- [ ] **Step 1: Write the failing tests** in `CertificateTests`:
-  1. `testNotAfterOfTheFrozenCertificates`: for every `XadesVector.names`, `try Certificate(pem: vector.certificatePem).notAfter == instant("2026-12-26T18:29:26Z")`.
-  2. `testNotAfterInGeneralizedTime`: `TestCredentials.make(nip: randomNip(), keyType: .ec, days: 9000, in: try temporaryDirectory())`, then `Certificate(pem: String(contentsOf: files.certificateURL, encoding: .utf8))`. Assert `notAfter` is not nil, `abs(notAfter.timeIntervalSince(Date().addingTimeInterval(9000 * 86_400))) < 3600`, and `KsefTime.iso(notAfter) >= "2050"`.
-  3. `testDerTimeRules` (bytes are `Array("…".utf8)`):
+- [ ] **Step 1: Write the failing tests** (`CertificateTests`):
+  1. `testNotAfterOfTheFrozenCertificates`: every `XadesVector` gives `notAfter == instant("2026-12-26T18:29:26Z")`.
+  2. `testNotAfterInGeneralizedTime`:
+     - **Setup.** A `days: 9000` EC certificate.
+     - **Expected.** `notAfter` is not nil; `abs(notAfter − (Date() + 9000 days)) < 3600 s`; `KsefTime.iso(notAfter) >= "2050"`.
+  3. `testDerTimeRules`:
 
      | Tag | Body | Expected |
      |---|---|---|
-     | `0x17` | `261226182926Z` | `instant("2026-12-26T18:29:26Z")` |
-     | `0x17` | `491231235959Z` | `instant("2049-12-31T23:59:59Z")` |
-     | `0x17` | `500101000000Z` | `instant("1950-01-01T00:00:00Z")` |
-     | `0x18` | `20511231235959Z` | `instant("2051-12-31T23:59:59Z")` |
+     | `0x17` | `261226182926Z` | 2026-12-26T18:29:26Z |
+     | `0x17` | `491231235959Z` | 2049-12-31T23:59:59Z |
+     | `0x17` | `500101000000Z` | 1950-01-01T00:00:00Z |
+     | `0x18` | `20511231235959Z` | 2051-12-31T23:59:59Z |
      | `0x17` | `2612261829Z` | nil |
      | `0x17` | `261226182926` | nil |
      | `0x18` | `261226182926Z` | nil |
      | `0x04` | `261226182926Z` | nil |
      | `0x17` | `261332000000Z` | nil |
 
-  Run `CORE_TESTS` → compile failure (no `notAfter`, no `derTime`, no `days:`).
+  4. `testFingerprintIsTheSha256OfTheDer`: for `xades-rsa`, `fingerprint == SHA256(der)` as lowercase hex, 64 characters.
 - [ ] **Step 2: Implement.**
-  - `TestCredentials` passes `days` to `-days`.
-  - `derTime` builds `"YYYY-MM-DDTHH:MM:SSZ"` from ASCII digits and parses it with `KsefTime.millis`. Non-digits, a wrong length or a missing `Z` give nil.
-  - In `Certificate.init`, after the issuer, pop the next field (the validity `SEQUENCE`). Take its second child with `try?` and set `notAfter = derTime(tag:body:)`. No path may throw or change the existing error messages.
-- [ ] **Step 3: Verify.** `XadesTests.swift` untouched. `GREEN`; `KsefCoreTests` 263.
-- [ ] **Step 4: Commit** `feat(core): read the certificate's expiry date`.
+  - After the issuer, pop the validity field. With `try?` only, `notAfter = derTime` of its second child. No path throws, and no existing message changes.
+  - `fingerprint` comes from `CryptoKit.SHA256`.
+- [ ] **Step 3: Verify.** `XadesTests` untouched. `GREEN`; `KsefCoreTests` +4 (285).
+- [ ] **Step 4: Commit** `feat(core): read the certificate's expiry date and fingerprint`.
 
 ---
 
-### Task 2: Expiry model, copy and the reminder
+### Task 2: Credential validity, copy and the reminder
 
-Spec 6.2, 7.2, 7.3. Size: medium. Verified headlessly: fully (offline tests with the frozen certificate and fixed clocks; notifications captured by a closure).
+Spec 6.3, 7.4. Size: medium. Verified headlessly: fully (the frozen certificate, fixed clocks, captured notifications).
 
-**Files:**
-- Create: `widget/Core/CertificateExpiry.swift`, `widget/CoreTests/CertificateExpiryTests.swift`
-- Modify: `widget/Core/AppPaths.swift` (`public let certificateReminder: URL` = app folder + `certificate-reminder.json`), `widget/CoreTests/SettingsTests.swift` (`testAppPathsLiveUnderTheGivenHome` asserts the new path)
+**Files:** Create `widget/Core/CredentialValidity.swift`, `widget/CoreTests/CredentialValidityTests.swift`. Modify `widget/Core/AppPaths.swift` (`public let credentialReminder` = app folder + `credential-reminder.json`), `widget/CoreTests/SettingsTests.swift` (the `AppPaths` assertion).
 
 **Interfaces:**
-- Consumes: `Certificate.notAfter` (Task 1); `warsawDay`, `warsawTime`, `KsefTime`, `readIfExists`, `writePrivately`, `errorMessage`.
 - Produces:
   ```swift
-  public struct CertificateExpiry: Equatable, Sendable {
-      public let notAfter: Date
-      public let daysLeft: Int   // Warsaw calendar days from today's date to the expiry date; 0 = today, negative after
-      public let expired: Bool   // now >= notAfter
+  public enum CredentialKind: Sendable { case certificate }   // a token mode (K6) would add a case
+  public struct CredentialValidity: Equatable, Sendable {
+      public let kind: CredentialKind; public let validUntil: Date; public let fingerprint: String
+      public let daysLeft: Int    // Warsaw calendar days from today to the expiry date; 0 = today
+      public let expired: Bool    // now >= validUntil
   }
-  public enum CertificateTone: Sendable { case normal, warning, expired }
-  public struct CertificateLine: Equatable, Sendable {
-      public let text: String
-      public let tone: CertificateTone
-      public init(text: String, tone: CertificateTone)   // explicit: KsefAppTests builds lines for renders
-  }
-  func certificateExpiry(notAfter: Date, now: Date) -> CertificateExpiry
-  /// Nil for a missing or unreadable file, or a certificate without a readable notAfter.
-  public func certificateExpiry(certificateURL: URL, now: Date) -> CertificateExpiry?
-  public func certificateMenuLine(_ expiry: CertificateExpiry) -> String?        // nil when not expired and daysLeft > 30
-  public func certificateSettingsLine(_ expiry: CertificateExpiry) -> CertificateLine
-  func certificateSnapshotNotice(_ expiry: CertificateExpiry) -> String?         // nil when not expired and daysLeft > 30
-  func expiredCertificateReason(_ notAfter: Date) -> String
-  /// Never throws. Notifies at most once per call, and only for a threshold (30, 7, 1) not yet recorded for this notAfter.
-  public func remindCertificateExpiry(
+  public enum CredentialTone: Sendable { case normal, warning, expired }
+  public struct CredentialLine: Equatable, Sendable { public let text: String; public let tone: CredentialTone; public init(text:tone:) }
+  func credentialValidity(certificate: Certificate, now: Date) -> CredentialValidity?   // nil without notAfter
+  /// Reads the stored certificate without the key or its password; nil when missing or unreadable.
+  public func credentialValidity(certificateURL: URL, now: Date) -> CredentialValidity?
+  public func credentialMenuLine(_ v: CredentialValidity) -> String?          // nil when not expired and daysLeft > 30
+  public func credentialSettingsLine(_ v: CredentialValidity) -> CredentialLine
+  func credentialSnapshotNotice(_ v: CredentialValidity) -> String?           // nil when not expired and daysLeft > 30
+  func expiredCredentialReason(_ validUntil: Date) -> String
+  public func remindCredentialExpiry(
       certificateURL: URL, stateURL: URL, now: Date,
       notify: @Sendable (String, String) async throws -> Void, log: @Sendable (String) -> Void
   ) async
   ```
 
 - [ ] **Step 1: Write the failing tests.**
-  - **Setup.** Write `XadesVector.load("xades-rsa").certificatePem` to `<temp>/ksef-auth.crt`. Its `notAfter` is `NA = instant("2026-12-26T18:29:26Z")`, so `D` = `26.12.2026 19:29` and `TAIL = ". Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach aplikacji."`.
-  - **Reminder helper.** It calls `remindCertificateExpiry(certificateURL:stateURL: <temp>/certificate-reminder.json, now:notify:log:)` and collects `(title, body)` and log lines in `Locked` arrays.
-  1. `testDaysLeftCountsWarsawCalendarDays`: `certificateExpiry(notAfter: NA, now:)` gives (daysLeft, expired):
+  - **Setup.** The `xades-rsa` PEM is written to a temp `ksef-auth.crt`. `NA` = 2026-12-26T18:29:26Z, so `D` = `26.12.2026 19:29`. `TAIL` = `. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach aplikacji.` `FP` = the fixture's fingerprint.
+  1. `testDaysLeftCountsWarsawCalendarDays` (daysLeft, expired):
 
      | now | Result |
      |---|---|
-     | `2026-11-25T22:59:59Z` | (31, false) |
-     | `2026-11-25T23:00:00Z` | (30, false) |
-     | `2026-11-26T10:00:00Z` | (30, false) |
-     | `2026-12-25T22:30:00Z` | (1, false) |
-     | `2026-12-25T23:30:00Z` | (0, false) |
-     | `2026-12-26T18:29:26Z` | (0, true) |
-     | `2026-12-27T12:00:00Z` | (-1, true) |
+     | 2026-11-25T22:59:59Z | (31, f) |
+     | 2026-11-25T23:00:00Z | (30, f) |
+     | 2026-11-26T10:00:00Z | (30, f) |
+     | 2026-12-25T22:30:00Z | (1, f) |
+     | 2026-12-25T23:30:00Z | (0, f) |
+     | 2026-12-26T18:29:26Z | (0, t) |
+     | 2026-12-27T12:00:00Z | (−1, t) |
 
-  2. `testMenuLines`: `certificateMenuLine` at:
+  2. `testMenuLines`:
 
      | now | Line |
      |---|---|
-     | `2026-11-25T10:00:00Z` | nil |
-     | `2026-11-26T10:00:00Z` | `Certyfikat KSeF wygasa za 30 dni (26.12.2026 19:29)` |
-     | `2026-12-24T10:00:00Z` | `Certyfikat KSeF wygasa za 2 dni (26.12.2026 19:29)` |
-     | `2026-12-25T10:00:00Z` | `Certyfikat KSeF wygasa jutro (26.12.2026 19:29)` |
-     | `2026-12-26T10:00:00Z` | `Certyfikat KSeF wygasa dziś (26.12.2026 19:29)` |
-     | `2026-12-26T19:00:00Z` | `Certyfikat KSeF wygasł 26.12.2026 19:29` |
+     | 2026-11-25T10:00Z | nil |
+     | 2026-11-26T10:00Z | `Certyfikat KSeF wygasa za 30 dni (26.12.2026 19:29)` |
+     | 2026-12-24T10:00Z | `… za 2 dni (…)` |
+     | 2026-12-25T10:00Z | `Certyfikat KSeF wygasa jutro (26.12.2026 19:29)` |
+     | 2026-12-26T10:00Z | `Certyfikat KSeF wygasa dziś (26.12.2026 19:29)` |
+     | 2026-12-26T19:00Z | `Certyfikat KSeF wygasł 26.12.2026 19:29` |
 
-     Summer time: `certificateMenuLine(certificateExpiry(notAfter: instant("2027-07-01T10:00:00Z"), now: instant("2027-06-30T10:00:00Z")))` == `Certyfikat KSeF wygasa jutro (01.07.2027 12:00)`.
-  3. `testSettingsLines`: the same instants give:
+     Summer time: `validUntil` 2027-07-01T10:00Z at 2027-06-30T10:00Z → `Certyfikat KSeF wygasa jutro (01.07.2027 12:00)`.
+  3. `testSettingsLines`:
 
-     | now | Line | Tone |
+     | Case | Line | Tone |
      |---|---|---|
      | 31 days | `Ważny do 26.12.2026 19:29` | `.normal` |
      | 30 days | `Ważny do 26.12.2026 19:29 — wygasa za 30 dni. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.` | `.warning` |
-     | 1 day | `… — wygasa jutro. Wygeneruj …` | `.warning` |
-     | 0 days | `… — wygasa dziś. Wygeneruj …` | `.warning` |
+     | jutro / dziś | the same with `— wygasa jutro.` / `— wygasa dziś.` | `.warning` |
      | expired | `Wygasł 26.12.2026 19:29 — pobieranie nie działa. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.` | `.expired` |
 
   4. `testSnapshotNoticeAndExpiredReason`:
-     - `certificateSnapshotNotice` is nil at 31 days;
-     - `Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach.` at 30 days and at 0 days;
+     - nil at 31 days;
+     - `Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach.` at 30 and at 0 days;
      - `Certyfikat KSeF wygasł 26.12.2026 19:29 — wybierz nowy w Ustawieniach.` when expired;
-     - `expiredCertificateReason(NA)` == `Certyfikat KSeF wygasł 26.12.2026 19:29. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach.`
-  5. `testReadsTheCertificateFile`:
-     - the temp file gives `notAfter == NA`;
-     - a missing path gives nil;
-     - a file containing `x` gives nil.
-  6. `testRemindsOncePerThreshold`. Call in sequence, checking after each call:
-
-     | now | Notifications | Check |
-     |---|---|---|
-     | `2026-11-26T10:00:00Z` | 1 | `("KSeF: certyfikat wkrótce wygaśnie", "Certyfikat KSeF wygasa za 30 dni (26.12.2026 19:29)" + TAIL)`; state text exactly `{"notAfter":"2026-12-26T18:29:26.000Z","threshold":30}\n` with permissions `0o600` |
-     | the same again | 1 | |
-     | `2026-12-10T10:00:00Z` | 1 | |
-     | `2026-12-19T10:00:00Z` | 2 | body `"Certyfikat KSeF wygasa za 7 dni (26.12.2026 19:29)" + TAIL` |
-     | `2026-12-20T10:00:00Z` | 2 | |
-     | `2026-12-25T10:00:00Z` | 3 | body `"Certyfikat KSeF wygasa jutro (26.12.2026 19:29)" + TAIL` |
-     | `2026-12-26T10:00:00Z` | 3 | |
-     | `2026-12-26T19:00:00Z` | 3 | |
-
-     The logs contain `certificate reminder sent threshold=30`, `…=7` and `…=1`, once each.
-  7. `testAFirstLookAtFiveDaysSendsOneReminder`:
-     - `2026-12-21T10:00:00Z` → 1 notification (the 7-day one), state threshold 7;
-     - `2026-12-22T10:00:00Z` → still 1;
-     - `2026-12-25T10:00:00Z` → 2.
+     - `expiredCredentialReason(NA) == "Certyfikat KSeF wygasł 26.12.2026 19:29. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach."`
+  5. `testReadsTheCertificateWithoutTheKey`: the file gives `validUntil == NA` and `fingerprint == FP`; a missing file and a file containing `x` give nil.
+  6. `testRemindsOncePerThreshold`, at 11-26 → 11-26 again → 12-10 → 12-19 → 12-20 → 12-25 → 12-26T10 → 12-26T19:00Z. Expected counts: 1, 1, 1, 2, 2, 3, 3, 3.
+     - Bodies: `"Certyfikat KSeF wygasa za 30 dni (26.12.2026 19:29)" + TAIL`, `"… za 7 dni …" + TAIL`, `"Certyfikat KSeF wygasa jutro (26.12.2026 19:29)" + TAIL`; title `KSeF: certyfikat wkrótce wygaśnie`.
+     - After the first call, the state text is exactly `{"fingerprint":"<FP>","threshold":30}\n` with 0600.
+     - The logs have `credential reminder sent threshold=30`, `=7` and `=1`, once each.
+  7. `testAFirstLookAtFiveDaysSendsOneReminder`: 12-21 → 1 (threshold 7); 12-22 → 1; 12-25 → 2.
   8. `testAFailedNotificationIsRetriedAtTheNextRun`:
-     - at `2026-11-26T10:00:00Z`, `notify` throws `KsefError("Powiadomienia są wyłączone")` → no state file; a log line `could not show the certificate reminder: Powiadomienia są wyłączone`;
-     - the same `now` with a working `notify` → 1 notification, state written.
-  9. `testANewCertificateStartsOver`: the state file holds `{"notAfter":"2025-01-01T00:00:00.000Z","threshold":1}`. At `2026-11-26T10:00:00Z` → 1 notification, and the state is rewritten to threshold 30 for the new `notAfter`.
-  10. `testAnUnreadableStateCountsAsEmpty`: state `garbage` → notified, and the state text is the pinned threshold-30 line.
-  11. `testNothingBeyondThirtyDaysOrWithoutACertificate`:
-      - at `2026-11-25T10:00:00Z` → no notification and no state file;
-      - with a missing certificate path → no notification, no state file, no log line.
-
-  Run `CORE_TESTS` → compile failure.
-- [ ] **Step 2: Implement `CertificateExpiry.swift`.**
-  - **Day count.** `daysLeft` comes from a Gregorian calendar in `Europe/Warsaw`: `dateComponents([.day], from: startOfDay(now), to: startOfDay(notAfter))`.
-  - **`D`.** Built from `warsawDay` (reordered to `DD.MM.YYYY`) and `warsawTime(...).prefix(5)`.
-  - **Reminder algorithm:**
-    1. Stop unless there is an expiry, it is not expired and `daysLeft <= 30`.
+     - `notify` throws `KsefError("Powiadomienia są wyłączone")` → no state file, and the log `could not show the credential reminder: Powiadomienia są wyłączone`;
+     - the next call succeeds → 1 notification, and the state is written.
+  9. `testANewCertificateStartsOver`: state `{"fingerprint":"00","threshold":1}` → notified (30), and the state is rewritten.
+  10. `testAnUnreadableStateCountsAsEmpty`: `garbage` → notified, and the pinned state text follows.
+  11. `testNothingBeyondThirtyDaysOrWithoutACertificate`: 2026-11-25 → no notification and no state; with a missing certificate → no notification, no state and no log.
+- [ ] **Step 2: Implement.**
+  - `daysLeft` comes from a Warsaw Gregorian calendar, `startOfDay` to `startOfDay`.
+  - `D` is built from `warsawDay` and `warsawTime`.
+  - **Reminder:**
+    1. Stop unless validity exists, is not expired and `daysLeft <= 30`.
     2. `due = [1, 7, 30].first { daysLeft <= $0 }!`.
-    3. Read the state leniently (`try? JSONDecoder` of `{notAfter: String, threshold: Int}`). Stop when `state.notAfter == KsefTime.iso(notAfter) && state.threshold <= due`.
+    3. Lenient state read; stop when the fingerprint matches and `threshold <= due`.
     4. Post. A throw logs and stops.
-    5. Write the state with `writePrivately(Data((JSONValue.object([("notAfter", …), ("threshold", .number(Double(due)))]).compact() + "\n").utf8), to: stateURL)`. A throw logs `could not save the certificate reminder: …`.
+    5. `writePrivately` the compact state. A throw logs `could not save the credential reminder: …`.
     6. Log the sent line.
-- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` 274.
-- [ ] **Step 4: Commit** `feat(core): certificate expiry copy and reminders`.
+- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +11 (296).
+- [ ] **Step 4: Commit** `feat(core): credential validity, copy and reminders`.
 
 ---
 
-### Task 3: The run names an expired certificate; the snapshot carries the notice
+### Task 3: Display-safe text, snapshot fields and the contract cross-test
 
-Spec 6.3, 7.4, 7.5. Size: medium. Verified headlessly: fully (fake KSeF, fake clock relative to the certificate's `notAfter`).
+Spec 7.5–7.7, 5.5 (the golden). Size: medium. Verified headlessly: fully.
 
 **Files:**
-- Modify: `widget/Core/Run.swift`, `widget/Core/WidgetSnapshot.swift`, `widget/CoreTests/RunTests.swift`, `widget/CoreTests/WidgetSnapshotTests.swift`
+- Create: `widget/Shared/DisplayText.swift`, `widget/CoreTests/DisplayTextTests.swift`, `widget/CoreTests/ContractTests.swift`
+- Modify: `widget/project.yml`, `widget/Core/WidgetSnapshot.swift`, `widget/Shared/Snapshot.swift`, `widget/Shared/WidgetModel.swift`, `widget/CoreTests/WidgetSnapshotTests.swift`, `widget/Tests/Fixtures.swift`, `widget/Tests/WidgetModelTests.swift`
 
 **Interfaces:**
-- Consumes: Task 2's `certificateExpiry(certificateURL:now:)`, `certificateSnapshotNotice`, `expiredCertificateReason`.
 - Produces:
   ```swift
-  struct WidgetSnapshot { …; let certificateNotice: String? }   // new last field
-  func buildSnapshot(status:reason:failureKey:invoices:now:yearSummary: YearSummaryLine? = nil, certificateNotice: String? = nil) -> WidgetSnapshot
+  // Shared/DisplayText.swift — imports Foundation only; compiled into KsefCore, the app, the extension, KsefWidgetTests, KsefAppTests
+  /// Cc → space; U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069 removed; trimmed; longer than `limit` Characters → limit−1 + "…".
+  func displayText(_ raw: String, limit: Int) -> String
+  struct WidgetInvoice { …; let sellerNip: String? }               // Core
+  struct WidgetSnapshot { …; let credentialNotice: String? }       // Core, last field
+  func buildSnapshot(…, yearSummary: YearSummaryLine? = nil, credentialNotice: String? = nil) -> WidgetSnapshot
+  struct Snapshot.Invoice { …; var sellerNip: String? }            // Shared, var: decoded when present
+  struct Snapshot { …; var credentialNotice: String? }
   ```
-  Snapshot JSON: `"certificateNotice": "<text>"` after `"yearSummary"`, omitted when nil.
+  - **JSON.** Invoice keys: `…, "seller", "sellerNip"?, "invoiceNumber", …`. `"credentialNotice"` comes after `"yearSummary"`. Both are omitted when nil.
+  - **Seller.** `widgetInvoice` writes `seller: displayText(sellerLabel(…), limit: 200)` and `sellerNip: entry.sellerNip`.
+  - **Permissions.** `writeSnapshot` creates the folder with 0700 and writes the file 0600 (`writePrivately`).
+
+- [ ] **Step 1: Project.** In `widget/project.yml`:
+  - `KsefCore` sources `[Core, Shared/DisplayText.swift]`;
+  - `KsefCoreTests` gains `Shared/Snapshot.swift`;
+  - `KsefWidget` (the app) sources `[App, Shared]`;
+  - `KsefAppTests` gains `Shared` (replacing the single `Shared/KsefLink.swift`).
+
+  The extension and `KsefWidgetTests` already compile all of `Shared`. Regenerate.
+- [ ] **Step 2: Write the failing tests.**
+  1. `DisplayTextTests.testDisplayTextRules`:
+     - `"\u{202E}LTR\u{2066}x\u{2069}\nline2\t**b**"` with limit 100 → `"LTRx line2 **b**"`;
+     - `"  a\u{0001}b  "` → `"a b"`;
+     - a 300-character `"x"` string with limit 200 → 199 `"x"` + `"…"`;
+     - `"Zażółć gęślą jaźń"` unchanged;
+     - `"👨‍👩‍👧"` (ZWJ sequence) unchanged.
+  2. `WidgetSnapshotTests.testWritesTheCredentialNoticeAndSellerNipLast`:
+     - **Setup.** `buildSnapshot` with one invoice from the formats golden's index entry 3 (`Acme`) and `yearSummary (…43,60 PLN…, false)`. Notice: `Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach.`
+     - **Expected.** The invoice object contains `"seller": "Acme Sp. z o.o.",\n      "sellerNip": "<its NIP>",`, and the file ends with `"credentialNotice": "Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach."\n}\n`.
+  3. `WidgetSnapshotTests.testWritesTheTypeScriptBytes` (changed, by decision ADR-0017 under ADR-0015 rule 5):
+     - The expected text is the frozen `snapshotJson`, with every invoice gaining its `sellerNip` line and the first seller replaced by `displayText(<golden seller>, limit: 200)`.
+     - Add one comment line saying this.
+     - The fixture file is not edited.
+  4. `WidgetSnapshotTests.testTheSnapshotIsPrivate`: after `writeSnapshot` into `<temp>/new/widget.json`, the folder is `0o700` and the file `0o600`.
+  5. `ContractTests` (`KsefCoreTests`, compiling `Shared/Snapshot.swift`):
+     - `testTheWidgetDecodesWhatTheWriterWrites`: a real `writeSnapshot` output, with and without `yearSummary`, `credentialNotice` and `sellerNip`, decodes with `SnapshotFile.decode` to the same values;
+     - `testTheWidgetStillDecodesTheFrozenSnapshot`: `formats.json` `snapshotJson` decodes.
+  6. `WidgetModelTests.testRowsShowDisplaySafeSellers`: a snapshot from the installed writer whose seller holds `"\u{202E}Evil\n"` → `row.seller == "Evil"`.
+
+  Run `CORE_TESTS` and `WIDGET_TESTS` → failures.
+- [ ] **Step 3: Implement** as in Interfaces. `WidgetModel.row` applies `displayText(seller, limit: 200)`.
+- [ ] **Step 4: Verify.** `GREEN`; `KsefCoreTests` +5 (301), `KsefWidgetTests` +1 (47).
+- [ ] **Step 5: Commit** `feat: display-safe text in the snapshot; seller NIP and credential notice fields; snapshot contract cross-tested`.
+
+---
+
+### Task 4: The run names an expired credential and writes the notice
+
+Spec 6.4, 7.4, 7.5. Size: small. Verified headlessly: fully.
+
+**Files:** Modify `widget/Core/Run.swift`, `widget/CoreTests/RunTests.swift`.
 
 - [ ] **Step 1: Write the failing tests.**
-  - **Rig changes.** `RunTests.rig` gains `start: Date = START`, used for `FakeClock(start)`. A helper `certificateNotAfter() throws -> Date` returns `try XCTUnwrap(Certificate(pem: String(contentsOf: files.certificateURL, encoding: .utf8)).notAfter)`. The snapshot is read with `jsonObject`.
-  1. `testACertificateCloseToExpiryPutsTheNoticeInTheSnapshot`: `NA = certificateNotAfter()`, `rig(start: NA.addingTimeInterval(-10 * 86_400))`.
-     - The status is complete.
-     - `snapshot["certificateNotice"] as? String == certificateSnapshotNotice(certificateExpiry(notAfter: NA, now: <rig clock at the end>))!`, which starts with `Certyfikat KSeF wygasa `.
-     - `notifications` is empty: the run never reminds.
-  2. `testAFreshCertificateWritesNoNotice`: the default rig → the snapshot has no `certificateNotice` key.
-  3. `testALoginRejectedAfterExpiryNamesTheExpiredCertificate`: `rig(start: NA + 3600 s, authStatus: FakeAuthStatus(code: 460, description: "Uwierzytelnianie zakończone niepowodzeniem z powodu błędu certyfikatu", details: ["Nieważny certyfikat."]))`.
-     - The status is failed, and `reason == expiredCertificateReason(NA)`.
-     - One notification: `("KSeF: błąd pobierania faktur", expiredCertificateReason(NA))`.
-     - A log line starts with `login failed with an expired certificate: Uwierzytelnienie w KSeF nieudane (kod 460`.
-     - The snapshot's `certificateNotice` starts with `Certyfikat KSeF wygasł `.
-  4. `testAnExpiredCertificateKsefStillAcceptsKeepsFetching`: `rig(start: NA + 3600 s, invoices: [fakeInvoice(1)])` → complete, saved 1.
-  5. `testADryRunNamesAnExpiredCertificate`: the same 460 rig with `dryRun: true` → `connectionCheckResult(summary).text == "Błąd: " + expiredCertificateReason(NA)`.
-  6. `WidgetSnapshotTests.testWritesTheCertificateNoticeLast`: `buildSnapshot(…, now: instant("2026-11-26T13:00:00Z"), yearSummary: YearSummaryLine(text: "2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN", warning: false), certificateNotice: "Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach.")`. The written text ends exactly with:
-     ```
-       "yearSummary": {
-         "text": "2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN",
-         "warning": false
-       },
-       "certificateNotice": "Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
-     }
-     ```
-     plus one newline. `testWritesTheTypeScriptBytes` stays unchanged.
-
-  Run `CORE_TESTS` → failures.
+  - **Rig changes.** The `RunTests` rig gains `start: Date = START`. The helper `certificateNotAfter()` parses the rig's certificate. `NA` is that date.
+  1. `testACredentialCloseToExpiryPutsTheNoticeInTheSnapshot`: `start: NA − 10 days` → status complete; the snapshot's `credentialNotice` equals `credentialSnapshotNotice(...)` and starts with `Certyfikat KSeF wygasa `; no notifications.
+  2. `testAFreshCredentialWritesNoNotice`: the default rig → no `credentialNotice` key.
+  3. `testALoginRejectedAfterExpiryNamesTheExpiredCertificate`: `start: NA + 1 h`, auth 460 (`Nieważny certyfikat.`) →
+     - failed, `reason == expiredCredentialReason(NA)`;
+     - one notification `("KSeF: błąd pobierania faktur", <reason>)`;
+     - a log line starting `login failed with an expired certificate: Uwierzytelnienie w KSeF nieudane (kod 460`;
+     - a notice starting `Certyfikat KSeF wygasł `.
+  4. `testAnExpiredCertificateKsefStillAcceptsKeepsFetching`: `start: NA + 1 h`, `invoices: [1]` → complete, saved 1.
+  5. `testADryRunNamesAnExpiredCertificate`: the 460 rig with `dryRun` → `connectionCheckResult(summary).text == "Błąd: " + expiredCredentialReason(NA)`.
 - [ ] **Step 2: Implement.**
-  - In `run()`, wrap only the `authenticate(...)` call. On a throw, if `credentials.certificate.notAfter` is set and `now() >= notAfter`, log the pinned line and throw `KsefError(expiredCertificateReason(notAfter))`; otherwise rethrow.
-  - At the end, pass `certificateNotice: certificateExpiry(certificateURL: options.certificateURL, now: finishedAt).flatMap(certificateSnapshotNotice)` to `buildSnapshot`.
-  - `reportSetupFailure` is unchanged.
-- [ ] **Step 3: Verify.** All earlier `RunTests` pass unchanged. `GREEN`; `KsefCoreTests` 280.
-- [ ] **Step 4: Commit** `feat(core): name an expired certificate and write the expiry notice into the snapshot`.
+  - Wrap only `authenticate(...)`: on a throw, when `credentials.certificate.notAfter` is set and `now() >= notAfter`, log the pinned line and throw `KsefError(expiredCredentialReason(notAfter))`.
+  - At the end, `credentialNotice: credentialValidity(certificateURL: options.certificateURL, now: finishedAt).flatMap(credentialSnapshotNotice)`.
+- [ ] **Step 3: Verify.** All earlier `RunTests` unchanged. `GREEN`; `KsefCoreTests` +5 (306).
+- [ ] **Step 4: Commit** `feat(core): name an expired certificate; credential notice in the snapshot`.
 
 ---
 
-### Task 4: The widget banner
+### Task 5: One health model; the widget banner renders it
 
-Spec 7.5. Size: small. Verified headlessly: model rules and PNG renders. The real widget host is left for the owner.
+Spec 7.8. Size: medium. Verified headlessly: model rules and PNG renders.
 
-**Files:**
-- Modify: `widget/Shared/Snapshot.swift`, `widget/Shared/WidgetModel.swift`, `widget/Tests/Fixtures.swift`, `widget/Tests/SnapshotTests.swift`, `widget/Tests/WidgetModelTests.swift`, `widget/Tests/RenderTests.swift`
-
-**Interfaces:**
-- Produces: `struct Snapshot { …; var certificateNotice: String? }` (`var`, so the memberwise init defaults it to nil and `Decodable` still decodes it). `Fixtures.snapshot(…, certificateNotice: String? = nil)`.
-
-- [ ] **Step 1: Write the failing tests.** Let `NOTICE = "Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach."`.
-  - `SnapshotTests.testDecodesTheCertificateNotice`: `contractJSON` with `,\n  "certificateNotice": "<NOTICE>"` inserted after the `invoices` array → decoded `certificateNotice == NOTICE`. The unchanged `contractJSON` → nil.
-  - `WidgetModelTests.testCertificateNoticeIsTheLowestBanner`: with the notice,
-    - complete and fresh → `Banner(text: NOTICE, tone: .warning)`;
-    - `.partial` → the partial banner;
-    - `.failed` (reason `x`) → `Błąd pobierania: x`;
-    - stale (`now` = updatedAt + 4 h) → the stale banner.
-  - `WidgetModelTests.testRowLimitWithACertificateNotice`: the notice alone → medium 2; the notice plus a year summary → medium 1; large 8.
-  - `RenderTests` (new):
-    - `medium-certificate` (3 invoices, notice);
-    - `medium-certificate-dark`;
-    - `medium-certificate-summary` (notice plus the plain summary of `testRenderMediumSummary`);
-    - `large-certificate-summary` (8 invoices, both).
-
-  Run `WIDGET_TESTS` → compile failure.
-- [ ] **Step 2: Implement.** In `WidgetModel.make`, after the partial branch: `else if let notice = snapshot.certificateNotice { banner = Banner(text: notice, tone: .warning) }`. Nothing else in the view changes.
-- [ ] **Step 3: Verify and render.** `mkdir -p widget/build/renders`, then `TEST_RUNNER_WIDGET_RENDER_DIR="$PWD/widget/build/renders"` + `WIDGET_TESTS` → `** TEST SUCCEEDED **`, `KsefWidgetTests` 53. Open the four new PNGs and check:
-  - the orange banner text is complete (two lines at most);
-  - `medium-certificate-summary` shows exactly one invoice row and the footer, with nothing clipped at the bottom.
-
-  The earlier PNGs are unchanged. `GREEN`.
-- [ ] **Step 4: Commit** `feat(widget): certificate expiry banner`. List the PNG paths in your report.
-
----
-
-### Task 5: The menu shows the widget's data; the shell sends reminders
-
-Spec 6.1, 7.1, 7.3. Size: medium. Verified headlessly:
-- the menu model (all states, hostile titles) by `KsefAppTests`;
-- the shell compiles inside `KsefAppTests`.
-
-Left for the owner: the real menu's look and clicks.
-
-**Files:**
-- Create: `widget/App/InvoiceMenu.swift` (imports `Foundation` only), `widget/AppTests/InvoiceMenuTests.swift`
-- Modify: `widget/project.yml`, `widget/App/StatusMenu.swift`, `widget/App/AppDelegate.swift`, `widget/App/AppModel.swift`
+**Files:** Create `widget/Shared/Health.swift`, `widget/Tests/HealthTests.swift`. Modify `widget/Shared/WidgetModel.swift`, `widget/Tests/Fixtures.swift`, `widget/Tests/RenderTests.swift`.
 
 **Interfaces:**
-- Consumes: `Snapshot`, `SnapshotFile.load(from:)`, `SnapshotLoadError`, `WidgetModel`, `KsefLink` (Shared); `certificateExpiry(certificateURL:now:)`, `certificateMenuLine`, `remindCertificateExpiry`, `AppPaths.certificateReminder` (Task 2).
 - Produces:
   ```swift
-  struct InvoiceMenu: Equatable {
+  enum HealthSeverity: Equatable { case error, warning }
+  enum HealthKind: Int, Comparable { case unreadable, stale, runStuck, failed, credentialExpired, partial,
+                                      credentialExpiring, notificationsOff, alertStyleNone, loginItem }
+  struct HealthIssue: Equatable { let kind: HealthKind; let text: String; let severity: HealthSeverity }
+  enum LoginItemFact: Equatable { case enabled, off, needsApproval }
+  struct CredentialFact: Equatable { let menuLine: String; let expired: Bool }
+  struct HealthFacts: Equatable {
+      var runStartedAt: Date?; var notificationsAllowed: Bool?; var alertStyleNone: Bool
+      var loginItem: LoginItemFact; var credential: CredentialFact?
+  }
+  /// facts == nil in the widget: credential state then comes from snapshot.credentialNotice.
+  func health(_ snapshot: Result<Snapshot, SnapshotLoadError>, facts: HealthFacts?, now: Date) -> [HealthIssue]
+  func iconWarns(_ issues: [HealthIssue]) -> Bool   // any .error
+  ```
+  `WidgetModel.make` takes its banner from `health(result, facts: nil, now:).first`, keeping today's `.missing` banner (not a health issue). Tone: `.error` → `.error`, `.warning` → `.warning`.
+
+- [ ] **Step 1: Write the failing tests** (`HealthTests`; the texts are those of spec 7.8, repeated here):
+  1. `testOrderAndTextsWithAllFacts`.
+     - **Setup.** A stale, failed (`reason X`) snapshot with a `credentialNotice`. Facts: `runStartedAt` = now − 20 min, `notificationsAllowed` false, `alertStyleNone` true, `loginItem` `.off`, credential `("Certyfikat KSeF wygasa za 5 dni (…)", false)`.
+     - **Expected kinds, in order:** stale, runStuck, failed, credentialExpiring, notificationsOff, alertStyleNone, loginItem.
+     - **Expected texts:**
+       - `Dane nieaktualne — ostatnia aktualizacja 26.11 14:00`;
+       - `Pobieranie trwa od <HH:mm> — jeśli widać okno Pęku kluczy, potwierdź je.`;
+       - `Błąd pobierania: X`;
+       - the menu line;
+       - `Powiadomienia są wyłączone — włącz je w Ustawieniach systemowych`;
+       - `Powiadomienia KSeF nie pojawiają się na ekranie — w Ustawieniach systemowych › Powiadomienia › KSeF wybierz styl „Banery” lub „Alerty”.`;
+       - `KSeF nie uruchomi się po zalogowaniu — włącz to w Ustawieniach…`.
+  2. `testWidgetUsesTheSnapshotOnly`: with `facts: nil`, a complete fresh snapshot with a notice → `[credentialExpiring(notice text, .warning)]`; with `.partial` → partial first, then credential.
+  3. `testRunStuck`: `runStartedAt` = now − 14 min → no issue; now − 16 min → runStuck, `.error`.
+  4. `testLoginItemNeedsApproval`: → `Zatwierdź KSeF w Ustawieniach systemowych › Ogólne › Rzeczy otwierane podczas logowania.`, `.warning`.
+  5. `testIconWarnsOnErrorsOnly`: only `.partial` + `alertStyleNone` → false; plus `notificationsOff` → true.
+  6. `testCredentialExpiredIsAnError`: credential fact `expired: true` → kind `credentialExpired`, `.error`, ordered after failed.
+
+  All existing `WidgetModelTests` must pass unchanged.
+
+  **Renders** (new): `medium-credential`, `medium-credential-dark`, `medium-credential-summary` (one row), `large-credential-summary`.
+
+  Run `WIDGET_TESTS` → compile failure.
+- [ ] **Step 2: Implement** `Health.swift` and the `WidgetModel` banner switch.
+- [ ] **Step 3: Verify and render.** `TEST_RUNNER_WIDGET_RENDER_DIR="$PWD/widget/build/renders"` + `WIDGET_TESTS` → succeeded, `KsefWidgetTests` +10 (57). Open the four new PNGs: the banner is complete, and the medium widget with banner and footer shows one row, unclipped. `GREEN`.
+- [ ] **Step 4: Commit** `feat(shared): one health model; the widget banner renders it`. List the PNGs.
+
+---
+
+### Task 6: Shell decisions in Core; the gate and the Keychain (P7, P9)
+
+Spec 7.9. Size: medium. Verified headlessly: fully in Core with `FakeSecretStore`. The real Keychain dialog is an owner check.
+
+**Files:** Create `widget/Core/Shell.swift`, `widget/CoreTests/ShellTests.swift`. Modify `widget/Core/Schedule.swift`, `widget/Core/Secrets.swift`, `widget/Core/StatusLine.swift`, `widget/CoreTests/Support/FakeSecretStore.swift`, `widget/App/AppModel.swift`, `widget/App/AppDelegate.swift`, `widget/App/SettingsWindow.swift`.
+
+**Interfaces:**
+- Produces:
+  ```swift
+  public enum SettingsState: Equatable, Sendable { case missing, broken, ready(Settings)
+      public var settings: Settings? { get }; public var isConfigured: Bool { get } }
+  public func loadSettingsState(_ url: URL) -> SettingsState
+  public func shouldFetch(state: SettingsState, lastRunAt: Date?, now: Date) -> Bool   // ready, verified, RunSchedule.isDue
+  public struct MenuStatus: Equatable { public let line: String; public let canFetch: Bool; public let configured: Bool; public let showsOutcome: Bool }
+  public func menuStatus(state: SettingsState, gateRunning: Bool, snapshot: SnapshotStatus?) -> MenuStatus
+  // RunGate gains `public private(set) var startedAt: Date?` (set with isRunning, cleared after)
+  public protocol SecretStore { func readKeyPassword(interactive: Bool) throws -> String; func saveKeyPassword(_:) throws }
+  // KeychainSecretStore: interactive false adds kSecUseAuthenticationUI: kSecUseAuthenticationUIFail;
+  // errSecInteractionNotAllowed → KsefError(keychainNeedsConfirmation)
+  let keychainNeedsConfirmation = "Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF."
+  func keychainReadError(_ status: OSStatus) -> KsefError
+  @MainActor public final class PasswordCache {
+      public init(); public private(set) var generation: Int
+      public func value() -> String?
+      public func store(_ password: String, readAt generation: Int)   // ignored when generation changed since
+      public func forget()                                             // generation += 1, value = nil
+  }
+  public func isAttended(trigger: String) -> Bool   // "manual", "verified", "launch" → true; "schedule", "wake" → false
+  ```
+  `SettingsState` moves from `AppModel.swift` to Core.
+
+- [ ] **Step 1: Write the failing tests** (`ShellTests`):
+  1. `testLoadSettingsState`: a missing file → `.missing`; garbage → `.broken`; a valid file → `.ready`.
+  2. `testShouldFetch`: `.missing` → false; ready but not verified → false; verified with `lastRunAt` 59 min ago → false, 60 min ago → true, nil → true.
+  3. `testMenuStatus`:
+
+     | Input | line | canFetch | showsOutcome |
+     |---|---|---|---|
+     | `.missing` | `Nie skonfigurowano — otwórz Ustawienia…` | false | false |
+     | ready, not verified | `Sprawdź połączenie w Ustawieniach, aby zacząć pobieranie` | false | false |
+     | ready, verified, gate running | `Pobieranie w toku…` | false | false |
+     | ready, verified, snapshot complete at 2026-11-26T13:00:41Z | `Ostatnio 26.11 14:00 — zakończone` | true | true |
+     | `.broken` with no snapshot | `Jeszcze nie pobierano` | — | false |
+
+  4. `testTheGateRecordsItsStart`: inside `runIfIdle`, `startedAt` is set; after it, nil.
+  5. `testPasswordCacheIgnoresAReadStartedBeforeAForget`: read generation 0 → `forget()` → `store("old", readAt: 0)` → `value() == nil`; `store("new", readAt: 1)` → `"new"`.
+  6. `testUnattendedRunsReadTheKeychainWithoutAPrompt`: `FakeSecretStore` records its `interactive` arguments. `isAttended` gives `schedule` false, `wake` false, `manual` true, `verified` true, `launch` true.
+  7. `testAnInteractionRefusalHasThePinnedMessage`: `keychainReadError(errSecInteractionNotAllowed).message == keychainNeedsConfirmation`; `keychainReadError(errSecItemNotFound)` keeps today's missing-password message.
+  8. `testAppPathsAndStatusLineUnchanged`: every existing `StatusLineTests` passes, with `menuStatusLine` now built from `menuStatus`.
+  9. `testVersionLine`: `["CFBundleShortVersionString": "1.0", "KSeFBuild": "a1b2c3d-dirty"]` → `Wersja 1.0 (a1b2c3d-dirty)`; nil → `Wersja 1.0 (dev)`. `public func versionLine(_ info: [String: Any]?) -> String` lives in `Shell.swift`.
+- [ ] **Step 2: Implement** Core as in Interfaces. Update `FakeSecretStore` and the `KeychainAdapterTests` call sites (compiled, not run).
+- [ ] **Step 3: Wire the shell.**
+  - `AppModel` uses `PasswordCache`. `password(interactive:)` reads with the generation taken before the read.
+  - `fetch(trigger:)` passes `interactive: isAttended(trigger:)`. A refusal goes through `reportSetupFailure` with the pinned message.
+  - `prepareConfiguredLaunch` stores its read with the generation taken before it.
+  - `AppDelegate.tick` uses `shouldFetch`; `menuContent` uses `menuStatus`.
+  - `SettingsWindow.performSave` calls `Notifier.requestAuthorizationIfNeeded()` after `gate.runIfIdle` has returned.
+- [ ] **Step 4: Verify.** `GREEN`; `KsefCoreTests` +9 (315). `APP_TESTS` compiles the shell.
+- [ ] **Step 5: Commit** `refactor: shell decisions in Core; gate start time; no Keychain prompt in unattended runs`.
+
+---
+
+### Task 7: The menu renders the snapshot and the health issues
+
+Spec 7.8, 7.11. Size: medium. Verified headlessly: the menu model in `KsefWidgetTests` (hostile fixtures); the shell compiles. Left for the owner: the real menu.
+
+**Files:** Create `widget/Shared/MenuModel.swift`, `widget/Tests/MenuModelTests.swift`. Modify `widget/App/StatusMenu.swift`, `widget/App/AppDelegate.swift`, `widget/App/AppModel.swift`.
+
+**Interfaces:**
+- Produces:
+  ```swift
+  struct MenuModel: Equatable {
       struct Line: Equatable { let text: String; let warning: Bool }
       struct Row: Equatable { let title: String; let url: URL? }
-      let banner: String?
+      let issues: [Line]          // health issues minus failed/partial when showsOutcome
       let summary: Line?
       let rows: [Row]
       let emptyText: String?
-      /// `statusLineShowsOutcome`: the status line is `Ostatnio … — <outcome>` (MenuState .idle with a snapshot).
-      static func make(_ result: Result<Snapshot, SnapshotLoadError>, now: Date, statusLineShowsOutcome: Bool) -> InvoiceMenu
+      static func make(_ result: Result<Snapshot, SnapshotLoadError>, facts: HealthFacts, now: Date, showsOutcome: Bool) -> MenuModel
   }
-  func menuInvoiceTitle(seller: String, amount: String, date: String) -> String
-  struct MenuContent { …existing…; let certificateLine: String?; let invoices: InvoiceMenu }
-  StatusMenu.init(content:fetchNow:openSettings:openInvoiceFolder:openInvoice: @escaping (URL) -> Void)
+  func menuInvoiceTitle(seller: String, sellerNip: String?, amount: String, date: String) -> String
+  // "\u{2068}" + displayText(seller, limit: 40) + "\u{2069}" + (nip and seller != "NIP <nip>" ? " · NIP <nip>" : "") + " — <amount> — <DD.MM>"
   ```
 
-- [ ] **Step 1: Compile the shell in the app tests.** In `widget/project.yml`:
-  - `KsefWidget` sources become `[App, Shared/KsefLink.swift, Shared/Snapshot.swift, Shared/WidgetModel.swift]`.
-  - `KsefAppTests` sources become `- path: App` with `excludes: ["main.swift"]`, plus `Shared/KsefLink.swift`, `Shared/Snapshot.swift`, `Shared/WidgetModel.swift`, and the `AppTests` folder.
+- [ ] **Step 1: Write the failing tests** (`MenuModelTests`, using `Fixtures.snapshot`):
+  1. `testRowTitles`: `Acme Sp. z o.o.`, NIP `1111111111`, `1230,00 PLN`, 2026-11-26 → `"\u{2068}Acme Sp. z o.o.\u{2069} · NIP 1111111111 — 1230,00 PLN — 26.11"`; with the URL. The seller `NIP 1111111111` → no repeated NIP part. A nil `sellerNip` (an old snapshot) → no NIP part.
+  2. `testLongSellerIsCutAtFortyCharacters`.
+  3. `testHostileSellerCannotReorderOrBreakTheTitle`: the seller `"\u{202E}LTR\u{2066}x\u{2069}\nline2\t**b** [y](https://e.example)"` → the title starts with `"\u{2068}LTRx line2 **b** [y](https://e.example)\u{2069} · NIP"`, with no `\n` or `\t`, and exactly one U+2068 and one U+2069.
+  4. `testDisallowedLinkHasNoUrl`.
+  5. `testIssuesFollowTheHealthModel`: a failed fresh snapshot → `showsOutcome: true` gives no `Błąd pobierania` line; `false` gives it. Stale shows with either.
+  6. `testMissingSnapshotShowsNoRowsAndNoIssueForIt`.
+  7. `testUnreadableSnapshotIsAnIssue`: `Nie można odczytać danych widżetu: bad`.
+  8. `testSummaryAndEmptyText`: the summary is copied with its warning; `Brak zapisanych faktur.` for an empty, not-failed snapshot.
+  9. `testCredentialLineComesFromFactsNotTheSnapshot`: a snapshot notice X plus a facts credential Y → exactly one credential line, Y.
+  10. `testAllEightRows`: 8 invoices → 8 rows.
 
-  Regenerate, then run `APP_TESTS` → `** TEST SUCCEEDED **` (7 tests). If the bundle cannot link a framework the shell uses, fall back: add only `App/InvoiceMenu.swift` and `App/StatusMenu.swift` instead of the whole folder, and say so in your report.
-- [ ] **Step 2: Write the failing tests** (`InvoiceMenuTests`). A private helper builds a `Snapshot` with these defaults:
-  - `updatedAt` 2026-11-26T13:00:41.123Z, status complete, today 2026-11-26, `savedToday` 0;
-  - a given list of `(seller, amount, issueDate, viewUrl)`;
-  - an optional `yearSummary` and `certificateNotice`;
-  - `NOW` = 2026-11-26T13:20:00Z.
-
-  The tests:
-  1. `testRowTitles`: seller `Acme Sp. z o.o.`, amount `1230,00 PLN`, date `2026-11-26`, URL `https://qr.ksef.mf.gov.pl/invoice/1111111111/26-11-2026/h` → row `("\u{2068}Acme Sp. z o.o.\u{2069} — 1230,00 PLN — 26.11", that URL)`.
-  2. `testLongSellerIsCutAtFortyCharacters`: seller `Bardzo Długa Nazwa Sprzedawcy Spółka z ograniczoną odpowiedzialnością` → the title starts with `"\u{2068}" + String(seller.prefix(39)) + "…\u{2069} — "`.
-  3. `testHostileSellerCannotReorderOrBreakTheTitle`: seller `"\u{202E}LTR\u{2066}x\u{2069}\nline2\t**b** [y](https://e.example)"` → title `"\u{2068}LTRx line2 **b** [y](https://e.example)\u{2069} — 1,00 PLN — 26.11"`. The title contains no `\n` or `\t`, and exactly one U+2068 and one U+2069.
-  4. `testDisallowedLinkHasNoUrl`: `viewUrl` `https://evil.example/x` → `url == nil`.
-  5. `testMissingSnapshotShowsNothing`: `.failure(.missing)` with either flag → `InvoiceMenu(banner: nil, summary: nil, rows: [], emptyText: nil)`.
-  6. `testUnreadableSnapshotShowsTheWidgetMessage`: `.failure(.unreadable("bad"))` with either flag → `banner == "Nie można odczytać danych widżetu: bad"`.
-  7. `testStaleBannerShowsWithAnyStatusLine`: `now` = updatedAt + 4 h → `banner == "Dane nieaktualne — ostatnia aktualizacja 26.11 14:00"` for both flags; the rows are still listed.
-  8. `testFailedAndPartialBannersOnlyWithoutTheOutcomeLine`:
-     - `.failed` with reason `X`, fresh: flag true → nil; flag false → `Błąd pobierania: X`;
-     - `.partial`: flag true → nil; flag false → `Pobrano częściowo — reszta przy następnym uruchomieniu.`
-  9. `testTheCertificateNoticeIsNeverAMenuBanner`: complete and fresh with a `certificateNotice` → `banner == nil` for both flags.
-  10. `testSummaryAndEmptyText`:
-      - `yearSummary (text: "2026 netto · wydatki 1230,00 PLN · przychody 0,00 PLN", warning: true)` → `summary == Line(text: same, warning: true)`;
-      - no invoices with status complete → `emptyText == "Brak zapisanych faktur."`;
-      - `.failed` with no invoices → `emptyText == nil`.
-
-  Run `APP_TESTS` → compile failure.
-- [ ] **Step 3: Implement `InvoiceMenu.swift`.**
-  - `make` maps `WidgetModel.make(result, now:)`: rows → `Row(title: menuInvoiceTitle(seller:amount:date:), url: row.url)`, footer → `summary`, `emptyText`.
-  - **Banner.**
-    - `.failure(.missing)` → nil.
-    - `.failure(.unreadable)` → `model.banner?.text`.
-    - On success:
-      - stale (`now >= updatedAt + WidgetModel.staleAfter`) → `model.banner?.text`;
-      - else failed or partial → `statusLineShowsOutcome ? nil : model.banner?.text`;
-      - else nil.
-  - `menuInvoiceTitle` sanitises as pinned in Global Constraints, using `unicodeScalars` and `Character` counts.
-- [ ] **Step 4: Wire the shell.**
-  - **`AppDelegate`.**
-    - The body of the loop in `application(_:open:)` moves into `private func openLink(_ url: URL)`; the loop calls it, and `StatusMenu`'s `openInvoice` calls it too.
-    - `menuContent()` computes `displayed` as today. It adds `certificateLine: state.isConfigured ? certificateExpiry(certificateURL: model.paths.certificate, now: Date()).flatMap(certificateMenuLine) : nil` and `invoices: InvoiceMenu.make(SnapshotFile.load(from: model.paths.snapshot), now: Date(), statusLineShowsOutcome: <displayed is .idle(.some)>)`.
-  - **`StatusMenu.menuNeedsUpdate`** builds the items in the order of spec 7.1:
-    - certificate line: enabled, action opens settings, image `NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)`;
-    - banner: disabled, same image;
-    - summary: disabled, image only when `warning`;
-    - separator, then the rows;
-    - empty text: disabled;
-    - the existing items.
-
-    A row item has `representedObject = url`, a target/action calling `openInvoice`, and `isEnabled = url != nil`. The second separator group is omitted when there are no rows and no empty text. Titles go only through `NSMenuItem(title:…)`.
-  - **`AppModel.fetch`**, right after `WidgetCenter.shared.reloadTimelines(…)`: `await remindCertificateExpiry(certificateURL: paths.certificate, stateURL: paths.certificateReminder, now: Date(), notify: { try await Notifier.post($0, $1) }, log: { logger.notice("\($0, privacy: .public)") })`.
-- [ ] **Step 5: Verify.** `APP_TESTS` → `** TEST SUCCEEDED **`, `KsefAppTests` 17; this also compiles the shell. `grep -n "attributedTitle" widget/App` → no output. `GREEN`.
-- [ ] **Step 6: Commit** `feat(app): show the widget's invoices and summary in the menu; certificate reminders after each run`.
+  Run `WIDGET_TESTS` → compile failure.
+- [ ] **Step 2: Implement `MenuModel.swift`.**
+- [ ] **Step 3: Wire the shell.**
+  - **`AppModel`** builds `HealthFacts`:
+    - `runStartedAt` = `gate.startedAt`;
+    - `notificationsAllowed` and `alertStyleNone` from `UNNotificationSettings`, refreshed on each menu open and timer tick (async; the last known value is used);
+    - `loginItem` from `LoginItem.status`;
+    - `credential` from `credentialValidity(certificateURL:now:).flatMap(credentialMenuLine)`.
+  - **`StatusMenu.menuNeedsUpdate`** builds the items in the order of spec 7.11:
+    - status line;
+    - issue lines: disabled, with the ⚠ image; the credential line is enabled and opens **Ustawienia…**;
+    - summary;
+    - separator, rows (`representedObject` = URL, enabled only with a URL, opening through `AppDelegate.openLink`), empty text;
+    - the actions;
+    - separator, `versionLine(Bundle.main.infoDictionary)` (disabled), **Zakończ**.
+  - **Icon.** `refreshIcon` uses `iconWarns(health(...))`. `AppDelegate` starts a 60-second repeating `Timer` that calls `refreshIcon`.
+  - **Reminder.** `AppModel.fetch` calls `remindCredentialExpiry(certificateURL: paths.certificate, stateURL: paths.credentialReminder, now: Date(), notify: Notifier.post, log:)` after the widget reload.
+  - Remove the old notification-warning line: the health model covers it.
+- [ ] **Step 4: Verify.** `GREEN`; `KsefWidgetTests` +10 (67). `grep -rn "attributedTitle" widget/App widget/Shared` → nothing.
+- [ ] **Step 5: Commit** `feat: the menu shows the widget's invoices, summary and health issues; credential reminders`.
 
 ---
 
-### Task 6: The certificate line in the settings window
+### Task 8: The credential line in the settings window
 
-Spec 7.3. Size: small. Verified headlessly: PNG renders. Left for the owner: the line with their real certificate.
+Spec 7.4. Size: small. Verified headlessly: renders.
+
+**Files:** Modify `widget/App/SettingsView.swift`, `widget/App/SettingsWindow.swift`, `widget/AppTests/SettingsRenderTests.swift`.
+
+- [ ] **Step 1: Failing renders.** `SettingsForm` gains `var credentialLine: CredentialLine?`, and the helper gains the parameter. New renders:
+  - `settings-credential-warning` (`Ważny do 26.12.2026 19:29 — wygasa za 12 dni. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.`, `.warning`);
+  - `-warning-dark`;
+  - `settings-credential-expired` (`Wygasł 26.12.2026 19:29 — pobieranie nie działa. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.`, `.expired`).
+- [ ] **Step 2: Implement.**
+  - The certificate row becomes a `VStack` of `fileRow` and `Text(verbatim:)` (`.caption`, `.secondary`/`.orange`/`.red`).
+  - `makeForm` reads the stored certificate; `chooseFile` reads the chosen one; a successful credential save recomputes it.
+  - The window footer shows `Wersja …` (as in the menu) in `.caption .secondary`.
+- [ ] **Step 3: Verify and render.** `TEST_RUNNER_SETTINGS_RENDER_DIR=…` + `APP_TESTS` → `KsefAppTests` +3 (10). Open the PNGs. `GREEN`.
+- [ ] **Step 4: Commit** `feat(app): credential validity and version in the settings window`.
+
+---
+
+### Task 9: Build identity, exact entitlements, safer install, CI renders (P15, P7)
+
+Spec 7.10. Size: medium. Verified headlessly:
+- the scripts by stand-in runs;
+- the CI file by YAML lint and a local run of its skip check on a saved test log.
+
+CI itself runs when the orchestrator opens the PR.
 
 **Files:**
-- Modify: `widget/App/SettingsView.swift`, `widget/App/SettingsWindow.swift`, `widget/AppTests/SettingsRenderTests.swift`
+- Modify: `widget/project.yml`, `scripts/build-app.sh`, `scripts/install-app.zsh`, `.github/workflows/ci.yml`, `widget/CoreTests/ShellTests.swift`
+- Create: `widget/App/Info.plist` (generated by XcodeGen from `info:`, tracked)
 
 **Interfaces:**
-- Consumes: `CertificateLine`, `CertificateTone`, `certificateExpiry(certificateURL:now:)`, `certificateSettingsLine` (Task 2).
-- Produces: `SettingsForm` gains `var certificateLine: CertificateLine?` (after `keyName`).
+- Consumes: `versionLine` (Task 6).
 
-- [ ] **Step 1: Write the failing renders.**
-  - `SettingsRenderTests.form(...)` gains `certificateLine: CertificateLine? = nil`.
-  - New renders (`stored: true`, `nip: "5265877635"`):
-    - `settings-certificate-warning`: `CertificateLine(text: "Ważny do 26.12.2026 19:29 — wygasa za 12 dni. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.", tone: .warning)`;
-    - `settings-certificate-warning-dark`: the same in dark;
-    - `settings-certificate-expired`: `CertificateLine(text: "Wygasł 26.12.2026 19:29 — pobieranie nie działa. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.", tone: .expired)`.
+- [ ] **Step 1: (none: `versionLine` and its test are in Task 6.)**
+- [ ] **Step 2: Build stamp.**
+  - In `project.yml`, the app target gets `info: {path: App/Info.plist, properties: {KSeFBuild: "$(KSEF_BUILD)"}}`, and the base settings get `KSEF_BUILD: dev`.
+  - `CFBundleVersion` must stay numeric (one to three integers), which is why `git describe` goes into its own key (spec 5.5).
+  - `build-app.sh` passes `KSEF_BUILD="$(git -C $REPO describe --always --dirty)"` and `CURRENT_PROJECT_VERSION="$(git -C $REPO rev-list --count HEAD)"` to `xcodebuild`.
+  - The menu and the settings footer already call `versionLine`; they now show the stamped build.
+- [ ] **Step 3: Exact entitlements.** In `build-app.sh`, add `check_entitlements <bundle> [<expected .entitlements>]`:
+  - normalise both sides with `plutil -convert xml1 -o - -`;
+  - an empty `codesign -d --entitlements - --xml` output means "none";
+  - fail with `error: <bundle> entitlements differ from <expected or none>`.
 
-  Run `APP_TESTS` → compile failure.
-- [ ] **Step 2: Implement.**
-  - **`SettingsView`.** The certificate row's content becomes a `VStack(alignment: .leading, spacing: 4)` of `fileRow(...)` and, when a line is set, `Text(verbatim: line.text)` with `.font(.caption)`, `.fixedSize(horizontal: false, vertical: true)` and `.foregroundStyle`: `.secondary` (normal), `.orange` (warning), `.red` (expired).
-  - **`SettingsWindow`:**
-    - `makeForm` sets `certificateLine: certificateExpiry(certificateURL: app.paths.certificate, now: Date()).map(certificateSettingsLine)`;
-    - `chooseFile(certificate: true)` sets it from the chosen URL (nil when unreadable);
-    - after a successful save that included credentials, it recomputes it from `app.paths.certificate`.
-- [ ] **Step 3: Verify and render.** `mkdir -p widget/build/renders`, then `TEST_RUNNER_SETTINGS_RENDER_DIR="$PWD/widget/build/renders"` + `APP_TESTS` → `** TEST SUCCEEDED **`, `KsefAppTests` 20. Open the three new PNGs:
-  - the line wraps under the certificate row without clipping;
-  - orange and red are legible in light and dark.
-
-  `GREEN`.
-- [ ] **Step 4: Commit** `feat(app): certificate validity in the settings window`. List the PNG paths.
+  Call it for the app (none) and the extension (`widget/Extension/Extension.entitlements`), after `check_hardened`. It must hold for both the ad-hoc and the Developer ID signature.
+  - **Negative stand-in check** (no app build): run the function against `/System/Applications/Calculator.app` with the expected file `widget/Extension/Extension.entitlements` → it must print the error and return 1. Do not run Calculator.
+- [ ] **Step 4: Keep the previous bundle.** In `install-app.zsh`, add `keep_previous <installed>`: when `$installed` exists, `ditto -c -k --keepParent "$installed" "${installed:h}/${installed:t:r}-previous.zip"`. `install_app` calls it right before `rm -rf`.
+  - **Stand-in:** in a scratch folder, create `Foo.app/Contents/x`, `source scripts/install-app.zsh`, run `keep_previous <scratch>/Foo.app` → `Foo-previous.zip` exists, and `ditto -x -k` into another folder gives an identical tree (`diff -r`). Nothing is opened.
+- [ ] **Step 5: CI** (`.github/workflows/ci.yml`):
+  - **Xcode.** The "Select Xcode" step becomes:
+    ```yaml
+    XCODE=$(ls -d /Applications/Xcode_27*.app | grep -viE 'beta|release_candidate|_rc' | sort -V | tail -1)
+    sudo xcode-select -s "$XCODE"
+    ```
+    plus the two version prints.
+  - **Render folders.** A step `mkdir -p "$RUNNER_TEMP/renders"`, then append `TEST_RUNNER_WIDGET_RENDER_DIR=$RUNNER_TEMP/renders` and `TEST_RUNNER_SETTINGS_RENDER_DIR=$RUNNER_TEMP/renders` to `"$GITHUB_ENV"`.
+  - **Test steps.** Each starts with `set -o pipefail` and pipes `xcodebuild … test 2>&1 | tee "$RUNNER_TEMP/<name>.log"`.
+  - **Skip check.** A step "No skipped tests except the opt-in Keychain test":
+    ```bash
+    if grep -hE "Test Case .* skipped" "$RUNNER_TEMP"/*.log | grep -v KeychainAdapterTests; then echo "error: skipped tests" >&2; exit 1; fi
+    ```
+  - **Upload.** `- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2`, with `if: always()` and `name: renders`, `path: ${{ runner.temp }}/renders/*.png`, `if-no-files-found: error`. Re-check the SHA first: `gh api repos/actions/upload-artifact/git/ref/tags/v7.0.2 --jq .object.sha` must print it.
+  - **Local check.** Run the skip check on a saved `CORE_TESTS` log: it prints nothing besides the Keychain test. Then run it on a log where a render test was skipped (run `WIDGET_TESTS` without the render variable): it must fail.
+- [ ] **Step 6: Verify.** `GREEN`; `KsefCoreTests` unchanged (315). `zsh -n scripts/build-app.sh` and `zsh -n scripts/install-app.zsh` → no output.
+- [ ] **Step 7: Commit** `build: version stamp, exact entitlements, previous bundle kept, CI renders and skip check`.
 
 ---
 
-### Task 7: Docs, TEST login check and the single app build
+### Task 10: Docs, one TEST login, the single app build
 
-Spec 10. Size: small. Verified headlessly: one ad-hoc build, its signature checks and the `pluginkit` filter; one TEST login.
+Spec 10 (items 4–8). Size: small.
 
-**Files:**
-- Modify: `README.md`, `AGENTS.md`
+**Files:** Modify `README.md`, `AGENTS.md`.
 
 - [ ] **Step 1: README.**
-  - **"Running":** the menu now shows, under the status line:
-    - the certificate line (from 30 days before expiry; clicking opens the settings);
-    - a banner when the snapshot is unreadable or stale, or when a failure or partial run is not already in the status line;
-    - the year summary line;
-    - the latest invoices (up to 8, each opening its KSeF page);
-    - then the existing items.
-  - **"Desktop widget":** add the certificate banner (lowest priority, orange) to the banner list, and say that a medium widget with the summary then shows one row.
-  - **New section "Certificate expiry"**, after "Desktop widget":
-    - the 30/7/1-day notifications, each sent once per certificate and remembered in `certificate-reminder.json` in the app folder;
-    - where the state is shown, with the exact copy of spec 7.3;
-    - after expiry, the run fails with `Certyfikat KSeF wygasł …` once KSeF refuses the login;
-    - renewal: get a new certificate in Aplikacja Podatnika KSeF, choose it in **Ustawienia…**, press **Zapisz**, then **Sprawdź połączenie**; the widget banner goes at the next run.
-  - **"Troubleshooting":** `Certyfikat KSeF wygasł …` → renew as above.
-  - **New section "After updating to the menu and certificate reminder"**, after "After updating to the year summary": spec section 10, items 1–3.
-  - Add the new spec to the design links.
+  - **"Running":** the menu contents (spec 7.11) and the health lines (spec 7.8 table); the icon rule and the 60-second re-check.
+  - **"Desktop widget":** the banner now comes from the same health list.
+  - **New section "Credential expiry":** the thresholds, the copy, the reminder file, the failure after expiry, and renewal (Aplikacja Podatnika KSeF → **Ustawienia…** → **Zapisz** → **Sprawdź połączenie**).
+  - **"Build and install":** the version line, `KSeF-previous.zip` and how to restore it (`ditto -x -k ~/Applications/KSeF-previous.zip ~/Applications`, then open), and the entitlements check.
+  - **"Troubleshooting":**
+    - `Pęk kluczy wymaga potwierdzenia…` → choose **Pobierz teraz** and allow access;
+    - `Certyfikat KSeF wygasł …` → renew.
+  - **New section "After updating to the menu and credential reminder":** spec 10, items 4–8.
+  - Every behaviour statement cites its Core or Shared function and test.
 - [ ] **Step 2: AGENTS.md.**
-  - First paragraph: one sentence each on the menu showing the snapshot's invoices and summary, and on certificate expiry reminders. Add the new spec to the design list.
-  - "State": `certificate-reminder.json` (0600) in the app folder.
+  - The logic rule becomes spec 7.7's wording (Shared for what the widget or menu renders; Core for the rest).
+  - "State": `credential-reminder.json` in the app folder; the snapshot folder is 0700.
+  - "Known follow-ups": P11 (dead-man notification, pending the owner's 2-minute delivery check); applying `displayText` to notifications and the report (their formats are byte-pinned display goldens).
 - [ ] **Step 3: Pre-build checks.**
-  - `git status --short` → only `README.md` and `AGENTS.md`.
-  - `git grep -n <your login name>` → nothing; `git grep -nE "DEVELOPMENT_TEAM|Developer ID Application:"` → nothing.
+  - `git status --short` → only the two docs.
+  - `git grep -n <your login name>` → nothing.
   - The import check prints the four modules.
-  - `GREEN` with counts `KsefCoreTests` 280, `KsefWidgetTests` 53, `KsefAppTests` 20, E2E builds.
-- [ ] **Step 4: One TEST login.** Check `TZ=Europe/Warsaw date` (not 16:00–18:00). Then `xcodebuild … -scheme KsefE2ETests test -only-testing:KsefE2ETests/AuthE2ETests` → `** TEST SUCCEEDED **`. This proves that `Certificate` still signs and logs in with RSA and EC after the `notAfter` change.
-- [ ] **Step 5: Build the app, once.** Run `scripts/build-app.sh` (no arguments) and read the whole output. Expect:
-  - no warning lines in `widget/` sources;
-  - `hardened runtime present and no get-task-allow in the app and the extension`;
-  - a designated requirement containing `cdhash`;
+  - `GREEN`: `KsefCoreTests` 315, `KsefWidgetTests` 67, `KsefAppTests` 10.
+- [ ] **Step 4: One TEST login.** Check the time. Then `xcodebuild … -scheme KsefE2ETests test -only-testing:KsefE2ETests/AuthE2ETests` → succeeded.
+- [ ] **Step 5: Build the app, once.** Run `scripts/build-app.sh` and read the whole output. Expect:
+  - no warnings in `widget/`;
+  - the hardened-runtime line;
+  - the new entitlements checks passing;
+  - `cdhash`;
   - `built … (not installed)`.
 
-  Then run the two `pluginkit` checks of Global Constraints. Do not open, launch or copy the built app.
-- [ ] **Step 6: Commit** `docs: menu contents, certificate expiry and owner checks`.
+  Then: `/usr/libexec/PlistBuddy -c "Print :KSeFBuild" widget/build/Build/Products/Release/KSeF.app/Contents/Info.plist` prints the `git describe` of `HEAD`, and `… "Print :CFBundleVersion"` prints an integer. Then run both `pluginkit` checks. Do not open the app.
+- [ ] **Step 6: Commit** `docs: menu, health, credential expiry, build identity and owner checks`.
 
 ---
 
 ## Done when
 
-- `KsefCoreTests` 280, `KsefWidgetTests` 53 and `KsefAppTests` 20 pass offline. `KsefE2ETests` compiles, and `AuthE2ETests` passed once on TEST.
-- The 4 widget PNGs (Task 4) and 3 settings PNGs (Task 6) were looked at, and their paths reported.
-- The app was built exactly once (Task 7), not installed and not launched. The filtered `pluginkit` check prints `0`.
-- Nothing personal is tracked, `git status` is clean, and `widget/CoreTests/Fixtures/` is unchanged.
+- `KsefCoreTests` 315, `KsefWidgetTests` 67 and `KsefAppTests` 10 pass offline. `KsefE2ETests` compiles, and `AuthE2ETests` passed once on TEST.
+- The 4 widget and 3 settings PNGs were looked at, with paths reported.
+- The scripts' stand-in checks passed.
+- The app was built once, not installed or launched. The `pluginkit` check prints `0`. `git status` is clean.
 
 ## Verifiable headlessly vs left for the owner
 
-| Task | Implementer verifies | Owner verifies after `scripts/build-app.sh --install` (spec 10) |
+| Task | Implementer verifies | Owner verifies after installing (spec 10) |
 |---|---|---|
-| 1–3 | parsing, day counts, copy, reminder memory, run failure wording, snapshot bytes; one TEST login | the real certificate's date in the settings window; the 30-day notification when it comes (item 2) |
-| 4 | widget rules, PNG renders | the banner in the real widget, light and dark (item 2) |
-| 5 | menu model in every state, hostile titles, shell compiles | the real menu: summary line, invoices, clicks open KSeF pages (item 1); real seller names read well (item 3) |
-| 6 | settings renders | the line with their certificate (item 2) |
-| 7 | docs, one ad-hoc build, no registration left | — |
+| 1–4 | parsing, copy, reminder memory, sanitised snapshot, contract, run wording | the real certificate's date; the 30-day notification when due (item 5) |
+| 5 | health ordering, widget renders | the widget banner and the 0600 snapshot read (item 6) |
+| 6 | shell decisions, password cache, non-interactive read flag | no Keychain prompt in a scheduled run after a rebuild (item 7) |
+| 7–8 | menu model with hostile data, settings renders | the real menu and clicks (item 4) |
+| 9 | version line, entitlements check (both ways), zip stand-in, CI skip check locally | `Wersja …` matches the installed commit; `KSeF-previous.zip`; the Developer ID install still passes the new checks (item 8) |
+| 10 | one ad-hoc build, one TEST login | — |
