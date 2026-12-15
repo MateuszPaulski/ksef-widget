@@ -12,12 +12,14 @@ public struct RunOptions: Sendable {
     public var log: @Sendable (String) -> Void
     public var snapshotURL: URL
     public var dryRun: Bool
+    /// Where the announce mark lives; nil announces without remembering.
+    public var announceMarkURL: URL?
 
     public init(
         settings: Settings, certificateURL: URL, keyURL: URL, keyPassword: String, transport: any HTTPTransport,
         sleep: @escaping @Sendable (Int) async -> Void, now: @escaping @Sendable () -> Date,
         notify: @escaping @Sendable (String, String) async throws -> Void, log: @escaping @Sendable (String) -> Void,
-        snapshotURL: URL, dryRun: Bool = false
+        snapshotURL: URL, dryRun: Bool = false, announceMarkURL: URL? = nil
     ) {
         self.settings = settings
         self.certificateURL = certificateURL
@@ -30,6 +32,7 @@ public struct RunOptions: Sendable {
         self.log = log
         self.snapshotURL = snapshotURL
         self.dryRun = dryRun
+        self.announceMarkURL = announceMarkURL
     }
 }
 
@@ -42,6 +45,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let startedAt = now()
     var saved: [InvoiceMetadata] = []
     var summary: RunSummary
+    var openedStore: Store?
     var folderChecked = false
     var ledgerCompleted = false
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
@@ -52,6 +56,11 @@ public func run(_ options: RunOptions) async -> RunSummary {
         if !hasMarker && !options.dryRun { try writeDataFolderMarker(dataDir, settings: settings) }
         let credentials = try loadCredentials(certificateURL: options.certificateURL, keyURL: options.keyURL, password: options.keyPassword)
         let store = try Store.open(dataDir: dataDir, now: now)
+        openedStore = store
+        if !options.dryRun, let markURL = options.announceMarkURL {
+            let unannounced = unannouncedEntries(store.entriesAtOpen, mark: readAnnounceMark(markURL), dataDir: dataDir, log: log)
+            saved = unannounced.map { InvoiceMetadata($0) }
+        }
         let http = KsefHTTP(apiBase: settings.environment.apiBase, transport: options.transport, sleep: options.sleep)
         let accessToken = try await authenticate(
             http: http, credentials: credentials, nip: settings.nip, environment: settings.environment, now: now, sleep: options.sleep
@@ -104,15 +113,27 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let repeatedFailure = summary.status == .failed && summary.saved.isEmpty
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
+    var nothingAnnounced = false
     if summary.status != .complete || !summary.saved.isEmpty {
+        var reported = true
         do {
             try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment))
         } catch {
+            reported = false
             log("could not write the report: \(errorMessage(error))")
         }
+        var notified = false
         if repeatedFailure { log("repeated failure, notification skipped") }
         if !repeatedFailure, let notification = formatNotification(summary) {
-            await notifyLogging(notification.title, notification.message, notify: options.notify, log: log)
+            notified = await notifyLogging(notification.title, notification.message, notify: options.notify, log: log)
+        }
+        nothingAnnounced = !summary.saved.isEmpty && !reported && !notified
+    }
+    if let markURL = options.announceMarkURL, let openedStore, !nothingAnnounced {
+        do {
+            try writeAnnounceMark(AnnounceMark(dataDir: dataDir.path, indexLines: openedStore.indexCount), to: markURL)
+        } catch {
+            log("could not save the announce mark: \(errorMessage(error))")
         }
     }
 
@@ -160,13 +181,16 @@ private func isRepeatedFailure(_ failureKey: String?, snapshotURL: URL, now: Dat
     return previous.failureKey == failureKey && previous.today == warsawDay(now)
 }
 
+@discardableResult
 private func notifyLogging(
     _ title: String, _ message: String, notify: @Sendable (String, String) async throws -> Void, log: @Sendable (String) -> Void
-) async {
+) async -> Bool {
     do {
         try await notify(title, message)
+        return true
     } catch {
         log("could not show the notification: \(errorMessage(error))")
+        return false
     }
 }
 

@@ -5,6 +5,7 @@ public struct AppPaths: Sendable {
     public let settings: URL
     public let certificate: URL
     public let key: URL
+    public let announceMark: URL
     public let snapshot: URL
     public let defaultDataDir: URL
 
@@ -14,6 +15,7 @@ public struct AppPaths: Sendable {
         settings = appFolder.appendingPathComponent("settings.json")
         certificate = appFolder.appendingPathComponent("ksef-auth.crt")
         key = appFolder.appendingPathComponent("ksef-auth.key")
+        announceMark = appFolder.appendingPathComponent("announced.json")
         snapshot = support.appendingPathComponent("ksef-daily-fetch/widget.json")
         defaultDataDir = home.appendingPathComponent("Documents/KSeF", isDirectory: true)
     }
