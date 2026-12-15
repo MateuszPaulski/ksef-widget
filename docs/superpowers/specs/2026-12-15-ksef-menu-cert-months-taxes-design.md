@@ -162,7 +162,7 @@ The ledger supplies the issue date (and the KSeF number's date). Every figure is
 - **Process.** Every PR gets a docs check: statements in README/AGENTS.md about behaviour must cite a Core function with a test, or be removed.
 
 The owner's decisions on the review's open questions (D):
-1. **Developer ID install: no** (corrected by the orchestrator). The owner has no Developer ID of their own; the identities on this Mac belong to a client and must never be used for this app.
+1. **Developer ID install: no** (corrected by the orchestrator). The owner has no Developer ID of their own, so ad-hoc signing stays the normal path; an identity that belongs to an employer or a client must never be used for this app.
    - Ad hoc stays the normal install path (`scripts/build-app.sh --install`). The script's optional identity parameter stays as it is.
    - The README gains one sentence: never sign a personal app with an employer's or a client's identity.
    - With ad hoc, the Keychain asks again after every rebuild (TN3127: an ad-hoc DR "is tied to that specific version of the code"). That makes P9 essential: unattended runs never raise or wait on a Keychain prompt, and a held gate shows as "run stuck" (PR A, 7.9, 7.8).
@@ -237,7 +237,7 @@ On-demand Core queries, cached until a run finishes and loaded off the main thre
 **The mark.** `announced.json` in the private app folder holds `{"dataDir":"<absolute path of the invoice folder>","indexLines":<n>}` (compact, one newline, 0600), where `indexLines` counts the index entries already announced. It is written with `writePrivately`.
 
 (S) **In every non-dry run that opened the store:**
-1. Read the mark. If it is missing, unreadable, for another `dataDir`, or larger than the index, it is a **baseline**: nothing older is announced (no flood after installing this version, or after switching folders), and the log says `announce mark reset to <n>`.
+1. Read the mark. If it is missing, unreadable, for another `dataDir`, or larger than the index, it is a **baseline**: nothing older is announced (no flood after installing this version, or after switching folders), and the log says `announce mark reset to <n>`. A run that finds no usable mark writes the baseline mark (the index's line count at open) immediately, before the download, so invoices saved by a run that dies lie beyond it and are announced next time.
 2. Index entries beyond the mark at the start of the run are **unannounced**. They join the run's saved invoices, ahead of the new ones, for the report section, the notification and the repeated-failure rule. A run that only has unannounced entries notifies `KSeF: N nowe faktury` as usual.
 3. After the report and notification step, write the mark with the index's current line count, if at least one of the two succeeded. If both the report write and the notification failed, the mark stays and the next run retries. A failed write logs `could not save the announce mark: …` and is retried by the next run, which re-announces at worst.
 
@@ -247,7 +247,7 @@ Announcement is at-least-once: a crash between the report and the mark repeats a
 - `RunOptions` gains `stopRequested: @Sendable () -> Bool`.
 - `syncInvoices` checks it before each invoice download. When true, it ends the download as `.partial("Pobieranie przerwane przy zamykaniu aplikacji.")`; the checkpoint is not advanced past unprocessed invoices.
 - The ledger checks it before each query and stops (log `ledger stopped: quit`).
-- A quit-stopped run never writes the snapshot: a fresh `updatedAt` would make the relaunch after a reinstall wait an hour (`RunSchedule.lastRunAt`). With nothing to announce, it also writes neither a report nor a notification. Otherwise the usual partial announcement applies: `KSeF: pobrano częściowo (N)` with body `Pobieranie przerwane przy zamykaniu aplikacji. Reszta przy następnym uruchomieniu.`
+- A run stopped by a quit during the download does not write the snapshot: a fresh `updatedAt` would make the relaunch after a reinstall wait an hour (`RunSchedule.lastRunAt`). A quit that lands during the year-summary step of an otherwise completed run still writes it, because that run is not quit-stopped. With nothing to announce, it also writes neither a report nor a notification. Otherwise the usual partial announcement applies: `KSeF: pobrano częściowo (N)` with body `Pobieranie przerwane przy zamykaniu aplikacji. Reszta przy następnym uruchomieniu.`
 - The app implements `applicationShouldTerminate`:
   - with no run in progress, it terminates now;
   - otherwise it requests the stop, answers `.terminateLater`, and replies `true` when the run's task ends or after **8 seconds**, whichever comes first (the install script waits 10).

@@ -13,10 +13,10 @@ The app does not handle a quit request, and the install script waits 10 seconds 
 
 - **The mark.** A new file in the app folder, `announced.json` (`{"dataDir":"<absolute invoice folder path>","indexLines":<n>}`, 0600), records how many index entries have been announced for that invoice folder.
 - **Each run** announces the entries beyond the mark together with the run's new invoices, then writes the mark.
-- **A baseline.** A missing or unreadable mark, a mark for another folder, or a mark larger than the index is a baseline: nothing older is announced.
+- **A baseline.** A missing or unreadable mark, a mark for another folder, or a mark larger than the index is a baseline: nothing older is announced. A run that finds no usable mark writes the baseline mark at once, before the download, so invoices saved by a run that dies lie beyond it and are announced next time.
 - **A quit request during a run.**
   - The download stops at the next invoice boundary, and the ledger before its next query.
-  - The run announces what it saved: a partial outcome with the pinned reason, or nothing when there is nothing to announce. A quit-stopped run never rewrites the snapshot, so the relaunch is due as before.
+  - The run announces what it saved: a partial outcome with the pinned reason, or nothing when there is nothing to announce. A run stopped by a quit during the download does not rewrite the snapshot, so the relaunch is due as before; a quit that lands during the year-summary step of an otherwise completed run still rewrites it.
   - The mark advances only when the report or the notification succeeded.
   - The app replies to the termination request when the run ends, or after 8 seconds, whichever comes first.
 

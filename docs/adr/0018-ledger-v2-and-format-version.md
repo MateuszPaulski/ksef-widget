@@ -1,7 +1,7 @@
 # ADR-0018 — Ledger v2 lines, a folder format version, a rebuild from the previous year, dedupe on read and a tolerated torn last line
 
 Date: 2026-12-15
-Status: accepted
+Status: proposed
 
 ## Context
 
