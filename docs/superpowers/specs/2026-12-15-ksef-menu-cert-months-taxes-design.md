@@ -1,51 +1,67 @@
-# KSeF menu parity, certificate expiry, month breakdown and tax estimates — design
+# KSeF safety foundation, menu parity, credential validity, month breakdown and tax estimates — design
 
-Date: 2026-12-15
-Status: scope chosen by the owner; technical calls by the orchestrator (O), details by the spec author (S)
+Date: 2026-12-15 (revised the same day after the architecture review)
+Status: scope chosen by the owner. Direction and sequencing are set by the architecture review's consensus, adopted by the orchestrator (C). Technical calls are by the orchestrator (O); details are by the spec author (S).
 
 ## 1. Intent
 
-The owner picked items from a list of extension ideas. This design covers four of them, shipped as two pull requests in this order:
+The owner picked items from a list of extension ideas. Four reviewers then examined the code: structure, persistence, security, runtime and delivery. Their agreed direction ("the consensus", C) is to evolve rather than restructure: a small safety pull request first, then the foundation items ride with the feature that first needs them. This design covers three pull requests, in this order:
 
-- **PR A** — (12) the menu-bar menu shows what the widget shows ("we can show similar data there in case the widget is not used"), and (9) a reminder before the KSeF certificate expires.
-- **PR B** — (4) a month-by-month breakdown with the largest suppliers and clients, and (3) a VAT and ryczałt estimate.
+- **PR 0 — safety.** It must be installable by the owner before 31 December 2026.
+  - The ledger no longer loses the end of the old year (P4).
+  - No saved invoice goes unannounced, including when the app quits mid-run (P1).
+  - Persisted formats can evolve without making the owner's files unreadable (P2, with P3's rule on fixtures).
+- **PR A — F1.** (12) The menu-bar menu shows what the widget shows, and (9) the owner is warned before the KSeF credential expires. It carries the foundation items P6, P7, P9, P10, P14 and P15.
+- **PR B — F2.** (4) A month-by-month breakdown with the largest suppliers and clients, and (3) VAT and ryczałt estimates. It carries P12 with `formatVersion`, P5, P13 and P8.
 
-The owner is a Polish sole proprietor (JDG) on ryczałt and an active VAT payer, and uses the app daily against production KSeF. Items (1), a readable invoice view with PDF, and (13), a signed downloadable package with auto-update and multi-NIP support, come later and are not designed here. Nothing below may block them (7.12).
+The owner is a Polish sole proprietor (JDG) on ryczałt and an active VAT payer, and uses the app daily against production KSeF. Items (1), the invoice view with PDF (F3), and (13), a packaged release with updates and multi-NIP support, come later. Nothing here may block them (7.15).
+
+P-numbers and K-numbers refer to the review's digest and consensus. The P and K items this design adopts are summarised in 5.5.
 
 ## 2. Goals
 
-1. The app is fully usable without the widget. The menu shows the year summary line and the latest invoices, each opening the same KSeF link as the widget row. The data comes from the same snapshot, through the same rules.
-2. The owner learns about an expiring certificate well before fetching stops:
-   - one notification each at 30, 7 and 1 days left, each sent once and remembered across restarts;
-   - a visible state from 30 days down in the menu, the settings window and the widget;
-   - after expiry, a failure that names the cause in Polish.
-3. A **Podsumowanie** window shows, for the current year (and the previous one when the ledger covers it):
-   - a month table of net expenses, net incomes, input VAT, output VAT and their difference;
-   - the largest suppliers and clients by net amount;
-   - for the current and the previous VAT period, an estimated VAT to pay and an estimated ryczałt, clearly labelled as estimates.
-4. Every Swift suite stays green after each commit. Both PRs pass `.github/workflows/ci.yml`.
+1. **PR 0.**
+   - The ledger records every invoice stored around New Year.
+   - Every invoice saved to the index is announced (report and notification) at least once, even after a quit, crash or reinstall mid-run.
+   - Today's real file shapes are frozen as fixtures that must keep loading.
+   - `saveSettings` never drops a field it does not know.
+2. **PR A.**
+   - The app is fully usable without the widget: the menu shows the summary line and the latest invoices from the snapshot, through the widget's own `WidgetModel`.
+   - One health model, rendered alike by the icon, the menu and the widget banner, includes the credential's validity:
+     - notifications at 30, 7 and 1 days, each sent once per certificate;
+     - a visible state from 30 days down;
+     - after expiry, a failure that names the cause.
+   - The shell's decisions are tested in Core.
+   - CI lays out every view.
+   - The running build can be identified.
+3. **PR B.** A **Podsumowanie** window shows, from a ledger that now records counterparties:
+   - a month table;
+   - the largest suppliers and clients (grouped by identifier, never by name);
+   - the VAT and ryczałt estimates for the current and the previous period, clearly labelled as estimates.
+4. Every suite stays green after each commit. Every PR passes `.github/workflows/ci.yml`.
 
 ## 3. Non-goals
 
-- Item 1 (invoice view, PDF) and item 13 (distribution, auto-update, multi-NIP).
-- No currency conversion. No exchange rates. No health-insurance (składka zdrowotna) or income thresholds. No ZUS. No tax deadlines or tax advice in the UI.
-- No estimate line in the menu or the widget (7.11).
-- No new settings in PR A. PR B adds exactly two: the VAT period and the ryczałt rate.
-- No change to `index.jsonl`, `state.json`, `invoices/`, `reports/`, `identity.json` or their formats.
-- No edit of the historical specs and plans in `docs/superpowers/`, nor of the text of ADR-0001…0013. Only the status line and index row of ADR-0013 change (7.8).
-- No change to the widget extension's entitlements, the snapshot path, the probe or the run schedule.
+- F3 (invoice view, PDF), a packaged release, multi-NIP, the dead-man notification (P11: a follow-up after PR A, pending the owner's delivery check), P16, P17, log redaction, a debug variant (K5), token authentication (K6: research only).
+- No currency conversion, no health-insurance or income thresholds, no ZUS, no tax deadlines or tax advice in the UI. No estimate in the menu or the widget.
+- No new settings in PR 0 or PR A. PR B adds exactly two.
+- No change to the formats of `index.jsonl`, `state.json`, `invoices/` or `reports/`. `identity.json` only gains `formatVersion` (PR B).
+- No edit of accepted ADRs 0001–0013 or of the historical specs and plans (C: accepted ADRs are merged history). New decisions get new records.
+- The open decisions for the owner are not decided here: storing sales XML (7.13) and excluding single purchase invoices from the estimates (7.12). Both default to "no", with the point where a "yes" would plug in marked.
 
 ## 4. Anti-goals
 
-- **Silent failure.** An unreadable snapshot or ledger says so where its data would be. A summary or estimate covering only part of a period never looks complete.
+- **Silent failure.** Every state the app knows is visible where its data would be. Nothing may live only in the unified log (C, K4).
+- **Unannounced invoices.** An invoice in `index.jsonl` that the owner was never told about.
 - **Breaking the fetch.** Nothing new may:
   - make a run fail that would have succeeded;
   - delay the new-invoice notification;
-  - run during **Sprawdź połączenie** (except naming the expiry cause in its failure, 7.4).
-- **Markup from invoice data.** Seller, buyer and counterparty names are attacker-controlled: anyone can invoice this NIP. They are never interpreted as markup, never allowed to reorder neighbouring text, and links still go through the allow-list.
-- **Misreading old files.** Snapshots, ledgers and settings written by the installed version are read correctly, and the installed widget keeps working with a newer snapshot. The frozen fixtures stay frozen.
-- **Tax advice.** Every figure in PR B is labelled an estimate, and the UI says why.
-- **Money in binary floating point.** Sums stay in integer grosze (ADR-0013).
+  - run during **Sprawdź połączenie** (except naming an expired credential in its failure);
+  - hold the app's termination for more than a few seconds.
+- **Misreading old files.** Files written by the installed version are read correctly, and the installed widget keeps working with a newer snapshot. Readers ignore unknown keys, so a rollback stays safe.
+- **Markup or spoofing from invoice data.** Names are attacker-controlled: anyone can invoice this NIP. Control and bidi characters are stripped where the snapshot is written and where text is rendered, and a NIP stands beside names.
+- **Tax advice.** Every PR B figure is labelled an estimate, with the reasons.
+- **Money in binary floating point.** Sums are in integer grosze.
 
 ## 5. Constraints and recon facts
 
@@ -54,432 +70,478 @@ Sources (fetched 2026-12-15):
 - "OpenAPI": the TEST OpenAPI, `https://api-test.ksef.mf.gov.pl/docs/v2/openapi.json`, API 2.11.0.
 - "docs": the official docs repository `CIRFMF/ksef-api`, default branch.
 - "podatki.gov.pl": the Ministry's guidance pages, listed in 5.4.
-- "spec 2026-11-27": the earlier design in this repo, for facts observed on TEST.
+- "spec 2026-11-27": facts observed on TEST.
+- "review": the architecture review's digest and consensus; each claim used here was re-checked against the code (5.5).
 
 ### 5.1 Metadata: counterparties and amounts
 
-- `InvoiceMetadata.seller` (required) is `{nip (required), name (nullable, ≤ 512)}` (OpenAPI `InvoiceMetadataSeller`).
-- `InvoiceMetadata.buyer` (required) is `{identifier (required): {type (required), value (nullable, ≤ 50)}, name (nullable, ≤ 512)}` (OpenAPI `InvoiceMetadataBuyer`, `InvoiceMetadataBuyerIdentifier`).
-  - `type` is one of `Nip` ("10 cyfrowy numer NIP"), `VatUe` ("Identyfikator VAT UE podmiotu unijnego"), `Other` ("Inny identyfikator") and `None` ("Brak identyfikatora nabywcy") (`BuyerIdentifierType`).
-  - The changelog of the API version that introduced it replaced the pair `identifier` + `identifierType` with this object.
-  - **UNCONFIRMED:** whether a `VatUe` value carries the country prefix (FA(3) has `KodUE` and `NrVatUE` as separate elements), and whether `value` is null or absent for `None`. The ledger stores both verbatim, so neither matters for correctness. The PR B TEST probe prints them (plan B, Task 7).
-- For purchases (`Subject2`) the counterparty is the seller. For sales (`Subject1`) it is the buyer.
-- `vatAmount` is "Łączna kwota VAT wyrażona w PLN". `netAmount` and `grossAmount` carry no currency note ("Łączna kwota netto/brutto") (OpenAPI).
-  - Observed on TEST 2026-11-27 (spec 2026-11-27, 5.3): a EUR `Vat` invoice came back with net and gross in EUR and `vatAmount` 98.42, its `P_14_1W`. So `vatAmount` is in PLN for every invoice.
-  - The docs repository says nothing more about how either amount is derived (searched for `vatAmount`, `netAmount`, "kwota VAT").
-  - **UNCONFIRMED:** what `vatAmount` holds for a foreign-currency invoice whose issuer omitted `P_14_xW`.
+- `InvoiceMetadata.seller` (required) is `{nip (required), name (nullable, ≤ 512)}`.
+- `InvoiceMetadata.buyer` (required) is `{identifier (required): {type (required), value (nullable, ≤ 50)}, name (nullable, ≤ 512)}`, with `type` one of `Nip`, `VatUe`, `Other`, `None` (OpenAPI `InvoiceMetadataBuyer`, `InvoiceMetadataBuyerIdentifier`, `BuyerIdentifierType`).
+  - **UNCONFIRMED:** whether a `VatUe` value carries the country prefix, and whether `value` is null or absent for `None`. Values are stored verbatim; the PR B TEST probe prints them.
+- `permanentStorageDate` is required (`date-time`).
+- `vatAmount` is "Łączna kwota VAT wyrażona w PLN". Net and gross carry no currency note.
+  - Observed on TEST 2026-11-27: a EUR invoice had net and gross in EUR and `vatAmount` = its `P_14_1W`.
+  - **UNCONFIRMED:** `vatAmount` when the issuer omitted `P_14_xW`.
 - Corrections:
-  - observed on TEST 2026-11-27, `Kor` only: net, gross and VAT all arrive with the invoice's sign;
+  - `Kor` arrives with its sign (TEST);
   - **UNCONFIRMED** for `KorZal`, `KorRoz`, `KorPef` and `KorVatRr`.
 - **UNCONFIRMED** (spec 2026-11-27, 5.2):
-  - `Zal` + `Roz` may count a sale twice, depending on the issuer;
-  - `Upr` may lack a net amount;
-  - what `vatAmount` means for `VatRr`/`KorVatRr` (FA_RR, the farmer's flat-rate refund) and for PEF invoices is not documented.
+  - `Zal` + `Roz` may count twice;
+  - `Upr` may lack net;
+  - FA_RR and PEF semantics are undocumented.
 
-### 5.2 Certificate expiry
+### 5.2 Credential (certificate) validity
 
-- The certificate lists in the KSeF API carry `validFrom` and `validTo`, and statuses include `Expired`: "Certyfikat wygasł i nie może zostać użyty do uwierzytelnienia" (OpenAPI `CertificateListItem`). The app does not call those endpoints. It reads `notAfter` from the certificate file it stores, which is authoritative and needs no network.
-- The orchestrator states that a KSeF certificate is valid for up to two years. The design does not depend on that.
-- What KSeF answers for an expired certificate is **UNCONFIRMED**. There are two candidates:
-  - the status poll (`GET /auth/{referenceNumber}`) can end with code 460, "Uwierzytelnianie zakończone niepowodzeniem z powodu błędu certyfikatu", with one of these details: "Nieważny certyfikat", "Błąd weryfikacji łańcucha certyfikatów", "Niezaufany łańcuch certyfikatów", "Certyfikat odwołany", "Certyfikat zawieszony", "Niepoprawny certyfikat" (OpenAPI, `AuthenticationOperationStatusResponse`);
-  - `POST /auth/xades-signature` can reject synchronously with 400 and exception code 21115, "Nieprawidłowy certyfikat." (OpenAPI).
-- Today's run therefore reports either `Uwierzytelnienie w KSeF nieudane (kod 460: Uwierzytelnianie zakończone niepowodzeniem z powodu błędu certyfikatu — Nieważny certyfikat.)` or the formatted 400 error. Neither says "wygasł".
-- An expired certificate cannot be made with `/usr/bin/openssl`. LibreSSL 3.3.6 refuses `-days 0` and negative days ("too small") and falls back to 30. So there is no TEST probe of KSeF's answer.
-- The frozen fixture certificates in `widget/CoreTests/Fixtures/xades-*.json` have `notAfter` 2026-12-26T18:29:26Z (UTCTime). After that date they are expired, so no code may check them against the wall clock.
-- A 9000-day certificate from `/usr/bin/openssl` ends in 2051, so its `notAfter` is a GeneralizedTime.
-- `Certificate` (`widget/Core/Certificate.swift`) parses the DER by hand up to the issuer. The validity `SEQUENCE {notBefore, notAfter}` follows the issuer (RFC 5280). `notAfter` is a `UTCTime` (`YYMMDDHHMMSSZ`, YY ≥ 50 → 19YY, else 20YY) or a `GeneralizedTime` (`YYYYMMDDHHMMSSZ`).
-- The README tells the owner to get certificates in Aplikacja Podatnika KSeF (`https://ap.ksef.mf.gov.pl`). The copy names it.
+- The app authenticates with a stored KSeF certificate (ADR-0002) and can read its `notAfter` offline. Token authentication (K6) is research only. The model is named "credential validity", so a later token mode plugs in with its own `validUntil`.
+- KSeF's answer for an expired certificate is **UNCONFIRMED**. It is either the status poll's code 460, "Uwierzytelnianie zakończone niepowodzeniem z powodu błędu certyfikatu", with a detail such as "Nieważny certyfikat", or 400 / 21115, "Nieprawidłowy certyfikat.", at upload (OpenAPI). Neither says "wygasł".
+  - LibreSSL 3.3.6 cannot make an expired certificate: `-days 0` and negative values fall back to 30. So there is no TEST probe.
+- The frozen fixture certificates (`xades-*.json`) have `notAfter` 2026-12-26T18:29:26Z (UTCTime). No code may check them against the wall clock.
+- A 9000-day `/usr/bin/openssl` certificate ends in 2051, so its `notAfter` is a GeneralizedTime.
+- In the DER, the validity `SEQUENCE {notBefore, notAfter}` follows the issuer.
+- The README directs the owner to Aplikacja Podatnika KSeF for certificates.
 
-### 5.3 The app today
+### 5.3 The app today (re-checked)
 
-- **Snapshot (ADR-0006, ADR-0013).** `widget.json` is rewritten after every run, holds up to 8 invoices (newest first) with display-ready `seller`, `amount`, `issueDate` and `viewUrl`, and an optional `yearSummary {text, warning}`. Setup failures write it without a summary.
-  - The widget decodes it with `JSONDecoder` (`widget/Shared/Snapshot.swift`), which ignores unknown keys. So an additive optional field is safe for the installed widget.
-  - `WidgetModel` (`widget/Shared/WidgetModel.swift`) owns the widget's rules:
-    - banner precedence: stale (≥ 3 h) > failed > partial;
-    - the copy for a missing or unreadable snapshot;
-    - rows (date `DD.MM`, URL only when `KsefLink.isAllowed`);
-    - empty text and footer.
-- **Menu (`widget/App/StatusMenu.swift`).** The menu is rebuilt in `menuNeedsUpdate` on every open. Today:
-  - status line, then the notifications warning;
-  - **Pobierz teraz**, **Ustawienia…**, **Otwórz folder faktur**, **Zakończ**.
-  - The status line comes from `readSnapshotStatus` (KsefCore) and is replaced by `Pobieranie w toku…`, `Nie skonfigurowano…` or `Sprawdź połączenie…` in those states.
-- **App target sources.** The app target compiles `App/` and `Shared/KsefLink.swift`. `KsefCore` cannot see `Shared/`.
-- **Notifications.** They go through `Notifier.post`. The run's notify-once-a-day rule keys on `failureKey` (a KSeF API error by status, anything else by message).
-- **Ledger (ADR-0013).**
-  - `ledger.jsonl` is append-only; each line has keys `ksefNumber, subjectType, issueDate, invoiceType, currency, netAmount, grossAmount, vatAmount`.
-  - `ledger-state.json` has keys `Subject2, Subject1, completeAt, skipped`.
-  - Dedup is by subject + KSeF number, at write time.
-  - The installed `yearSummary` sums every line in the file.
-  - `syncLedger` starts at the later of the checkpoint and `yearStart(current year)`, so an older checkpoint is skipped.
-  - Old lines are kept across years.
-  - The idle cost is 3 metadata queries per run. The ledger pauses 500 ms before each of its queries.
-- **Settings.** `settings.json` is decoded by a synthesized `Decodable`, so a new non-optional key would make every existing file "Uszkodzony plik ustawień". `SettingsFile.save` writes `nip, environment, startDate, dataDir, verified`. `saveSettings` keeps `verified` while the NIP and environment are unchanged.
-- **Tests.** Counts today (`grep -c "func test"`): `KsefCoreTests` 260, `KsefWidgetTests` 46, `KsefAppTests` 7, `KsefE2ETests` 4. `TestCredentials` makes 30-day certificates at real time, while `RunTests` runs on a fake clock at 2026-11-26.
+- **Announcement.** `run()` announces only after the whole download:
+  - `syncInvoices` saves each invoice (XML, then the index line, `Store.saveInvoice`) and collects them;
+  - the report section and the notification are written afterwards (`Run.swift:107-117`).
+  - A quit, crash or reinstall between a save and that point leaves invoices in `index.jsonl` that the next run treats as known and never announces.
+  - The app has no `applicationShouldTerminate` (`widget/App/`). `scripts/install-app.zsh:12-18` asks the app to quit and gives up after 10 s.
+- **Ledger.**
+  - `syncLedger` starts at the later of the checkpoint and `yearStart(current year)` (`Ledger.swift:170-175`). The first run of a new year therefore skips everything stored after the old year's last checkpoint.
+  - Ledger lines are deduplicated only when written; `yearSummary` sums every line.
+  - A torn last line makes `ledger.jsonl` or `index.jsonl` unreadable (`readIndex`, `Ledger.open`).
+- **Schemas.**
+  - `Settings`, `LedgerEntry`, `LedgerState` and `FolderIdentity` use synthesized or strict decoders. A new non-optional field would make the owner's existing files unreadable.
+  - `saveSettings` rebuilds `Settings` from the draft (`SettingsSave.swift:36-38`), so a field the draft lacks would be reset.
+  - Writers are pinned byte for byte to `formats.json` (`StoreTests`, `WidgetSnapshotTests.testWritesTheTypeScriptBytes`). Its snapshot golden has a seller containing `\n`, `\t` and `\u0001`.
+- **Snapshot (ADR-0006, ADR-0013).**
+  - `widget.json` is display data for the widget, and also the scheduler's last-run clock (`RunSchedule.lastRunAt`) and the failure-dedup memory (`readPreviousFailure`).
+  - The writer (`Core/WidgetSnapshot.swift`) and the decoder (`Shared/Snapshot.swift`) are pinned by separate hand-copied JSON.
+  - The installed widget's `JSONDecoder` ignores unknown keys.
+  - `WidgetModel` (Shared) owns the banner precedence (stale > failed > partial), the missing and unreadable copy, the row format and the link allow-list.
+- **App shell.**
+  - The app compiles `App/` and `Shared/KsefLink.swift`. `KsefAppTests` compiles only `App/SettingsView.swift`.
+  - The tick, `menuContent` and the settings state live in `App/` with no tests.
+  - The icon warns only on `failed` and is refreshed only on events.
+  - `RunGate` has no start time.
+  - Unattended runs read the Keychain and may raise a prompt inside the gate. `performSave` requests notification authorization while holding the gate.
+  - A launch-time password read can overwrite a newer saved password in the cache (`AppDelegate.prepareConfiguredLaunch`, `AppModel.cache`).
+- **CI.** CI selects exactly Xcode 27.2. It skips every render test (no render directory set). The build script checks the hardened runtime and the absence of `get-task-allow`, but not the exact entitlements. `install_app` deletes the old bundle before copying the new one. Version numbers are fixed at 1.0 (1).
+- **Test counts** (`grep -c "func test"`): `KsefCoreTests` 260, `KsefWidgetTests` 46, `KsefAppTests` 7, `KsefE2ETests` 4.
 
-### 5.4 Tax rules relied on (not shown as advice; they shape the estimate only)
+### 5.4 Tax rules relied on (estimates only; not advice)
 
-The statute texts could not be read: `eli.gov.pl` returned HTTP 500 and `isap.sejm.gov.pl` served a CAPTCHA. What follows was confirmed on podatki.gov.pl guidance pages, not in the acts. Article numbers not cited on those pages are marked.
+The statute texts could not be read: `eli.gov.pl` returned HTTP 500 and ISAP served a CAPTCHA. What follows is from podatki.gov.pl guidance pages.
 
-| # | Rule | Source | Status |
-|---|---|---|---|
-| T1 | VAT is settled for monthly periods, or quarterly for "mali podatnicy" | podatki.gov.pl `podatki-firmowe/vat/informacje-podstawowe` ("Jeśli rozliczasz się za okresy miesięczne", "składasz deklaracje za okresy kwartalne", "Mali podatnicy … mogą również składać deklaracje kwartalne"); art. 99 | guidance only |
-| T2 | VAT is paid by the 25th of the month after the month or quarter | same page; art. 103 not cited | guidance only; not used in the UI |
-| T3 | The tax point is generally delivery or performance; for an advance, receipt of the advance | same page ("art. 19a"; "obowiązek podatkowy powstaje w dniu, w którym ją otrzymasz") | guidance only |
-| T4 | Input VAT is deductible in the period when the obligation arose and the invoice was received, or in one of the next three periods (art. 86 ust. 10, 10b, 11) | — | **UNCONFIRMED** |
-| T5 | A KSeF invoice counts as received on the day its KSeF number is assigned (art. 106na ust. 3) | — | **UNCONFIRMED** |
-| T6 | Ryczałt revenue of an active VAT payer excludes output VAT | podatki.gov.pl `…/opodatkowanie-ryczaltem-od-przychodow-ewidencjonowanych` ("przychód z tej sprzedaży pomniejszasz o należny podatek VAT") | guidance only |
-| T7 | Ryczałt is paid monthly (by the 20th) or quarterly (by the 20th after the quarter); quarterly is a separate choice (prior-year revenue ≤ 200 000 EUR or a new business), not tied to the VAT period | podatki.gov.pl `…/rozliczenie-przychodow-opodatkowanych-ryczaltem` | guidance only |
-| T8 | Ryczałt rates depend on the activity (art. 12 ust. 1) | the guidance page prints no rates | rate list **UNCONFIRMED**, so the app takes a validated number (7.10) |
+| # | Rule | Status |
+|---|---|---|
+| T1 | VAT periods are monthly, or quarterly for "mali podatnicy" (`podatki-firmowe/vat/informacje-podstawowe`) | guidance only |
+| T2 | VAT is paid by the 25th after the month or quarter | guidance only; not used in the UI |
+| T3 | The tax point is delivery or performance; for an advance, receipt of the advance | guidance only |
+| T4 | Input VAT is deductible in the period of receipt or one of the next three (art. 86 ust. 10, 10b, 11) | **UNCONFIRMED** |
+| T5 | A KSeF invoice counts as received on the day its KSeF number is assigned (art. 106na ust. 3) | **UNCONFIRMED** |
+| T6 | Ryczałt revenue of a VAT payer excludes output VAT (`…/opodatkowanie-ryczaltem-od-przychodow-ewidencjonowanych`) | guidance only |
+| T7 | Ryczałt is paid monthly by the 20th, or quarterly as a separate choice, not tied to the VAT period (`…/rozliczenie-przychodow-opodatkowanych-ryczaltem`) | guidance only |
+| T8 | The ryczałt rate list (art. 12 ust. 1) | **UNCONFIRMED**, so the rate is a validated number |
 
-What the ledger approximates:
+The ledger supplies the issue date (and the KSeF number's date). Every figure is assigned to the **month of issue**, which approximates the tax point (T3) and the deduction period (T4, T5). The UI says so.
 
-- It holds only `issueDate`, plus the KSeF number with its embedded date. Every figure is assigned to the **month of issue**.
-- Output VAT and ryczałt revenue belong to the month of the tax point (T3, art. 14 of the PIT act via the ryczałt act, not confirmed). For an invoice issued after the service, that can be the previous month.
-- Input VAT can be deducted no earlier than receipt, which is the KSeF date (T4, T5), and up to three periods later.
-- The UI says this in one sentence (7.10).
+### 5.5 The review's agreed direction, as applied here (C)
+
+- **Evolve, do not restructure.** JSON-lines files stay the source of truth. The AppKit delegate stays, with hosted SwiftUI views. The widget extension keeps not linking `KsefCore`.
+- **K1 (c).** New control state goes only into the private app folder; `widget.json` gets no new control state. The scheduler clock and failure-dedup memory stay where they are until the health model rewrites that code. The snapshot folder and file become 0700/0600 (PR A).
+- **K2 (a).** The menu renders the snapshot through `WidgetModel` (`Shared` compiled into the app). The display-safe text rule (P14) is applied where the snapshot is written.
+- **K3 (c).** F2 aggregations are on-demand Core queries over the ledger. They are cached until a run finishes and loaded off the main thread. No derived file is written, and nothing derived goes into the widget-readable folder.
+- **K4.** Logs stay readable, and no new log file is added. Every reason that today lives only in the log (setup failures, ledger stops) must also reach a visible place. PR 0 and PR A put new reasons in the report, menu or window, never only in the log.
+- **K5 (not now).** No debug variant.
+- **K6 (c, research).** The model is "credential validity". The owner decides on Developer ID.
+- **K7 (c).** PR 0 first, then the foundation items ride with F1 and F2 as listed in section 1.
+- **Process.** Every PR gets a docs check: statements in README/AGENTS.md about behaviour must cite a Core function with a test, or be removed.
+
+Re-checked against the code, with three corrections (S):
+
+- **P15.** "Stamp `git describe --dirty` into the bundle version" cannot be applied literally. `CFBundleVersion` must be one to three period-separated integers. So the build number becomes the commit count, and the `git describe` string goes into a custom Info.plist key (7.10).
+- **P7 and P10 tension.** P7 says "move `menuContent` into Core", while P10 and K2 put the health model and the menu's view model in `Shared`, which Core cannot import. Split: the settings state, the tick decision and the status-line inputs move into Core (P7); the issue list and the invoice rows are built in `Shared` (P10, K2).
+- **P14 changes a frozen golden.** Applying P14 where the snapshot is written changes the frozen snapshot golden's bytes, because its first seller holds `\n`, `\t` and `\u0001` (`formats.json` `snapshotJson`). This needs PR 0's rule that inherited data-format fixtures are read-compatibility goldens (7.3). The writer test then expects that seller sanitised, and the fixture itself stays untouched and must still decode.
 
 ## 6. Approaches considered
 
-### 6.1 Menu data source (PR A)
+### 6.1 Announcement guarantee (PR 0, P1)
 
-- **(a) `KsefCore` reads `widget.json` into a menu model.** Rejected: it would restate every rule `WidgetModel` already has (link allow-list, date format, empty and banner copy), and a second set drifts.
-- **(b) The app compiles `Shared/Snapshot.swift` and `Shared/WidgetModel.swift`, and a small pure `InvoiceMenu` maps `WidgetModel` onto menu items.** Chosen (O, S). One decoder and one set of rules. The mapping lives in `widget/App/InvoiceMenu.swift` (Foundation only), tested by `KsefAppTests`, which already compiles `App/SettingsView.swift`.
-  - **This deviates from the AGENTS.md rule "new testable logic goes into `KsefCore` first"**, because the rules it reuses live in `Shared/`, which `KsefCore` cannot import.
-  - `Shared/` was the other option: its tests sit next to the hostile fixtures. It was not chosen because the extension compiles all of `Shared/` and would carry dead menu code.
+- **Delay termination until the run ends.** Alone it fails: runs can wait minutes on a rate limit, install waits 10 s, and crashes are not covered.
+- **Announce at save time, per invoice.** It changes the notification contract (one notification per invoice) and still loses a save that crashes before its notification.
+- **A persisted "announced up to" mark, plus a short, bounded stop at the next invoice boundary on quit.** Chosen (C, S). The mark makes announcement at-least-once across any interruption; the stop only makes the normal case prompt.
+- Where the mark lives:
+  - in `widget.json`: rejected (K1);
+  - in the invoice folder's `state.json`: rejected; that changes a frozen format, and the folder may be synced;
+  - **the private app folder, keyed by the invoice folder's path**: chosen (K1).
 
-### 6.2 Remembering which certificate warnings were sent (PR A)
+### 6.2 Menu data source (PR A)
 
-- **(a) A field in `widget.json`.** Rejected: a setup failure rewrites the snapshot without it, so the warning would repeat, and the widget's display contract would gain state.
-- **(b) A key in `settings.json`.** Rejected: it mixes state into the settings contract and is rewritten by every **Zapisz**.
-- **(c) No memory: notify on the run where `daysLeft` equals 30, 7 or 1.** Rejected: a Mac asleep that day misses the warning.
-- **(d) UserDefaults in the shell.** Rejected: not testable in `KsefCore`.
-- **(e) `certificate-reminder.json` in the app folder, keyed by the certificate's `notAfter`.** Chosen (S). A new certificate has a new `notAfter`, so the reminders start over with no reset code. Written 0600 like the other app-folder files.
+The options were Core reading `widget.json`; the index; a derived file; and the snapshot rendered through `WidgetModel`. The last is chosen (C, K2): one decoder, one set of rules.
 
-### 6.3 Expiry: local hard stop vs. attempt then explain (PR A)
+### 6.3 Remembering credential warnings (PR A)
 
-- **Local hard stop**: fail before any request when now ≥ `notAfter`. It saves one login attempt per hour. But a parser bug or a wrong clock turns a working certificate into a total outage, which is the anti-goal.
-- **Attempt, then explain**: chosen (S). The run logs in as today. Only when login fails **and** now ≥ `notAfter`, the reason becomes the pinned Polish expiry message, and KSeF's original reason goes to the log. A nil `notAfter` never changes anything. A wrong clock can at worst mislabel a failure that happened anyway. **Sprawdź połączenie** goes through the same code, so it names the cause too.
+The options were `widget.json`; `settings.json`; no memory (fire on the exact day); UserDefaults; and a private app-folder file keyed by the certificate's SHA-256 fingerprint. The file is chosen (C, P10, K1): a new certificate starts over with no reset code.
 
-### 6.4 Bringing existing ledger lines up to date with counterparties (PR B)
+### 6.4 Expiry: local stop vs. attempt then explain (PR A)
 
-- **(a) Append a second, enriched line per invoice; the reader takes the last line per key.** Rejected:
-  - a rollback to the installed build, whose `yearSummary` sums every line, would silently double-count;
-  - every reader gains a "last wins" rule.
-- **(b) Rebuild from scratch: move both files aside and resync.** Rejected:
-  - the year totals vanish for at least one run;
-  - in January, a resync from the current year's start would drop the previous year;
-  - two backup files appear in the owner's folder.
-- **(c) Enrich in place, with a separate backfill cursor.** Chosen (S), recorded in ADR-0015.
-  - The live sync keeps its checkpoints and `completeAt`.
-  - After the live sync, a one-time backfill walks the covered years with its own cursor per subject. For each window it atomically rewrites `ledger.jsonl`: the lines it found get their counterparty fields, and every other line stays byte for byte.
-  - The file never holds two lines for one invoice, so a rollback reads it correctly; the installed decoder ignores the new keys.
-  - It costs the same queries as (b) and resumes after a rate limit.
-  - It is a one-time exception to "append-only".
-- **(d) A separate `counterparties.jsonl`.** Rejected: two files to keep in step, and a new failure mode when only one is written.
+- A local stop before login turns a parser bug or a wrong clock into a total outage.
+- **Attempt then explain** is chosen (S). The run logs in as today, and only a login that fails after `notAfter` gets the Polish expiry reason. A nil `notAfter` never changes anything.
 
-### 6.5 Where the estimates live (PR B)
+### 6.5 Bringing the ledger to v2 (PR B, P12)
 
-- **(a) In the snapshot, shown in widget and menu.** Rejected (O default, confirmed):
-  - `run()` would need the tax settings;
-  - the widget has no room;
-  - one line cannot carry the disclaimer.
-- **(b) Computed in `KsefCore` on demand when the window opens, from the ledger and settings.** Chosen (O). The window is a thin view over display-ready strings.
+- **(a) Append enriched duplicates.** A rollback to the installed build would double-count.
+- **(b) Enrich in place with a separate cursor** (the author's first draft). Totals stay visible, but it costs more code (raw-line rewrite, a cursor) and the year floor still has to change.
+- **(c) Move the v1 files aside and rebuild from the start of the previous year.** Chosen (C). It reuses the normal sync with P4's explicit rebuild start and leaves no duplicates (rollback-safe). The v1 data stays on disk as a backup. Cost: up to 17–19 metadata queries in its first run in December, and one run of "w przygotowaniu" (7.11).
+- **(d) A separate counterparties file.** Two files to keep in step.
+
+### 6.6 Aggregations and estimates (PR B)
+
+On-demand Core queries, cached until a run finishes and loaded off the main thread (C, K3). No estimate in the snapshot (O).
 
 ## 7. Decisions
 
-### 7.1 Menu (PR A, item 12)
+### PR 0 — safety
 
-(O) The menu shows the widget's information below the existing status line. The source is `widget.json`, read with `SnapshotFile.load(from: paths.snapshot)` and `WidgetModel.make`. There is no second data path.
+#### 7.1 Ledger across the year boundary (P4, ADR-0016)
 
-(S) Menu order, top to bottom. Items marked ⚠ carry the SF Symbol `exclamationmark.triangle` as their image:
+- (C, S) `syncLedger` starts at the subject's checkpoint when that checkpoint is at or after `yearStart(currentYear - 1)`. Otherwise it starts at the **floor**.
+- The floor is `yearStart(currentYear)` by default. `updateLedger` accepts an explicit `rebuildFrom: Int?` year, which PR B uses.
+- An invoice stored between the old year's last run and Warsaw midnight is recorded by the first run of the new year.
+- A checkpoint older than the previous year still restarts at the floor: a pause of more than a year starts over.
+- Summary-line behaviour is unchanged.
+- Supersedes ADR-0013's start rule by a new record. ADR-0013 itself is not edited.
 
-1. the status line (unchanged);
-2. the notifications warning (unchanged);
-3. the certificate line (7.3; ⚠; enabled; opens **Ustawienia…**);
-4. the snapshot banner (per the table below; ⚠; disabled);
-5. the year summary line: `snapshot.yearSummary.text` verbatim (disabled; ⚠ when `warning`);
-6. separator;
-7. the invoice rows, all of them (up to 8, the snapshot's limit, the same as the large widget). Each title is `<seller> — <amount> — <DD.MM>`. Enabled, and opening the row's URL, only when `KsefLink.isAllowed`; otherwise disabled;
-8. `Brak zapisanych faktur.` when `WidgetModel.emptyText` says so (disabled);
-9. separator, **Pobierz teraz**, **Podsumowanie…** (PR B), **Ustawienia…**, **Otwórz folder faktur**, separator, **Zakończ**.
+#### 7.2 Every saved invoice is announced at least once (P1, ADR-0014)
 
-Items 6–8 are omitted when there are neither rows nor empty text. Items 4 and 5 are omitted when absent.
+**The mark.** `announced.json` in the private app folder holds `{"dataDir":"<absolute path of the invoice folder>","indexLines":<n>}` (compact, one newline, 0600), where `indexLines` counts the index entries already announced. It is written with `writePrivately`.
 
-(S) Seller text in a row title: the title is one plain string, so a right-to-left override in a seller name could visually reorder the amount. The seller is therefore treated in this order:
-1. every Unicode scalar of general category Cc becomes a space;
-2. the bidi controls U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069 are removed;
-3. surrounding whitespace is trimmed;
-4. it is cut to 40 characters (`Character`s): when longer, the first 39 plus `…`;
-5. it is wrapped in U+2068 FIRST STRONG ISOLATE … U+2069 POP DIRECTIONAL ISOLATE.
+(S) **In every non-dry run that opened the store:**
+1. Read the mark. If it is missing, unreadable, for another `dataDir`, or larger than the index, it is a **baseline**: nothing older is announced (no flood after installing this version, or after switching folders), and the log says `announce mark reset to <n>`.
+2. Index entries beyond the mark at the start of the run are **unannounced**. They join the run's saved invoices, ahead of the new ones, for the report section, the notification and the repeated-failure rule. A run that only has unannounced entries notifies `KSeF: N nowe faktury` as usual.
+3. After the report and notification step (whether or not the notification could be shown, since the report holds them), write the mark with the index's current line count. A failed write logs `could not save the announce mark: …` and is retried by the next run, which re-announces at worst.
 
-`NSMenuItem.title` is plain text and is never parsed as markup; `attributedTitle` is never set. A click opens the URL through the same function as a widget click (`application(_:open:)`), which logs the host only.
+Announcement is at-least-once: a crash between the report and the mark repeats an announcement, and never loses one.
 
-(S) Which snapshot banner the menu shows. The status line already states some facts, so the menu shows `WidgetModel`'s banner text only where it adds something:
+(S) **Quit during a run.**
+- `RunOptions` gains `stopRequested: @Sendable () -> Bool`.
+- `syncInvoices` checks it before each invoice download. When true, it ends the download as `.partial("Pobieranie przerwane przy zamykaniu aplikacji.")`; the checkpoint is not advanced past unprocessed invoices.
+- The ledger checks it before each query and stops (log `ledger stopped: quit`).
+- A stopped run with nothing to announce writes neither a report nor a notification; the snapshot shows partial. Otherwise the usual partial announcement applies: `KSeF: pobrano częściowo (N)` with body `Pobieranie przerwane przy zamykaniu aplikacji. Reszta przy następnym uruchomieniu.`
+- The app implements `applicationShouldTerminate`:
+  - with no run in progress, it terminates now;
+  - otherwise it requests the stop, answers `.terminateLater`, and replies `true` when the run's task ends or after **8 seconds**, whichever comes first (the install script waits 10).
+- Anything saved but not announced by then is announced by the next run (the mark).
 
-| Snapshot | Status line `Ostatnio … — <outcome>` (idle with a snapshot) | Any other status line (`Pobieranie w toku…`, not configured, not verified, `Jeszcze nie pobierano`) |
-|---|---|---|
-| missing | — | — |
-| unreadable | `Nie można odczytać danych widżetu: <message>` | same |
-| stale (≥ 3 h, any status) | `Dane nieaktualne — ostatnia aktualizacja DD.MM HH:mm` (the status line never says stale) | same |
-| failed, fresh | — (the line already says `błąd: …`) | `Błąd pobierania: <reason>` |
-| partial, fresh | — (the line already says `pobrano częściowo`) | `Pobrano częściowo — reszta przy następnym uruchomieniu.` |
-| complete, fresh (with or without a certificate notice) | — | — |
+#### 7.3 Schema evolution (P2 with P3's rule, ADR-0015)
 
-The snapshot's certificate notice (7.3) is never shown as a menu banner, because the menu's certificate line reads the certificate itself. Rows, empty text and the summary line appear in every row of the table where the snapshot decoded.
+(C, S) Rules, recorded in ADR-0015 and `AGENTS.md`:
+1. **New fields.** A new field of any persisted type (`settings.json`, `identity.json`, `state.json`, `index.jsonl`, `ledger.jsonl`, `ledger-state.json`, app-folder files) is optional or has a default and decodes with `decodeIfPresent`. Fields are never removed or retyped. Existing required fields stay strict (`Settings.nip`, `environment`, `verified`; `identity.json`'s `nip`, `environment`; every field `IndexEntry` requires today).
+2. **Unknown keys.** Readers ignore unknown keys, which keeps a rollback safe. A test pins this for every file.
+3. **Writers keep what they cannot see.** A writer that rebuilds a file from a partial input starts from the previous value. `saveSettings` starts from `previous`, then applies the draft.
+4. **Frozen shapes.** Today's real file shapes are frozen as `widget/CoreTests/Fixtures/shapes-2026-12.json`, captured once from today's writers (7.3.1). Every shape must keep loading with every later reader.
+5. **Read-compatibility goldens (P3's rule).** The inherited data-format fixtures (`formats.json` `indexLines`, `stateJson`, `snapshotJson`, and the new shapes) are read-compatibility goldens. They are never edited, and readers must keep reading them. A writer may change only additively, or as an applied decision such as P14; the writer test then changes and states why. Display formats (`amounts`, `notifications`, `reportFile`, view URLs) stay byte-pinned, because the owner's existing reports and links use them.
+6. **Round trips.** For `Settings`, the ledger state and the reminder and announce files, load(save(x)) == x.
 
-(S) Unchanged: the menu-bar icon rule (warning icon on a failed snapshot) and the status line copy.
+**7.3.1 The shapes fixture** holds these keys, values as today's writers produce them for fixed example inputs (NIP `5265877635`, `dataDir` `/Volumes/Dane/KSeF`, no personal data):
 
-### 7.2 Certificate validity (PR A, item 9)
+| Key | Content |
+|---|---|
+| `settings` | the exact text of `SettingsFile.save` |
+| `identity` | `writeDataFolderMarker` |
+| `state` | `Store.writeCheckpoint` |
+| `indexLine` | one `index.jsonl` line |
+| `ledgerLine` | ADR-0013's example line |
+| `ledgerState` | with both checkpoints, `completeAt` and one `skipped` |
+| `snapshot` | with invoices and a `yearSummary` |
 
-- (S) `Certificate` gains `notAfter: Date?`, parsed from the validity field after the issuer. Parsing is lenient: any problem gives nil and never throws, so a certificate the app accepts today is still accepted. It is never compared with the clock inside `Certificate` or `loadCredentials`, because the frozen fixtures expire on 2026-12-26.
-- (S) `daysLeft` is the number of Europe/Warsaw calendar days from today's date to the expiry date: 0 when it expires today, negative after. `expired` means now ≥ `notAfter`. Dates are shown as `DD.MM.YYYY HH:mm` in Warsaw time, written `D` below.
+The `Fixtures/README.md` gains a paragraph on it.
 
-### 7.3 Certificate warnings and pinned copy (PR A)
+### PR A — menu parity and credential validity (F1)
 
-`N` is `daysLeft`. Every case where N > 30 and the certificate is not expired is "normal".
+#### 7.4 Credential validity (P10, ADR-0017)
 
-| Where | normal | 2 ≤ N ≤ 30 | N = 1 | N = 0, not expired | expired |
+- `Certificate` gains `notAfter: Date?`, parsed leniently and never checked inside `Certificate` or `loadCredentials`. It also gains `fingerprint`: the SHA-256 of the DER, lowercase hex.
+- `CredentialValidity { kind: .certificate, validUntil, fingerprint }` is read from the stored certificate **without the password**.
+- `daysLeft` counts Europe/Warsaw calendar days from today's date to the expiry date. `expired` means now ≥ `validUntil`.
+- `D` is `DD.MM.YYYY HH:mm` in Warsaw time.
+
+Pinned copy (`N` = `daysLeft`):
+
+| Where | N > 30 | 2 ≤ N ≤ 30 | N = 1 | N = 0, not expired | expired |
 |---|---|---|---|---|---|
-| Menu line (live, from the certificate file) | — | `Certyfikat KSeF wygasa za N dni (D)` | `Certyfikat KSeF wygasa jutro (D)` | `Certyfikat KSeF wygasa dziś (D)` | `Certyfikat KSeF wygasł D` |
-| Settings window, under the certificate row (live) | `Ważny do D` (secondary) | `Ważny do D — wygasa za N dni. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.` (orange) | the same with `— wygasa jutro.` (orange) | the same with `— wygasa dziś.` (orange) | `Wygasł D — pobieranie nie działa. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.` (red) |
-| Snapshot `certificateNotice` → widget banner | absent | `Certyfikat KSeF wygasa D — wybierz nowy w Ustawieniach.` | same | same | `Certyfikat KSeF wygasł D — wybierz nowy w Ustawieniach.` |
+| Menu issue line (live) | — | `Certyfikat KSeF wygasa za N dni (D)` | `Certyfikat KSeF wygasa jutro (D)` | `Certyfikat KSeF wygasa dziś (D)` | `Certyfikat KSeF wygasł D` |
+| Settings window line (live) | `Ważny do D` (secondary) | `Ważny do D — wygasa za N dni. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.` (orange) | the same with `— wygasa jutro.` | the same with `— wygasa dziś.` | `Wygasł D — pobieranie nie działa. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.` (red) |
+| Snapshot `credentialNotice` → widget | absent | `Certyfikat KSeF wygasa D — wybierz nowy w Ustawieniach.` | same | same | `Certyfikat KSeF wygasł D — wybierz nowy w Ustawieniach.` |
 
-- (S) The snapshot notice uses the date, not a day count, because it is frozen when written. It changes at the next run, including the first run after a renewal. Until then the widget keeps the old notice (accepted; the menu and the settings window are live).
-- (S) The settings line is also shown for a newly chosen, not yet saved certificate file, so the owner sees its validity before **Zapisz**.
-- (O, S) **Notifications.** Title `KSeF: certyfikat wkrótce wygaśnie`, body `<menu line>. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach aplikacji.`
-  - The thresholds are 30, 7 and 1 days. The due threshold is the smallest of 1, 7 and 30 that is ≥ N.
-  - It is sent unless `certificate-reminder.json` already records a threshold ≤ the due one for the same `notAfter`.
-  - Only one notification is sent per check: a first look at 5 days left sends the 7-day one, never both.
-  - Nothing is sent when N > 30 or after expiry (the failure path takes over).
-  - The state `{"notAfter":"<ISO instant, KsefTime.iso>","threshold":<1|7|30>}` (compact, one newline) is written with `writePrivately` **only after** the notification was posted. A failed post logs `could not show the certificate reminder: <error>` and is retried at the next run.
-  - A missing or unreadable state file counts as empty. A state with another `notAfter` counts as empty (new certificate).
-  - The log line on send is `certificate reminder sent threshold=<t>`.
-- (S) **When the reminder runs.** In `AppModel.fetch`, after `run()` (or `reportSetupFailure`) has returned and the widget reload was requested. So it runs after every hourly or manual run, even one that failed at setup. It runs only after the new-invoice notification, and never during **Sprawdź połączenie** (which does not go through `fetch`). The whole step is in `KsefCore` (`remindCertificateExpiry`) with injected `notify` and `log`.
-- (S) The menu-bar icon does not change for an expiring certificate.
+- The settings line is also shown for a newly chosen file before **Zapisz**.
+- The snapshot notice uses the date because it is frozen when written. It is refreshed at the next run.
 
-### 7.4 Expiry named in the failure (PR A)
+**Notifications.** Title `KSeF: certyfikat wkrótce wygaśnie`, body `<menu line>. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach aplikacji.`
+- The thresholds are 30, 7 and 1 days, with at most one notification per check: the due threshold is the smallest of 1, 7, 30 that is ≥ N.
+- The record is `credential-reminder.json` in the app folder: `{"fingerprint":"<hex>","threshold":<1|7|30>}`, 0600, written only after the post succeeded. A failed post logs and retries next run.
+- A missing or unreadable record, or another fingerprint, counts as empty.
+- The reminder runs in `AppModel.fetch` after `run()` or a setup failure, never in a connection check. It is a Core function with injected `notify` and `log`.
 
-(S) Per 6.3: when `authenticate` throws and now ≥ `notAfter`, `run()` logs `login failed with an expired certificate: <original errorMessage>` and fails with this reason:
+**After expiry.** When `authenticate` throws and now ≥ `notAfter`, the run logs `login failed with an expired certificate: <original>` and fails with `Certyfikat KSeF wygasł D. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach.` (a `KsefError`, so the failure key is stable and the existing once-a-day rule applies). A login that succeeds after `notAfter` continues.
 
-`Certyfikat KSeF wygasł D. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach.`
+#### 7.5 Snapshot changes (P14, K1, ADR-0017)
 
-- It is a `KsefError`, so `failureKey` is the message, which is stable per certificate. A lasting expiry therefore notifies once a day under the existing rule.
-- A login that succeeds after `notAfter` continues normally.
-- The connection check shows `Błąd: Certyfikat KSeF wygasł D. …`.
+- **Invoices.** Snapshot invoices gain an optional `sellerNip`, after `seller`. Their `seller` is written through `displayText(_, limit: 200)` (7.6).
+- **Credential notice.** The snapshot gains an optional `credentialNotice` string, after `yearSummary`, omitted when nil. `run()` writes it from N ≤ 30, including after expiry. `reportSetupFailure` writes none.
+- **Old snapshots.** A snapshot without these fields decodes as before, and the installed widget ignores them.
+- **Golden.** The frozen golden's writer test now expects the first seller sanitised (5.5); the golden still decodes (7.7).
+- **Permissions (K1).** `writeSnapshot` creates its folder 0700 and the file 0600. The sandboxed widget runs as the same user. Whether its read exception still reads a 0600 file is **UNCONFIRMED**: an owner check, with `SnapshotProbe`.
 
-### 7.5 Snapshot field (PR A, ADR-0014)
+#### 7.6 Display text (P14)
 
-- (S) `widget.json` gains an optional string `certificateNotice`, written after `yearSummary` and omitted when nil.
-- `run()` computes it at the end from `options.certificateURL` and the end time. It is present from N ≤ 30, and also after expiry.
-- `reportSetupFailure` writes none: its failed banner already wins.
-- A snapshot without it is byte-identical to today (the frozen golden stays).
-- (S) The widget (`Snapshot.certificateNotice`, `var`) shows it as the **lowest-priority** banner, tone `.warning` (orange): stale > failed > partial > certificate.
-  - The medium widget then shows 1 invoice row when it also has the summary footer, and 2 without it.
-  - That lasts up to 30 days (accepted; rendered for review).
-- The installed widget ignores the field.
+`Shared/DisplayText.swift` is compiled into `KsefCore`, the app, the extension and the test bundles: one implementation. It defines `displayText(_ raw: String, limit: Int) -> String`:
+1. every scalar of category Cc becomes a space;
+2. U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069 are removed;
+3. the result is trimmed;
+4. if longer than `limit` `Character`s, it is cut to `limit - 1` plus `…`.
 
-### 7.6 Ledger counterparties (PR B, item 4, ADR-0015)
+It is used:
+- where the snapshot is written (seller);
+- in `WidgetModel` rows (the seller of old snapshots);
+- in the menu (limit 40);
+- for counterparty names in the PR B window.
 
-(S) **New lines.** Each new line gains three keys after `vatAmount`, the last two omitted when null:
-- `counterpartyType`: `Nip` for purchases; the buyer identifier's `type` verbatim for sales;
-- `counterpartyId`: the seller's `nip`, or the buyer identifier's `value`, verbatim;
-- `counterpartyName`: the seller's or buyer's `name`, verbatim.
+Inside a single plain menu title, the sanitised seller is wrapped in U+2068 … U+2069.
 
-The presence of `counterpartyType` is the only marker of a line that carries its counterparty, so a `None` buyer with a null name still has it. Example:
+Notifications and the Markdown report keep their byte-pinned formats in PR A. Applying the rule there is a follow-up (`formats.json` `notifications`).
 
-```
-{"ksefNumber":"5265877635-20261120-0123456789AB-CD","subjectType":"Subject2","issueDate":"2026-11-20","invoiceType":"Vat","currency":"PLN","netAmount":43.6,"grossAmount":53.63,"vatAmount":10.03,"counterpartyType":"Nip","counterpartyId":"1111111111","counterpartyName":"Sprzedawca"}
-```
+#### 7.7 Snapshot contract cross-test (P6)
 
-(S) **Decoding.** `InvoiceMetadata` gains an optional `buyer` (`identifier {type, value?}`, `name?`).
-- It is decoded leniently, like the summary fields: a missing or malformed `buyer` becomes nil, so the download never fails on it.
-- A sales invoice whose buyer is nil, or has no `type`, gets a line without counterparty keys. It is summed as today and shown under "Kontrahent nieznany".
+- `KsefCoreTests` also compiles `Shared/Snapshot.swift` (with `DisplayText.swift`). A test decodes the real `writeSnapshot` output, with and without the new fields, and the frozen `snapshotJson`, using the widget's `SnapshotFile.decode`.
+- The app compiles `Shared`.
+- `AGENTS.md`'s rule becomes: logic the widget or the menu renders lives in `Shared/`, tested in `KsefWidgetTests` (and the contract in `KsefCoreTests`); all other logic lives in `KsefCore`.
 
-(S) **Old lines** (no `counterpartyType`) decode as today and are summed as today.
+#### 7.8 One health model (P10)
 
-(S) **State.** `ledger-state.json` gains keys. The key order becomes `Subject2, Subject1, completeAt, since, counterpartiesAt, backfill, skipped`; absent keys are omitted.
-- `since` (number): the first year the ledger covers from its 1 January.
-  - When absent, it is inferred. Take the earliest date embedded in the lines' KSeF numbers (`<NIP>-<YYYYMMDD>-…`); its year, plus one when that date is 31 December. With no lines at all, it is the current Warsaw year.
-  - The plus-one absorbs an invoice stored in the first Warsaw hour of 1 January, whose KSeF date may be 31 December (whether that date is UTC or Warsaw time is **UNCONFIRMED**).
-  - It is written with the next state write.
-- `counterpartiesAt` (ISO instant): when every line from `since` on carried its counterparty, as far as KSeF gives one.
-- `backfill` (`{"Subject2": "<cursor>", "Subject1": "<cursor>"}`): the backfill's progress, removed when it completes.
+`Shared/Health.swift` defines:
+- `health(_ snapshot: Result<Snapshot, SnapshotLoadError>, facts: HealthFacts?, now: Date) -> [HealthIssue]`;
+- `HealthIssue { kind, text, severity: .error | .warning }`.
 
-(S) **The live sync floor changes** (supersedes ADR-0013's start rule). Each subject starts at its checkpoint, or at `yearStart(since)` when there is none. An older checkpoint is no longer skipped.
-- This closes a hole: invoices stored between the last run of a year and Warsaw midnight on 1 January were never listed. In January they make up the "previous period".
-- After a long pause the ledger resumes at its checkpoint. That costs more windows and may hit the limit; it then resumes next hour.
+The widget passes `facts: nil`. The app passes the gate's start, the notification authorization and alert style, the login-item status and the live credential validity. The issues come in this order:
 
-(S) **The backfill.** After the live sync of both subjects has completed in a run, and only while `counterpartiesAt` is absent and some line lacks `counterpartyType`, the ledger walks each subject (`Subject2`, then `Subject1`):
-- It starts at its `backfill` cursor, or at `yearStart(since)`, using the same window walk and the 500 ms pacing.
-- For every listed invoice:
-  - one whose line lacks `counterpartyType` is enriched;
-  - one not in the ledger at all is added, exactly as the live sync would add it (including skip handling);
-  - anything else is left alone.
-- After each window it rewrites `ledger.jsonl` atomically (`writeAtomic`). Enriched lines get the new keys; every other line keeps its original bytes. Then it writes the cursor.
-- When both subjects reach the open window: `counterpartiesAt = now`, and `backfill` is removed.
-- When no line lacks `counterpartyType` and `counterpartiesAt` is absent (a fresh ledger), `counterpartiesAt` is written at the next complete live sync, without a backfill. So a later line without a buyer never starts one.
-- A rate limit or an error stops only the backfill, with the log line `ledger backfill <Subject> stopped: <reason>`, and it resumes from the cursor next run. It never changes the run's outcome, `completeAt` or the summary line.
-- Restarting is idempotent: an already enriched line is left alone.
-
-(S) **Cost of the backfill**, in metadata queries in the first run after installing PR B, against 20 per hour; an idle run uses 3:
-
-| When | Download | Live sync | Backfill | Total |
+| # | Kind | Text | Severity | In the widget |
 |---|---|---|---|---|
-| 1–26 December 2026 (`since` 2026) | 1 | 2 | 4 + 4 | **11** |
-| 27–31 December 2026 | 1 | 2 | 5 + 5 | **13** |
-| January 2027 | 1 | 2 | 5 + 5 (2026-01-01 to today) | **13** |
+| 1 | unreadable snapshot | `Nie można odczytać danych widżetu: <message>` | error | yes |
+| 2 | stale (≥ 3 h) | `Dane nieaktualne — ostatnia aktualizacja DD.MM HH:mm` | error | yes |
+| 3 | run stuck (gate held > 15 min) | `Pobieranie trwa od HH:mm — jeśli widać okno Pęku kluczy, potwierdź je.` | error | no |
+| 4 | failed | `Błąd pobierania: <reason>` | error | yes |
+| 5 | credential expired | menu line | error | via `credentialNotice` |
+| 6 | partial | `Pobrano częściowo — reszta przy następnym uruchomieniu.` | warning | yes |
+| 7 | credential expiring (≤ 30 days) | menu line in the app; `credentialNotice` in the widget | warning | yes |
+| 8 | notifications off | `Powiadomienia są wyłączone — włącz je w Ustawieniach systemowych` | error | no |
+| 9 | alert style none | `Powiadomienia KSeF nie pojawiają się na ekranie — w Ustawieniach systemowych › Powiadomienia › KSeF wybierz styl „Banery” lub „Alerty”.` | warning | no |
+| 10 | login item off | `KSeF nie uruchomi się po zalogowaniu — włącz to w Ustawieniach…` | warning | no |
+| 10 | login item needs approval | `Zatwierdź KSeF w Ustawieniach systemowych › Ogólne › Rzeczy otwierane podczas logowania.` | warning | no |
 
-If the owner pressed **Pobierz teraz** several times in the same hour, it continues the next hour.
+A missing snapshot is not an issue in the app: the status line says `Jeszcze nie pobierano`. The widget keeps its missing-data banner.
 
-(S) **During the backfill** the summary line and the month table are unaffected: every invoice is already counted. Only the top lists show the note in 7.9.
+How each surface renders the issues:
+- **Widget banner:** the first issue, with tone error → red, warning → orange.
+- **Icon:** the warning symbol when any issue is an error. It is re-checked on a 60-second timer as well as on events.
+- **Menu:** every issue, in order, as lines under the status line, except `failed` and `partial` while the status line already shows the outcome (`Ostatnio … — …`).
 
-### 7.7 Settings (PR B, item 3)
+The credential-expiring line opens **Ustawienia…**. The alert-style and login-item facts are read on every menu open and every timer tick.
 
-(O, S) Two optional keys in `settings.json`, written after `verified` only when set: `"vatPeriod": "monthly" | "quarterly"` and `"ryczaltRatePermille": <1…1000>` (an integer: tenths of a percent, so 8,5 % is 85). Old files lack them and load unchanged, with `verified` intact.
-- `vatPeriod` nil means monthly.
-- `ryczaltRatePermille` nil means the ryczałt estimate is not shown.
-- A value out of range makes the file "Uszkodzony plik ustawień" as any other invalid field does.
+#### 7.9 Shell decisions in Core and the gate (P7, P9)
 
-Settings window, after **Folder faktur**:
+- **Into Core, with tests:** `SettingsState` (missing, broken, ready); `shouldFetch(state:lastRunAt:now:)` (the tick decision); `menuStatus(state:gateRunning:snapshot:)`, returning the status-line state, `canFetch`, `configured` and `statusLineShowsOutcome`. The app only wires them.
+- **Gate start time.** `RunGate` records `startedAt`, which feeds "run stuck".
+- **No unattended Keychain prompt.** Scheduled and wake ticks read the Keychain non-interactively (`kSecUseAuthenticationUI: kSecUseAuthenticationUIFail`). Launch, **Pobierz teraz**, **Zapisz** and **Sprawdź połączenie** may prompt. A refused non-interactive read fails the run as a setup failure with `Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF.` It is reported, notified once a day and shown as failed. Whether the flag suppresses the legacy keychain's access dialog is **UNCONFIRMED** (owner check); the run-stuck issue covers it if it does not.
+- **Password cache.** A `PasswordCache` (Core) with a generation counter: `forget()` increments it, and a read started under an older generation is not cached. This closes the launch-read race.
+- **Notification authorization** in **Zapisz** is requested after the gate is released.
 
-- **Rozliczenie VAT**: a segmented control, `Miesięcznie` / `Kwartalnie`.
-- **Stawka ryczałtu (%)**: a text field, 80 pt wide.
-  - Caption: `Do szacunku w oknie Podsumowanie. Przy kilku stawkach wpisz główną — wynik będzie przybliżony.`
-  - Accepted input: empty (not set), or `12`, `8,5`, `8.5`, `12 %`, `12%` (surrounding spaces ignored, at most one decimal, range 0,1–100).
-  - Anything else fails **Zapisz** with `Stawka ryczałtu: wpisz liczbę od 0,1 do 100, np. 12 lub 8,5.`
-  - Shown back as `12` or `8,5`.
-- Saving keeps `verified` exactly as today.
+#### 7.10 Build identity, install and CI (P15, P7)
 
-The rate is a number, not a list of statutory rates, because the list could not be confirmed (5.4 T8).
+- **Build stamp.** The app's Info.plist gets the key `KSeFBuild` = `$(KSEF_BUILD)` (default `dev`). `scripts/build-app.sh` passes `KSEF_BUILD=$(git describe --always --dirty)` and `CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD)`. The menu's last disabled line and the settings window footer read `Wersja 1.0 (<KSeFBuild>)`.
+- **Exact entitlements.** The build script asserts them: the app has none; the extension's set equals `widget/Extension/Extension.entitlements`, compared as normalised plists.
+- **Previous bundle.** `install_app` keeps the previous bundle as `~/Applications/KSeF-previous.zip` (`ditto -c -k --keepParent`) before replacing it.
+- **CI:**
+  - selects the newest non-beta Xcode 27;
+  - sets `TEST_RUNNER_WIDGET_RENDER_DIR` and `TEST_RUNNER_SETTINGS_RENDER_DIR`;
+  - uploads the PNGs with `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2), `if: always()`;
+  - fails when any test is skipped except `KeychainAdapterTests`.
 
-(S) **Assumption (O's wording), to be confirmed by the owner:** the ryczałt estimate uses the same period as VAT. T7 says the ryczałt period is a separate choice. If the owner's two periods differ, the ryczałt estimate covers the wrong span.
+#### 7.11 Menu
 
-### 7.8 ADRs
+The order, top to bottom:
+1. the status line;
+2. the health issue lines (7.8);
+3. the year summary line, verbatim (⚠ image when it is a warning);
+4. separator;
+5. the invoice rows, all of them (up to 8). Each title is `\u{2068}<seller>\u{2069} · NIP <nip> — <amount> — <DD.MM>`, with the NIP part only when `sellerNip` is present and the seller is not already `NIP …`. A row is enabled only with an allow-listed URL and opens it through the widget-click path;
+6. `Brak zapisanych faktur.` when `WidgetModel` says so;
+7. separator, then **Pobierz teraz**, **Podsumowanie…** (PR B), **Ustawienia…**, **Otwórz folder faktur**;
+8. separator, then `Wersja 1.0 (<build>)` (disabled) and **Zakończ**.
 
-- **ADR-0014** (PR A): the optional `certificateNotice` snapshot field and the app-folder reminder state; expiry named after a failed login, not as a local stop.
-- **ADR-0015** (PR B): ledger lines with counterparties, `since`, the continuous floor, and the one-time in-place enrichment. ADR-0015 supersedes ADR-0013's start rule and its strict append-only rule. ADR-0013's status becomes `accepted; start rule and append-only amended by ADR-0015`, in its status line and its `ADR.md` row.
-- No ADR for the menu, the window or the settings keys (additive, optional, UI).
+Items 4–6 are omitted when there are no rows and no empty text. Titles are plain `NSMenuItem.title`, never `attributedTitle`. The builder is `Shared/MenuModel.swift`, tested in `KsefWidgetTests`.
 
-### 7.9 The Podsumowanie window (PR B, item 4)
+### PR B — months and estimates (F2)
 
-(O) A new menu item, **Podsumowanie…** (enabled when the settings are ready), opens a window titled `Podsumowanie KSeF`, about 760 pt wide, its content in a vertical scroll view.
-- (S) The content comes from one `KsefCore` call, `loadSummary(settings:now:)`, which returns display-ready strings.
-- (S) The call runs the folder identity check read-only (`checkDataFolder`) before it reads anything, as `run()` does.
-- (S) The window loads when shown and again after every run ends while it is visible. While a run is in progress it shows `Trwa pobieranie — podsumowanie odświeży się po jego zakończeniu.` and loads when the run ends, so it never reads a file the run is appending to.
+#### 7.12 Settings (P2 pattern)
 
-**Notice line** at the top:
+- `settings.json` gains `vatPeriod` (`monthly`|`quarterly`) and `ryczaltRatePermille` (1…1000), both optional, decoded with `decodeIfPresent`, and written after `verified` only when set. `saveSettings` keeps them via 7.3.
+- Settings window rows:
+  - `Rozliczenie VAT` (`Miesięcznie` / `Kwartalnie`);
+  - `Stawka ryczałtu (%)`: accepts `12`, `8,5`, `8.5`, `12 %`, empty; at most one decimal; 0,1–100. The error is `Stawka ryczałtu: wpisz liczbę od 0,1 do 100, np. 12 lub 8,5.` The caption is `Do szacunku w oknie Podsumowanie. Przy kilku stawkach wpisz główną — wynik będzie przybliżony.`
+- **Assumption:** the ryczałt estimate uses the VAT period. T7 says the two periods are separate choices; this is an owner question (11).
+- **Open decision 3, default no:** there is no per-invoice exclusion. Plug-in point: `estimates(…)` takes the entries to sum, and a later private exclusion list would filter them there.
+
+#### 7.13 Ledger v2 and `formatVersion` (P12, P3, P5, P13; ADR-0018)
+
+**Lines.** New lines gain these keys after `vatAmount`, the last two omitted when null:
+- `permanentStorageDate`;
+- `counterpartyType`: `Nip` for purchases, the buyer identifier's `type` verbatim for sales;
+- `counterpartyId`;
+- `counterpartyName`.
+
+`InvoiceMetadata.buyer` is decoded leniently: malformed → nil, and the line then has no counterparty keys.
+
+**Folder format version.** `identity.json` gains `"formatVersion": 2` (missing means 1). A folder whose version is greater than 2 is refused before anything is read: `Folder faktur zapisała nowsza wersja aplikacji (format N) — zaktualizuj aplikację.`
+
+**Upgrade.** On the first run with a folder at version 1 that has `ledger.jsonl` or `ledger-state.json`:
+1. rename them to `ledger-v1.jsonl` and `ledger-state-v1.json` (adding `-2`, `-3` … when those names exist);
+2. write `identity.json` with `formatVersion` 2;
+3. sync the ledger from `yearStart(currentYear - 1)` through P4's `rebuildFrom`.
+
+`ledger-state.json` gains `since` (the first year covered). A new folder gets version 2 at adoption and `since` = the current year.
+
+**Cost of the rebuild's first run** (one download query, then windows per side):
+
+| When | Queries |
+|---|---|
+| to 21 December 2026 | 1 + 8 + 8 = **17** |
+| 22–31 December | **19** |
+| January 2027 | 1 + 5 + 5 = **11** |
+
+Many **Pobierz teraz** presses in the same hour push the rest into the next hour. Until both sides complete once, the summary line is `… · podsumowanie w przygotowaniu`.
+
+**Rollback.** The installed build reads v2 lines (unknown keys ignored, no duplicates) and ignores `formatVersion`. It rewrites `ledger-state.json` without `since`, so the previous year is then hidden until the next rebuild. Acceptable.
+
+**Dedupe on read (P5).** `Ledger.open` and `readIndex` keep the first line per (subject, KSeF number), and per KSeF number for the index. Each dropped duplicate is logged once per run, and its count reaches the window's notice. There is no lock now. If one is ever needed, it is `flock` on a file in the private app folder, never in the invoice folder.
+
+**Torn last line (P13).**
+- A final line without a terminating newline that does not decode is truncated away by the run's loaders (`readIndex`, `Ledger.open` for writing), with the log line `dropped a torn last line of <file>`. The report's next section says `Usunięto uszkodzoną ostatnią linię pliku <file>.` (K4).
+- A bad line anywhere else still stops loudly.
+- The window's loader is read-only: it skips such a line and never writes.
+
+**Totals.** `Totals` (grosze per currency) and one formatter replace the fused logic of `yearSummary`. The summary line's text is unchanged. Aggregation is by counterparty identifier, never by name.
+
+#### 7.14 The Podsumowanie window (P8, K3)
+
+- **App state (P8).** An `@Observable` app state holds the run phase, `startedAt`, the issues and a run-finished counter. One window presenter shows the settings and summary windows. A main menu with **Zamknij okno** (⌘W) is added next to the existing Edit menu. Views live in `App/Views/`, compiled into the app and into `KsefAppTests`.
+- **Loading (K3).** `loadSummary(settings:now:)` (Core) runs off the main thread. It runs the read-only identity check first, then the lenient loader. Its result is cached in the app state until the run-finished counter changes.
+- **Content:** as pinned in 7.14.1–7.14.3. F2 shows the ledger's freshness (`completeAt`) and the skipped count (C).
+
+**7.14.1 Notices**
 
 | State | Text | Tone |
 |---|---|---|
-| identity or ledger unreadable | `Podsumowanie niedostępne: <errorMessage>`; nothing else is shown | red |
-| ledger never completed (same rule as the summary line) | `Podsumowanie w przygotowaniu — pierwsze pobranie z KSeF jeszcze się nie zakończyło.`; nothing else is shown | orange |
-| otherwise | `Stan na DD.MM HH:mm` (`completeAt`, Warsaw) | secondary |
-| skipped invoices exist | an extra line `Pominięte faktury z nieprawidłowymi metadanymi: N (nie są wliczone).` | orange |
+| unavailable | `Podsumowanie niedostępne: <message>` | red |
+| pending | `Podsumowanie w przygotowaniu — pierwsze pobranie z KSeF jeszcze się nie zakończyło.` | orange |
+| otherwise | `Stan na DD.MM HH:mm` | secondary |
+| skipped invoices | `Pominięte faktury z nieprawidłowymi metadanymi: N (nie są wliczone).` | orange |
+| duplicates dropped | `Pominięte powtórzone wpisy w pliku ledger.jsonl: N.` | orange |
+| during a run | `Trwa pobieranie — podsumowanie odświeży się po jego zakończeniu.` | — |
 
-**Years.** The current Warsaw year, plus the previous year when `since` ≤ that year. With two years, a segmented picker shows them (`2026`, `2025`), current first and selected.
+**7.14.2 Years, month table and top lists**
+- **Years:** the current year, plus the previous one when `since` ≤ it, chosen with a segmented picker.
+- **Month table:**
+  - rows `Styczeń` … `Grudzień`, up to the current month for the current year, then `Razem`;
+  - columns `Miesiąc`, `Wydatki netto`, `Przychody netto`, `VAT naliczony`, `VAT należny`, `Różnica`;
+  - net cells show the PLN sum plus a line `+ <amount> <CODE>` per other non-zero currency;
+  - VAT includes every currency;
+  - `Różnica` = output − input;
+  - caption: `Netto w złotych; kwoty w innych walutach pod kwotą w złotych, bez przeliczania. VAT w złotych dla wszystkich faktur. Różnica = VAT należny − VAT naliczony.`
+- **Top lists:** `Najwięksi dostawcy` and `Najwięksi klienci`, top 5 by PLN net, then by label.
+  - Grouped by `counterpartyType` + `counterpartyId`. Null id or `None` forms one group, `Nabywcy bez identyfikatora`; no counterparty forms `Kontrahent nieznany`.
+  - Each row shows the label (the last non-empty name; else `NIP <id>`, `VAT UE <id>` or `Identyfikator <id>`) with the identifier beside it (`· NIP 1111111111`, `· VAT UE …`, P14), the amount (`formatTotals`) and the count (`1 faktura`, `2 faktury`, `5 faktur`).
+  - `Brak faktur.` when empty.
+  - **Open decision 2, default no:** client rows are not clickable, because sales XML is never stored (ADR-0013). Plug-in point: `PartyRow` would gain the KSeF numbers of its invoices, and F3's viewer would open them.
 
-**Month table** for the selected year.
-- Rows: `Styczeń` … `Grudzień`, up to the current month for the current year and all twelve for the previous year, then `Razem`.
-- Columns: `Miesiąc`, `Wydatki netto`, `Przychody netto`, `VAT naliczony`, `VAT należny`, `Różnica`.
-- By `issueDate`, from all lines of the side: `Subject2` for expenses and input VAT, `Subject1` for incomes and output VAT. Corrections count with their sign.
-- Net cells show the PLN sum (`formatAmount`), then one line `+ <amount> <CODE>` per other currency with a non-zero sum, codes ascending, never converted.
-- VAT cells sum `vatAmount` of every line, foreign currencies included (5.1).
-- `Różnica` = output VAT − input VAT.
-- Caption under the table: `Netto w złotych; kwoty w innych walutach pod kwotą w złotych, bez przeliczania. VAT w złotych dla wszystkich faktur. Różnica = VAT należny − VAT naliczony.`
-
-**Top lists** for the selected year, side by side: `Najwięksi dostawcy` (from `Subject2`) and `Najwięksi klienci` (from `Subject1`), five rows each.
-- Grouped by `counterpartyType` + `counterpartyId`. Lines whose identifier is null or `None` form one group; lines without a counterparty form another.
-- Ranked by PLN net sum descending, then by label; groups whose every sum is zero are left out.
-- Label: the last non-empty `counterpartyName` of the group in file order. Fallbacks: `NIP <id>`; `VAT UE <id>`; `Identyfikator <id>` (`Other` or any unknown type); `Nabywcy bez identyfikatora` (null id or `None`); `Kontrahent nieznany` (no counterparty).
-- Amount: the PLN sum, then ` + <amount> <CODE>` for other currencies (`formatTotals`). Count: `1 faktura`, `2 faktury`, `5 faktur` (the existing Polish plural rule).
-- `Brak faktur.` when empty.
-- While `counterpartiesAt` is absent: `Kontrahenci są uzupełniani po aktualizacji — listy mogą być niepełne do końca pierwszego pobrania.`
-
-Every name and dynamic string is `Text(verbatim:)`, one line, tail-truncated, with the full text as `.help`.
-
-### 7.10 Estimates (PR B, item 3)
-
-(O, S) Above the year section, under the heading `Szacunek podatków`, there are two cards: the current period and the previous period. The period is the Warsaw calendar month, or the calendar quarter with `vatPeriod` quarterly. Lines are summed by `issueDate`.
-
-Card title:
-- monthly: `<Miesiąc> <YYYY>` (`Grudzień 2026`);
-- quarterly: `I kwartał 2026` … `IV kwartał 2026`;
-- the current period adds ` (okres trwa)`.
-
-The **VAT** line, with A = Σ `vatAmount` of `Subject1` lines in the period (all currencies) and B = Σ `vatAmount` of `Subject2` lines:
-- `VAT należny <A> − VAT naliczony <B> = do zapłaty <A−B>` when A − B ≥ 0;
-- `VAT należny <A> − VAT naliczony <B> = nadwyżka naliczonego <B−A>` otherwise.
-
-The **ryczałt** line, with P = Σ `netAmount` of `Subject1` lines in **PLN** in the period:
-- `Ryczałt <r>%: przychód netto <P> × <r>% = <T>`, where `<r>` is `12` or `8,5` and T = max(0, P × permille / 1000), rounded half away from zero to whole grosze;
-- without a rate: `Ryczałt: ustaw stawkę w Ustawieniach, aby zobaczyć szacunek.`
-
-Notes, each its own line, only when they apply:
-- `Pominięte w ryczałcie: <n> <faktura|faktury|faktur> w innych walutach (<sums>)`. `<sums>` is the non-PLN totals joined by ` + `, for example `1200,00 EUR + 99,00 USD`.
-- `W tym okresie są faktury zaliczkowe lub rozliczeniowe (<n>) — kwoty mogą być policzone podwójnie.` (types `Zal`, `Roz`, `KorZal`, `KorRoz`).
-
-When the period starts before `yearStart(since)`, the card shows only `Brak danych za ten okres: podsumowanie obejmuje faktury od 1 stycznia <since>.`
-
-How each invoice type enters the figures (S):
-
-| Types | Month table and VAT estimate | Ryczałt estimate | Confirmed? |
-|---|---|---|---|
-| `Vat`, `VatPef`, `VatPefSp` | as reported | PLN only | `Vat` on TEST; PEF **UNCONFIRMED** |
-| `Kor`, `KorPef` | with their sign | with their sign | `Kor` on TEST; `KorPef` **UNCONFIRMED** |
-| `Zal`, `Roz`, `KorZal`, `KorRoz` | as reported, flagged by the note | same | double counting **UNCONFIRMED** (5.1) |
-| `Upr` | as reported (net may be 0) | same | **UNCONFIRMED** |
-| `VatRr`, `KorVatRr` | as reported | same | meaning of `vatAmount` **UNCONFIRMED** |
-
-The ledger keeps `invoiceType`, so a changed rule needs no refetch.
-
-**Disclaimer**, always under the cards (caption, secondary), pinned:
+**7.14.3 Estimates** (above the year section, under the heading `Szacunek podatków`)
+- **Cards:** the current and the previous period, monthly or quarterly. Titles are `Grudzień 2026 (okres trwa)`, `Listopad 2026`, `IV kwartał 2026 (okres trwa)` and so on.
+- **VAT line:** `VAT należny <A> − VAT naliczony <B> = do zapłaty <A−B>`, or `= nadwyżka naliczonego <B−A>`. A and B include every currency (`vatAmount` is in PLN).
+- **Ryczałt line:** `Ryczałt <r>%: przychód netto <P> × <r>% = <T>`, where P is the PLN net of sales only and T = max(0, P × permille / 1000), rounded half away from zero to grosze. Without a rate: `Ryczałt: ustaw stawkę w Ustawieniach, aby zobaczyć szacunek.`
+- **Notes:**
+  - `Pominięte w ryczałcie: <n> <faktura|faktury|faktur> w innych walutach (<sums joined by " + ">)`;
+  - `W tym okresie są faktury zaliczkowe lub rozliczeniowe (<n>) — kwoty mogą być policzone podwójnie.` (`Zal`, `Roz`, `KorZal`, `KorRoz`).
+- **Before coverage:** `Brak danych za ten okres: podsumowanie obejmuje faktury od 1 stycznia <since>.`
+- **Invoice types:** all types count as reported, with their sign. `Zal`/`Roz` are flagged; PEF, FA_RR and `Upr` semantics are **UNCONFIRMED**.
+- **Disclaimer**, pinned:
 
 > To szacunek, nie rozliczenie podatkowe. Liczony tylko z faktur w KSeF, według miesiąca wystawienia faktury — VAT i przychód mogą należeć do innego miesiąca (np. gdy fakturę wystawiasz po wykonaniu usługi), a VAT naliczony można odliczyć także później. Nie uwzględnia sprzedaży zaewidencjonowanej tylko na kasie fiskalnej, zakupów spoza KSeF (np. z zagranicy), ograniczeń w odliczaniu VAT (np. 50% przy samochodach), składek ZUS i zdrowotnej ani innych odliczeń. VAT obejmuje faktury w walutach obcych (KSeF podaje VAT w złotych); ryczałt liczony jest tylko z faktur w złotych. Ryczałt liczony za ten sam okres co VAT i według jednej stawki — przy kilku stawkach to przybliżenie. Sprawdź kwoty w swojej ewidencji lub u księgowej.
 
-### 7.11 Estimate in the menu or widget
+### 7.15 Room for F3, a packaged release and multi-NIP
 
-(O default, kept) No. It would need the tax settings in `run()` and the snapshot, and one line cannot carry the disclaimer. The window is one click away from the menu.
+- F3: one window presenter (P8) and `App/Views/` take a viewer window; the ledger lines now carry `permanentStorageDate` and the KSeF number.
+- A packaged release and multi-NIP: the announce mark is keyed by folder path, the reminder by certificate fingerprint, and `formatVersion` guards folder formats.
 
-### 7.12 Room for items 1 and 13
+### 7.16 ADRs
 
-- The Podsumowanie window is a SwiftUI view, `SummaryView`, over plain values in its own `NSWindow` controller. A later main window with a sidebar (invoices with PDF, summary) can host the same view unchanged.
-- The ledger now carries counterparties and the KSeF number, which an invoice list can show.
-- Nothing here assumes one NIP beyond what already exists. The settings keys are per settings file, the reminder state is keyed by certificate, and the window reads the folder of the current settings.
+| ADR | PR | Decision |
+|---|---|---|
+| ADR-0014 | PR 0 | Every saved invoice is announced at least once: the announce mark, and the bounded stop on quit |
+| ADR-0015 | PR 0 | Schema evolution: additive optional fields, readers ignore unknown keys, writers keep what they cannot see, read-compatibility goldens |
+| ADR-0016 | PR 0 | The ledger resumes across the year boundary; explicit rebuild start (supersedes ADR-0013's start rule) |
+| ADR-0017 | PR A | Credential validity: reminders keyed by certificate fingerprint in the app folder, the optional `credentialNotice` and `sellerNip` snapshot fields, sanitised snapshot text, the cause named after a failed login |
+| ADR-0018 | PR B | Ledger v2 lines, `formatVersion` in `identity.json`, the rebuild from the previous year, dedupe on read, torn-line truncation (amends ADR-0013's line format and append-only rule) |
+
+No ADR for UI.
 
 ## 8. Risks
 
-- **Expiry wording.** The expiry message depends on the local clock and on parsing `notAfter`; a failure that has another cause after the expiry date is still labelled as expiry. KSeF's own answer is UNCONFIRMED (5.2).
-- **Widget rows.** The certificate banner takes one medium-widget row for up to 30 days.
-- **Backfill cost.** It costs 11–13 metadata queries in its first run (7.6). A rollback to the installed build keeps working, but that build rewrites `ledger-state.json` without the new keys, so a later re-upgrade runs the backfill again (idempotent, same cost).
-- **Rewrites.** The in-place rewrite of `ledger.jsonl` is atomic but rewrites the whole file once per backfill window. A crash between the rewrite and the cursor write repeats a window, with no effect.
-- **Estimate accuracy.** By issue date (5.4), only KSeF, a single rate and an assumed shared period (7.7). PEF, FA_RR and Zal/Roz amounts are UNCONFIRMED. The disclaimer and notes say so.
-- **VatUe shape.** The VatUe identifier shape is UNCONFIRMED; the TEST probe prints it, and it does not affect grouping.
-- **Concurrent reads.** The window reading the ledger while a run appends is avoided by not loading during a run (7.9).
-- **Frozen fixtures.** The fixture certificates expire on 2026-12-26; tests use them only with fixed clocks.
-- **Builds.** Building the app registers a second copy with macOS. Each plan builds it once, at the end.
+- **P1:** the at-least-once rule can repeat an announcement after a crash at the exact wrong moment. The 8-second quit bound can cut a long rate-limit wait; the mark covers it.
+- **P2:** a future field that is forgotten as optional is caught only by the shape and round-trip tests that PR 0 adds.
+- **PR A:**
+  - expiry wording depends on the clock and on `notAfter` parsing;
+  - KSeF's own answer is UNCONFIRMED;
+  - the non-interactive Keychain flag is UNCONFIRMED for legacy ACL dialogs;
+  - a 0600 snapshot read by the sandboxed widget is UNCONFIRMED;
+  - the medium widget shows one row while a credential banner and a footer both show.
+- **PR B:**
+  - the rebuild costs 17–19 queries in its December run, and shows `w przygotowaniu` for that run;
+  - the estimates are approximations (5.4, 7.14.3).
+- **Builds:** one app build per PR registers a second copy with macOS.
 
 ## 9. Left to the builder
 
-Names of private helpers; the order of tests inside a file; exact log wording beyond what is pinned; SwiftUI layout details (spacing, column widths) within the pinned structure.
+Private helper names; test order; log wording beyond what is pinned; SwiftUI spacing within the pinned structure.
 
 ## 10. Only the owner can verify
 
-After **PR A** (`scripts/build-app.sh --install`):
-1. The menu shows the summary line and up to 8 invoices. Each one opens its KSeF page in the browser, and the summary line looks like the widget's, light and dark.
-2. Menu, settings line and widget banner with the real certificate:
-   - the settings window shows `Ważny do <their date>`;
-   - nothing is shown in the menu or widget while it has more than 30 days left;
-   - the 30-day notification and the banner appear when it reaches 30 days (it may already be within 30 days).
-3. Real seller names (long, with diacritics) read well in the menu.
+**PR 0** (install before 31 December):
+1. The first run after installing announces nothing old (`announce mark reset` in the log) and behaves as before.
+2. Quitting during **Pobierz teraz** quits within about 8 seconds. Invoices saved before the quit are announced then, or by the next run.
+3. On 1 January, the first run records invoices stored late on 31 December (the year summary for the old year then matches their records).
 
-After **PR B**:
-4. The first run after the update completes the backfill (top lists without the "uzupełniani" note). It uses up to 13 metadata queries, and no other file in the invoice folder changes apart from the two ledger files.
-5. The month table matches their records by month, and the top lists name their real suppliers and clients.
-6. With their period and rate set, the VAT and ryczałt estimates are in the right range for a closed period they know. They answer the questions in 11.
+**PR A:**
+4. The menu shows the summary line, the health lines and up to 8 invoices with their NIPs. Clicks open the KSeF pages.
+5. The settings window shows `Ważny do <date>`. The 30-day notification arrives once when due.
+6. The widget still reads its 0600 snapshot (or `SnapshotProbe` prints `OK`).
+7. After a rebuild, a scheduled run does not show a Keychain prompt. It either runs or fails with the pinned Keychain message.
+8. `Wersja 1.0 (<build>)` matches the commit they installed. `~/Applications/KSeF-previous.zip` exists after the install.
+
+**PR B:**
+9. The upgrade run renames the v1 ledger files and rebuilds 2025–2026 (up to 19 queries). The summary line returns after it.
+10. The month table matches their records, and the top lists name their real counterparties with identifiers.
+11. With their period and rate set, the estimates are plausible for a closed period.
 
 ## 11. Questions only the owner can answer
 
-1. Do they settle VAT monthly or quarterly, and ryczałt monthly or quarterly? If the two differ, the ryczałt estimate needs its own period setting (a follow-up).
-2. Which ryczałt rate(s) apply? With several, which one should be entered?
-3. Do they issue invoices after the month of the service (which shifts output VAT and revenue to the following month in the estimate)?
-4. Do they have foreign-currency sales? If so, is leaving them out of the ryczałt estimate (with the note) acceptable, or do they want an NBP-rate conversion later (a new decision: network access to NBP)?
+1. Do they settle VAT monthly or quarterly, and ryczałt monthly or quarterly? If they differ, ryczałt needs its own period setting.
+2. Which ryczałt rate or rates apply?
+3. Do they issue invoices after the month of the service?
+4. Do they have foreign-currency sales (left out of ryczałt today)?
+5. From the review's open decisions:
+   - Developer ID install now?
+   - Store sales XML (client rows clickable)?
+   - Exclude single purchase invoices from the estimates?
+   - The 2-minute delivery check for P11.
