@@ -19,7 +19,7 @@ Design: `docs/superpowers/specs/2026-12-15-ksef-menu-cert-months-taxes-design.md
 
 ## Decision
 
-**Lines.** New ledger lines add `permanentStorageDate`, `counterpartyType`, `counterpartyId` and `counterpartyName` after `vatAmount`, the last two omitted when null:
+**Lines.** New ledger lines add `permanentStorageDate`, `invoiceNumber`, `invoiceHash`, `counterpartyType`, `counterpartyId` and `counterpartyName` after `vatAmount`, the last two omitted when null. The hash lets sales XML be downloaded and verified without another query (ADR-0019). The counterparty fields are:
 - for purchases: `Nip`, the seller's NIP and the seller's name;
 - for sales: the buyer's identifier type and value and the buyer's name, verbatim.
 

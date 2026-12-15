@@ -16,9 +16,10 @@ Hard-to-reverse decisions for this project. One record per file in `docs/adr/`; 
 | [ADR-0010](docs/adr/0010-in-app-hourly-scheduler.md) | 2026-11-26 | accepted | In-app hourly scheduler, login item and native notifications instead of launchd and osascript |
 | [ADR-0011](docs/adr/0011-unsandboxed-host-app-and-secret-storage.md) | 2026-11-26 | accepted | Unsandboxed host app; credentials in its own folder, key password in the login Keychain |
 | [ADR-0012](docs/adr/0012-ad-hoc-signing-optional-developer-id.md) | 2026-11-26 | accepted | Ad-hoc signing by default; the owner may re-sign with their Developer ID through the build script |
-| [ADR-0013](docs/adr/0013-sales-metadata-and-year-ledger.md) | 2026-11-27 | accepted | The app also syncs sales-invoice metadata into a year ledger in the invoice folder |
+| [ADR-0013](docs/adr/0013-sales-metadata-and-year-ledger.md) | 2026-11-27 | accepted; start rule superseded by ADR-0016, line format amended by ADR-0018, sales-as-summary-only superseded by ADR-0019 | The app also syncs sales-invoice metadata into a year ledger in the invoice folder |
 | [ADR-0014](docs/adr/0014-announce-every-saved-invoice.md) | 2026-12-15 | accepted | Every saved invoice is announced at least once |
 | [ADR-0015](docs/adr/0015-schema-evolution-and-read-goldens.md) | 2026-12-15 | accepted | Persisted formats evolve additively; inherited data fixtures are read-compatibility goldens |
 | [ADR-0016](docs/adr/0016-ledger-across-the-year-boundary.md) | 2026-12-15 | accepted | The year ledger resumes across the year boundary and accepts an explicit rebuild start (supersedes ADR-0013's start rule) |
 | [ADR-0017](docs/adr/0017-credential-validity.md) | 2026-12-15 | accepted | Credential validity: reminders keyed by certificate fingerprint, sanitised snapshot text, the cause named after a failed login |
 | [ADR-0018](docs/adr/0018-ledger-v2-and-format-version.md) | 2026-12-15 | accepted | Ledger v2 lines, a folder format version, a rebuild from the previous year, dedupe on read and a tolerated torn last line (amends ADR-0013) |
+| [ADR-0019](docs/adr/0019-sales-invoice-xml.md) | 2026-12-15 | accepted | The XML of sales invoices is stored too, never announced, within a ceiling of the shared download cap (supersedes part of ADR-0013) |
