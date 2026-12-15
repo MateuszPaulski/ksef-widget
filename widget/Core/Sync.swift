@@ -9,6 +9,7 @@ private let tokenMarginMs: Int64 = 60_000
 // KSeF error code: `from` is later than the HWM, i.e. nothing has been settled yet.
 private let fromAfterHwmCode = "21183"
 private let quotedValueCharacters = 60
+let quitStopReason = "Pobieranie przerwane przy zamykaniu aplikacji."
 
 // Both patterns guard values that become part of a path, so digits are ASCII only.
 nonisolated(unsafe) let ksefNumberPattern =
@@ -66,6 +67,7 @@ struct SyncDeps {
     let now: @Sendable () -> Date
     let sleep: @Sendable (Int) async -> Void  // milliseconds
     let onSaved: (InvoiceMetadata) -> Void
+    var stopRequested: @Sendable () -> Bool = { false }
 }
 
 enum SyncOutcome: Equatable {
@@ -119,6 +121,7 @@ func syncInvoices(_ deps: SyncDeps) async throws -> SyncOutcome {
         process: { invoices in
             for invoice in invoices {
                 if store.has(invoice.ksefNumber) { continue }
+                if deps.stopRequested() { return .partial(quitStopReason) }
                 guard invoice.ksefNumber.wholeMatch(of: ksefNumberPattern) != nil else {
                     throw KsefError("Nieprawidłowy numer KSeF w odpowiedzi API: \(quoted(invoice.ksefNumber))")
                 }

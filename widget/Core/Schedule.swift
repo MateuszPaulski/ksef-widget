@@ -19,6 +19,18 @@ public enum RunSchedule {
     }
 }
 
+/// Set once by the app when a quit is requested; read by the run at invoice and query boundaries.
+public final class StopSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requested = false
+
+    public init() {}
+
+    public func request() { lock.withLock { requested = true } }
+
+    public var isRequested: Bool { lock.withLock { requested } }
+}
+
 /// Main actor because the menu reads `isRunning` synchronously.
 @MainActor
 public final class RunGate {

@@ -196,11 +196,13 @@ func syncLedger(
     )
 }
 
+private struct QuitRequested: Error {}
+
 /// Never throws; true when both subjects reached the open window and completeAt was written.
 /// Pauses before every metadata query, the first included, so that it stays under KSeF's 8 queries per second.
 func updateLedger(
     dataDir: URL, query: (Subject) -> Query, now: @Sendable () -> Date, sleep: @escaping @Sendable (Int) async -> Void,
-    log: @Sendable (String) -> Void, rebuildFrom: Int? = nil
+    log: @Sendable (String) -> Void, rebuildFrom: Int? = nil, stopRequested: @escaping @Sendable () -> Bool = { false }
 ) async -> Bool {
     let ledger: Ledger
     do {
@@ -214,6 +216,7 @@ func updateLedger(
         let unpaced = query(subject)
         let paced: Query = { window, pageOffset in
             await sleep(ledgerQueryPauseMs)
+            if stopRequested() { throw QuitRequested() }
             return try await unpaced(window, pageOffset)
         }
         do {
@@ -223,6 +226,9 @@ func updateLedger(
                 log("ledger \(subject.rawValue) stopped: \(reason)")
                 return false
             }
+        } catch is QuitRequested {
+            log("ledger stopped: quit")
+            return false
         } catch {
             log("ledger \(subject.rawValue) stopped: \(errorMessage(error))")
             return false

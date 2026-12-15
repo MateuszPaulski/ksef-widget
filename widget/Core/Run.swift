@@ -14,12 +14,14 @@ public struct RunOptions: Sendable {
     public var dryRun: Bool
     /// Where the announce mark lives; nil announces without remembering.
     public var announceMarkURL: URL?
+    public var stopRequested: @Sendable () -> Bool
 
     public init(
         settings: Settings, certificateURL: URL, keyURL: URL, keyPassword: String, transport: any HTTPTransport,
         sleep: @escaping @Sendable (Int) async -> Void, now: @escaping @Sendable () -> Date,
         notify: @escaping @Sendable (String, String) async throws -> Void, log: @escaping @Sendable (String) -> Void,
-        snapshotURL: URL, dryRun: Bool = false, announceMarkURL: URL? = nil
+        snapshotURL: URL, dryRun: Bool = false, announceMarkURL: URL? = nil,
+        stopRequested: @escaping @Sendable () -> Bool = { false }
     ) {
         self.settings = settings
         self.certificateURL = certificateURL
@@ -33,6 +35,7 @@ public struct RunOptions: Sendable {
         self.snapshotURL = snapshotURL
         self.dryRun = dryRun
         self.announceMarkURL = announceMarkURL
+        self.stopRequested = stopRequested
     }
 }
 
@@ -48,6 +51,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var openedStore: Store?
     var folderChecked = false
     var ledgerCompleted = false
+    var quitStopped = false
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
 
     do {
@@ -90,14 +94,20 @@ public func run(_ options: RunOptions) async -> RunSummary {
             tokenValidUntil: accessToken.validUntil,
             now: now,
             sleep: options.sleep,
-            onSaved: { saved.append($0) }
+            onSaved: { saved.append($0) },
+            stopRequested: options.stopRequested
         ))
         let (status, reason): (RunStatus, String?) = switch outcome {
         case .complete: (.complete, nil)
         case .partial(let reason): (.partial, reason)
         }
+        quitStopped = outcome == .partial(quitStopReason)
         if outcome == .complete {
-            syncLedgerAfterAnnouncing = { await updateLedger(dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log) }
+            syncLedgerAfterAnnouncing = {
+                await updateLedger(
+                    dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested
+                )
+            }
         }
         summary = RunSummary(startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved, checked: nil)
     } catch {
@@ -114,7 +124,8 @@ public func run(_ options: RunOptions) async -> RunSummary {
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
     var nothingAnnounced = false
-    if summary.status != .complete || !summary.saved.isEmpty {
+    let quietQuit = quitStopped && summary.saved.isEmpty
+    if !quietQuit, summary.status != .complete || !summary.saved.isEmpty {
         var reported = true
         do {
             try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment))
@@ -140,21 +151,24 @@ public func run(_ options: RunOptions) async -> RunSummary {
     // After the announcement: the ledger can take minutes when rate-limited, and a quit in that window must not
     // leave saved invoices unannounced.
     if let syncLedgerAfterAnnouncing { ledgerCompleted = await syncLedgerAfterAnnouncing() }
-    let finishedAt = now()
 
-    var invoices: [WidgetInvoice] = []
-    do {
-        invoices = try readIndex(dataDir: dataDir).map { widgetInvoice($0, settings.environment) }
-    } catch {
-        log("could not read the index for the widget: \(errorMessage(error))")
+    // A fresh updatedAt would make the relaunch after a reinstall wait an hour (RunSchedule.lastRunAt).
+    if !quitStopped {
+        let finishedAt = now()
+        var invoices: [WidgetInvoice] = []
+        do {
+            invoices = try readIndex(dataDir: dataDir).map { widgetInvoice($0, settings.environment) }
+        } catch {
+            log("could not read the index for the widget: \(errorMessage(error))")
+        }
+        writeSnapshotLogging(
+            buildSnapshot(
+                status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
+                yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil
+            ),
+            to: options.snapshotURL, log: log
+        )
     }
-    writeSnapshotLogging(
-        buildSnapshot(
-            status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
-            yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil
-        ),
-        to: options.snapshotURL, log: log
-    )
     log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }

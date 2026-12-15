@@ -26,7 +26,7 @@ final class RunTests: XCTestCase {
         invoices: [FakeInvoice] = [], salesInvoices: [FakeInvoice] = [], authStatus: FakeAuthStatus? = nil, fetchError: (any Error)? = nil,
         downloadStatus: (@Sendable (String) -> FakeDownloadAnswer?)? = nil, metadataAnswer: (@Sendable (String) -> FakeDownloadAnswer?)? = nil,
         keyPassword: String? = nil, dryRun: Bool = false, notify: (@Sendable (String, String) async throws -> Void)? = nil,
-        announceMarkURL: URL? = nil
+        announceMarkURL: URL? = nil, stopRequested: (@Sendable () -> Bool)? = nil
     ) -> Rig {
         let clock = FakeClock(START)
         let id = UUID().uuidString
@@ -44,7 +44,7 @@ final class RunTests: XCTestCase {
             transport: fake, sleep: { clock.sleep($0) }, now: { clock.now },
             notify: notify ?? { title, message in notifications.update { $0.append((title, message)) } },
             log: { line in logs.update { $0.append(line) } },
-            snapshotURL: snapshotURL, dryRun: dryRun, announceMarkURL: announceMarkURL
+            snapshotURL: snapshotURL, dryRun: dryRun, announceMarkURL: announceMarkURL, stopRequested: stopRequested ?? { false }
         )
         return Rig(options: options, fake: fake, clock: clock, dataDir: dataDir, snapshotURL: snapshotURL, notifications: notifications, logs: logs)
     }
@@ -933,5 +933,69 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(r.notifications.value.map(\.message), ["Sprzedawca 2: 200,50 PLN"])
         XCTAssertTrue(try text(reportURL(r.dataDir)).contains("FV/2"))
         XCTAssertEqual(mark(r)?.indexLines, 2)
+    }
+
+    func testAQuitDuringARunAnnouncesWhatWasSaved() async throws {
+        let quit = Locked(false)
+        let first = fakeInvoice(1).metadata.ksefNumber
+        let r = rig(
+            invoices: [fakeInvoice(1), fakeInvoice(2), fakeInvoice(3)],
+            downloadStatus: { number in
+                if number == first { quit.value = true }
+                return nil
+            },
+            announceMarkURL: markURL(), stopRequested: { quit.value }
+        )
+        try prepare(r, saved: [], markLines: 0)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .partial)
+        XCTAssertEqual(summary.saved.count, 1)
+        XCTAssertEqual(r.notifications.value.count, 1)
+        XCTAssertEqual(r.notifications.value[0].title, "KSeF: pobrano częściowo (1)")
+        XCTAssertEqual(r.notifications.value[0].message, "Pobieranie przerwane przy zamykaniu aplikacji. Reszta przy następnym uruchomieniu.")
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Status: częściowe — Pobieranie przerwane przy zamykaniu aplikacji."))
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 1)
+        XCTAssertEqual(mark(r)?.indexLines, 1)
+        XCTAssertFalse(exists(r.snapshotURL))
+
+        quit.value = false
+        let again = await KsefCore.run(r.options)
+
+        XCTAssertEqual(again.status, .complete)
+        XCTAssertEqual(again.saved.count, 2)
+        XCTAssertEqual(mark(r)?.indexLines, 3)
+    }
+
+    func testAQuitBeforeAnythingWasSavedStaysQuiet() async throws {
+        let quit = Locked(false)
+        let r = rig(invoices: [fakeInvoice(1)], stopRequested: { quit.value })
+        _ = await KsefCore.run(sharing(r.snapshotURL, rig()))
+        let snapshotBefore = try Data(contentsOf: r.snapshotURL)
+        quit.value = true
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .partial)
+        XCTAssertEqual(summary.saved.count, 0)
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertFalse(exists(reportURL(r.dataDir)))
+        XCTAssertEqual(try Data(contentsOf: r.snapshotURL), snapshotBefore)
+    }
+
+    func testAQuitStopsTheLedgerBeforeItsNextQuery() async throws {
+        let quit = Locked(false)
+        let r = rig(
+            invoices: [fakeInvoice(1)], notify: { _, _ in quit.value = true }, stopRequested: { quit.value }
+        )
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 1)
+        XCTAssertTrue(r.logs.value.contains("ledger stopped: quit"))
     }
 }

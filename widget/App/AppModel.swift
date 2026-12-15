@@ -27,6 +27,7 @@ private struct SetupError: LocalizedError {
 final class AppModel {
     let paths = AppPaths.current
     let gate = RunGate()
+    let stopSignal = StopSignal()
     var notificationsAllowed: Bool?
     private(set) var lastRunEnd: Date?
     private var keyPassword: String?
@@ -63,7 +64,8 @@ final class AppModel {
             settings: settings, certificateURL: paths.certificate, keyURL: paths.key, keyPassword: try await password(),
             transport: transport, sleep: { try? await Task.sleep(for: .milliseconds($0)) }, now: { Date() },
             notify: { try await Notifier.post($0, $1) }, log: { logger.notice("\($0, privacy: .public)") },
-            snapshotURL: paths.snapshot, dryRun: dryRun
+            snapshotURL: paths.snapshot, dryRun: dryRun, announceMarkURL: paths.announceMark,
+            stopRequested: { [stopSignal] in stopSignal.isRequested }
         )
         return await run(options)
     }
