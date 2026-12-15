@@ -1,0 +1,8 @@
+{
+  "settings": "{\n  \"nip\": \"5265877635\",\n  \"environment\": \"prod\",\n  \"startDate\": \"2026-02-01\",\n  \"dataDir\": \"/Volumes/Dane/KSeF\",\n  \"verified\": true\n}\n",
+  "identity": "{\"nip\":\"5265877635\",\"environment\":\"prod\"}\n",
+  "state": "{\"checkpoint\":\"2026-12-15T09:00:00.1234567+00:00\"}\n",
+  "ledgerLine": "{\"ksefNumber\":\"5265877635-20261120-0123456789AB-CD\",\"subjectType\":\"Subject2\",\"issueDate\":\"2026-11-20\",\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":43.6,\"grossAmount\":53.63,\"vatAmount\":10.03}\n",
+  "ledgerState": "{\"Subject2\":\"2026-12-15T09:00:00.1234567+00:00\",\"Subject1\":\"2026-12-15T09:00:00.1234567+00:00\",\"completeAt\":\"2026-12-15T09:00:41.123Z\",\"skipped\":[{\"subjectType\":\"Subject1\",\"ksefNumber\":\"5265877635-20261120-0123456789AB-CE\"}]}\n",
+  "snapshot": "{\n  \"updatedAt\": \"2026-12-15T09:00:41.123Z\",\n  \"status\": \"complete\",\n  \"today\": \"2026-12-15\",\n  \"savedToday\": 0,\n  \"invoices\": [\n    {\n      \"ksefNumber\": \"5265877635-20261120-0123456789AB-CD\",\n      \"seller\": \"Acme Sp. z o.o.\",\n      \"invoiceNumber\": \"FV/1/2026\",\n      \"amount\": \"1230,00 PLN\",\n      \"issueDate\": \"2026-11-20\",\n      \"savedAt\": \"2026-11-26T13:00:39.123Z\",\n      \"viewUrl\": \"https://qr.ksef.mf.gov.pl/invoice/1111111111/20-11-2026/UtQp9Gpc51y-u3xApZjIjgkpZ01js-J8KflSPW8WzIE\"\n    }\n  ],\n  \"yearSummary\": {\n    \"text\": \"2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN\",\n    \"warning\": false\n  }\n}\n"
+}

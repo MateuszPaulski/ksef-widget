@@ -33,9 +33,14 @@ public struct SettingsDraft: Sendable {
 public func saveSettings(
     _ draft: SettingsDraft, previous: Settings?, paths: AppPaths, secrets: SecretStore, today: Date
 ) throws -> Settings {
-    var settings = Settings(
+    var settings = previous ?? Settings(
         nip: draft.nip, environment: draft.environment, startDate: draft.startDate, dataDir: draft.dataDir, verified: false
     )
+    settings.nip = draft.nip
+    settings.environment = draft.environment
+    settings.startDate = draft.startDate
+    settings.dataDir = draft.dataDir
+    settings.verified = false
     try settings.validate(today: today)
     let createDataDir = { try FileManager.default.createDirectory(at: URL(fileURLWithPath: draft.dataDir), withIntermediateDirectories: true) }
 
