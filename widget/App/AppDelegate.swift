@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private var scheduler: NSBackgroundActivityScheduler?
     private var wakeObserver: NSObjectProtocol?
-    private var quitWait: Task<Void, Never>?
+    private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installEditMenu()
@@ -47,10 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // installer waits 10. What was saved but not announced by then is announced by the next run (the announce mark).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.gate.isRunning else { return .terminateNow }
-        guard quitWait == nil else { return .terminateLater }
+        guard !quitting else { return .terminateLater }
+        quitting = true
         logger.notice("quit requested during a run")
         model.stopSignal.request()
-        quitWait = Task {
+        Task {
             var tenths = 0
             while model.gate.isRunning, tenths < quitWaitTenths {
                 try? await Task.sleep(for: .milliseconds(100))

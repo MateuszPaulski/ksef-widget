@@ -26,7 +26,7 @@ final class RunTests: XCTestCase {
         invoices: [FakeInvoice] = [], salesInvoices: [FakeInvoice] = [], authStatus: FakeAuthStatus? = nil, fetchError: (any Error)? = nil,
         downloadStatus: (@Sendable (String) -> FakeDownloadAnswer?)? = nil, metadataAnswer: (@Sendable (String) -> FakeDownloadAnswer?)? = nil,
         keyPassword: String? = nil, dryRun: Bool = false, notify: (@Sendable (String, String) async throws -> Void)? = nil,
-        announceMarkURL: URL? = nil, stopRequested: (@Sendable () -> Bool)? = nil
+        announceMarkURL: URL? = nil, stopRequested: @escaping @Sendable () -> Bool = { false }
     ) -> Rig {
         let clock = FakeClock(START)
         let id = UUID().uuidString
@@ -44,7 +44,7 @@ final class RunTests: XCTestCase {
             transport: fake, sleep: { clock.sleep($0) }, now: { clock.now },
             notify: notify ?? { title, message in notifications.update { $0.append((title, message)) } },
             log: { line in logs.update { $0.append(line) } },
-            snapshotURL: snapshotURL, dryRun: dryRun, announceMarkURL: announceMarkURL, stopRequested: stopRequested ?? { false }
+            snapshotURL: snapshotURL, dryRun: dryRun, announceMarkURL: announceMarkURL, stopRequested: stopRequested
         )
         return Rig(options: options, fake: fake, clock: clock, dataDir: dataDir, snapshotURL: snapshotURL, notifications: notifications, logs: logs)
     }

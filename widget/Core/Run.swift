@@ -62,11 +62,11 @@ public func run(_ options: RunOptions) async -> RunSummary {
         let store = try Store.open(dataDir: dataDir, now: now)
         openedStore = store
         if !options.dryRun, let markURL = options.announceMarkURL {
-            if let unannounced = unannouncedEntries(store.entriesAtOpen, mark: readAnnounceMark(markURL), dataDir: dataDir, log: log) {
+            if let unannounced = unannouncedEntries(store.entries, mark: readAnnounceMark(markURL), dataDir: dataDir, log: log) {
                 saved = unannounced.map { InvoiceMetadata($0) }
             } else {
                 // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
-                saveAnnounceMark(indexLines: store.entriesAtOpen.count, dataDir: dataDir, to: markURL, log: log)
+                saveAnnounceMark(indexLines: store.entries.count, dataDir: dataDir, to: markURL, log: log)
             }
         }
         let http = KsefHTTP(apiBase: settings.environment.apiBase, transport: options.transport, sleep: options.sleep)
@@ -127,25 +127,23 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let repeatedFailure = summary.status == .failed && summary.saved.isEmpty
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
-    var nothingAnnounced = false
+    var announced = summary.saved.isEmpty
     let quietQuit = quitStopped && summary.saved.isEmpty
     if !quietQuit, summary.status != .complete || !summary.saved.isEmpty {
-        var reported = true
         do {
             try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment))
+            announced = true
         } catch {
-            reported = false
             log("could not write the report: \(errorMessage(error))")
         }
-        var notified = false
         if repeatedFailure { log("repeated failure, notification skipped") }
-        if !repeatedFailure, let notification = formatNotification(summary) {
-            notified = await notifyLogging(notification.title, notification.message, notify: options.notify, log: log)
+        if !repeatedFailure, let notification = formatNotification(summary),
+           await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
+            announced = true
         }
-        nothingAnnounced = !summary.saved.isEmpty && !reported && !notified
     }
-    if let markURL = options.announceMarkURL, let openedStore, !nothingAnnounced {
-        saveAnnounceMark(indexLines: openedStore.indexCount, dataDir: dataDir, to: markURL, log: log)
+    if let markURL = options.announceMarkURL, let openedStore, announced {
+        saveAnnounceMark(indexLines: openedStore.entries.count, dataDir: dataDir, to: markURL, log: log)
     }
 
     // After the announcement: the ledger can take minutes when rate-limited, and a quit in that window must not
