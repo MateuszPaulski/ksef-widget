@@ -89,6 +89,19 @@ final class RunScheduleTests: XCTestCase {
         XCTAssertTrue(thirdBodyRan)
     }
 
+    @MainActor
+    func testRunGateStartsNothingOnceStopIsRequested() async {
+        let gate = RunGate()
+        var bodyRan = false
+
+        gate.stopSignal.request()
+        let ran = await gate.runIfIdle { bodyRan = true }
+
+        XCTAssertFalse(ran)
+        XCTAssertFalse(bodyRan)
+        XCTAssertFalse(gate.isRunning)
+    }
+
     private func writeSnapshot(updatedAt: String, status: String) throws -> URL {
         let url = try temporaryDirectory().appendingPathComponent("widget.json")
         try #"{"updatedAt":"\#(updatedAt)","status":"\#(status)","today":"2026-11-26","savedToday":0,"invoices":[]}"#

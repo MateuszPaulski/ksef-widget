@@ -35,12 +35,13 @@ public final class StopSignal: @unchecked Sendable {
 @MainActor
 public final class RunGate {
     public private(set) var isRunning = false
+    public let stopSignal = StopSignal()
 
     public init() {}
 
-    /// False when another body is running; `body` is then not called.
+    /// False when another body is running or a stop was requested; `body` is then not called.
     public func runIfIdle(_ body: () async -> Void) async -> Bool {
-        guard !isRunning else { return false }
+        guard !isRunning, !stopSignal.isRequested else { return false }
         isRunning = true
         defer { isRunning = false }
         await body()

@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !quitting else { return .terminateLater }
         quitting = true
         logger.notice("quit requested during a run")
-        model.stopSignal.request()
+        model.gate.stopSignal.request()
         Task {
             var tenths = 0
             while model.gate.isRunning, tenths < quitWaitTenths {
