@@ -1,94 +1,85 @@
-# KSeF Month Breakdown and Tax Estimates Implementation Plan (PR B)
+# KSeF Month Breakdown, Tax Estimates and Sales XML Implementation Plan (PR B, F2)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A **Podsumowanie** window, opened from the menu, shows:
-- a month-by-month table of net expenses, net incomes, input and output VAT;
-- the largest suppliers and clients;
-- an estimated VAT and ryczałt for the current and the previous period.
-
-To feed it, the year ledger now records the counterparty of every invoice; existing ledger lines are brought up to date once.
+**Goal:**
+- A **Podsumowanie** window shows a month table, the largest suppliers and clients (grouped by identifier, each expandable into its invoices with KSeF links), and the VAT and ryczałt estimates for the current and the previous period.
+- The owner can exclude single purchase invoices from the estimates.
+- The app stores the XML of sales invoices too, never announced, without ever crowding out purchase downloads.
+- To feed this, the ledger moves to v2 lines (counterparty, hash, number, storage date) through a one-time rebuild from the previous year, guarded by a folder `formatVersion`, with dedupe on read and a tolerated torn last line.
 
 **Architecture:**
-- **Ledger (`KsefCore`, test-first).** Ledger lines gain counterparty fields from the KSeF metadata (seller for purchases, buyer for sales). The ledger covers years continuously from a recorded `since`. A one-time backfill enriches the owner's existing lines in place, with its own cursor (ADR-0015).
-- **Settings.** Two settings: the VAT period, and the ryczałt rate as an integer per mille.
-- **Summary (`KsefCore`).** A pure function turns ledger and settings into display-ready content: notices, estimate cards, years with month rows and top lists.
-- **Window (app).** The app adds a thin SwiftUI window over that content and a menu item.
-- **Close.** The TEST E2E confirms the counterparty shapes, then docs and a single app build.
+- **Ledger and files (`KsefCore`, test-first).** The v2 line and buyer decoding come first, then the read-side hardening (P5, P13), then `formatVersion` with the upgrade rebuild (P12, using PR 0's rebuild start), then the two settings (ADR-0015 pattern).
+- **Summary.** On-demand summary content with typed grosze totals and estimates, honouring a private exclusion list.
+- **Sales.** A last, budget-limited sales XML step in `run()`.
+- **Shell and window.** The app gains observable state, one window presenter, a main menu with Close and `App/Views/` (P8). The Podsumowanie window is a thin view over display-ready content, loaded off the main thread and cached until a run finishes (K3).
+- **Close.** The TEST E2E confirms the counterparties and the sales XML; docs and one app build follow.
 
-**Tech Stack:** Swift 6 (language mode 6.0), Xcode `xcodebuild`, XcodeGen (`/opt/homebrew/bin/xcodegen`), XCTest, Foundation, AppKit, SwiftUI; macOS 14.0 deployment target on Apple Silicon.
+**Tech Stack:** Swift 6 (language mode 6.0), Xcode `xcodebuild`, XcodeGen, XCTest, Foundation, CryptoKit, AppKit, SwiftUI, Observation; macOS 14.0 on Apple Silicon.
 
-**Spec:** `docs/superpowers/specs/2026-12-15-ksef-menu-cert-months-taxes-design.md`. Read sections 1–6, 7.6–7.12, 8, 10 and 11 first; section numbers below refer to it. ADRs: ADR-0015 (this PR), ADR-0013 (ledger), ADR-0003 (HWM sync), in `ADR.md`.
+**Spec:** `docs/superpowers/specs/2026-12-15-ksef-menu-cert-months-taxes-design.md`. Read sections 1–6, 7.12–7.15, 8, 10 and 11 first. ADR-0018 (ledger v2) and ADR-0019 (sales XML), this PR. ADR-0015 (schema rules), ADR-0016 (rebuild start), ADR-0013 (ledger; never edited).
 
-**Prerequisite:** PR A (`docs/superpowers/plans/2026-12-15-ksef-menu-and-certificate.md`) is merged into this branch's base. That PR made `KsefAppTests` compile `App/` (except `main.swift`) and `Shared/Snapshot.swift`/`WidgetModel.swift`. If PR A fell back to listing single files (its Task 5 Step 1), add `App/SummaryView.swift` to `KsefAppTests` sources in Task 6.
+**Prerequisite:** PR 0 and PR A are merged into this branch's base (`announce` mark, `StopSignal`, `syncLedger(floorYear:)`, `updateLedger(rebuildFrom:)`, `displayText`, `Health`, `MenuModel`, `KsefAppTests` compiling `App/` and `Shared`).
 
 ## Global Constraints
 
 **Safety — the owner's app is installed, configured and running with real credentials and real invoice data (orchestrator's hard rules, also in `AGENTS.md`):**
 - **Never read, list or touch:**
-  - `~/Applications/KSeF.app`;
+  - `~/Applications/KSeF.app`, `~/Applications/KSeF-previous.zip`;
   - `~/Library/Application Support/local.ksef-daily-fetch.KsefWidget/`;
   - `~/Library/Application Support/ksef-daily-fetch/`;
   - the owner's invoice folder (default `~/Documents/KSeF`);
   - `~/.config/ksef-daily-fetch/`;
-  - the Keychain: never run `security`, never instantiate `KeychainSecretStore`, never set `KSEF_KEYCHAIN_TEST`;
+  - the Keychain (never `security`, never `KeychainSecretStore`, never `KSEF_KEYCHAIN_TEST`);
   - `config.json` in the main checkout.
 
-  Never run anything from the main checkout; work only in the worktree and on the branch the orchestrator gives you for PR B.
-- **Never launch, quit, kill or signal the app.** Never run `open`, `pkill`, `killall`, `osascript`, `launchctl`, or `scripts/build-app.sh --install`. Never pass a signing identity or `DEVELOPMENT_TEAM`. Never show a real notification.
-- **Building.** The test bundles (`KsefCoreTests`, `KsefWidgetTests`, `KsefAppTests`, `KsefE2ETests`) may be built and run freely. **Build the app exactly once**, in Task 8 Step 4, with `scripts/build-app.sh` and no arguments. Never run `-scheme KsefWidget` or `-scheme SnapshotProbe` builds anywhere else.
-- **Network.** Only to `https://api-test.ksef.mf.gov.pl/v2`, and only from `KsefE2ETests`, with self-signed certificates and random NIPs.
-  - Never between 16:00 and 18:00 Europe/Warsaw: check `TZ=Europe/Warsaw date` first.
-  - Never DEMO or PROD.
-  - The full fetch E2E and the probe run each at most twice an hour (20 metadata queries per hour per NIP).
-  - Do not run `FetchE2ETests` between 27 and 31 December: its worst case reaches 21 queries.
-- **After Task 8's build**, run `pluginkit -m -v -p com.apple.widgetkit-extension | grep -c "/widget/build/"`. It must print `0`.
-  - Run `… | grep -c "/Contents/PlugIns/"` first. If that prints `0`, the check proves nothing; say so in your report.
+  Work only in the worktree and on the branch the orchestrator gives you for PR B.
+- **Never launch, quit, kill or signal the app.** Never run `open`, `pkill`, `killall`, `osascript`, `launchctl`, or `scripts/build-app.sh --install`. Never pass a signing identity. Never show a real notification.
+- **Building.** Test bundles freely. **Build the app exactly once**, in Task 10 Step 4. Never build `-scheme KsefWidget` or `-scheme SnapshotProbe` elsewhere.
+- **Network.**
+  - Only `https://api-test.ksef.mf.gov.pl/v2`, only from `KsefE2ETests`, with self-signed certificates and random NIPs. Never between 16:00 and 18:00 Europe/Warsaw (check `TZ=Europe/Warsaw date`). Never DEMO or PROD.
+  - Each E2E test runs at most twice an hour.
+  - `FetchE2ETests` is not run between 27 and 31 December.
+- **After Task 10's build:** the filtered `pluginkit … | grep -c "/widget/build/"` prints `0`, after the `/Contents/PlugIns/` sanity check.
 
 **Repository and git:**
-- Never push, never touch `main`. Run one `git` command per shell call, from the worktree directory: no heredocs, no `&&` chains with git.
-- Commit with `git commit -F <message file>`, the file outside the worktree. Every commit message ends with the attribution lines your harness provides.
-- The repository is **public**. Tracked files and commit messages carry no real name, e-mail, owner NIP, Team ID, signing identity, home-directory path, or names of other apps or projects. Before each commit, run `git grep -n <your login name>` (typed literally) → no output.
-- Do not edit `docs/superpowers/specs/*`, `docs/superpowers/plans/*` (other than this plan's checkboxes) or `docs/adr/*`.
-- `widget/CoreTests/Fixtures/` is frozen. Never regenerate or edit it.
+- Never push or touch `main`. One `git` command per shell call. Commit with `git commit -F <file outside the worktree>`, with the harness's attribution lines.
+- Public repository: nothing personal. Run `git grep -n <your login name>` → nothing before each commit.
+- Do not edit specs, other plans, `docs/adr/*` or the existing frozen fixtures (`widget/CoreTests/Fixtures/`, including PR 0's `shapes-2026-12.json`).
 
 **Coding guidelines (every task):**
-1. Think first — state assumptions; push back if something simpler exists.
-2. Simplicity — minimum code; no unrequested features, single-use abstractions, speculative flexibility, or handling for impossible cases.
-3. Surgical changes — every changed line traces to the request; match existing style; don't touch adjacent code; remove what your change orphaned.
-4. Goal-driven — every task ends in a verifiable check.
-5. Comments — write code that needs none. A comment is a tool directive, or one or two lines saying what the code cannot show (why, a constraint, a unit, a gotcha).
+1. Think first.
+2. Simplicity.
+3. Surgical changes.
+4. Every task ends in a verifiable check.
+5. Comments only for what the code cannot show.
+
+**Schema rules (ADR-0015).**
+- New fields are optional or defaulted (`decodeIfPresent`); readers ignore unknown keys; writers start from the previous value.
+- Every new file gets a load test of its exact shape, an unknown-key test and a round-trip test.
+- PR 0's `shapes-2026-12.json` (v1 ledger line and state, settings, identity) must keep loading.
 
 **Swift and build:**
-- No third-party packages. `KsefCore` imports only `Foundation`, `Security`, `CryptoKit`, `CommonCrypto` (`grep -rhoE "^import [A-Za-z0-9]+" widget/Core | sort -u`).
-- Regenerate after adding a file: `xcodegen generate --spec widget/project.yml --project widget`.
-- `CORE_TESTS`, `WIDGET_TESTS`, `APP_TESTS`, `E2E_BUILD` and `GREEN` are as in the PR A plan: all with `-project widget/KsefWidget.xcodeproj -destination 'platform=macOS,arch=arm64' -derivedDataPath widget/build`. Renders use `TEST_RUNNER_SETTINGS_RENDER_DIR=<dir>` with `APP_TESTS`. Every commit is preceded by `GREEN`.
-- **Counts at the start** (after PR A, per its plan): `KsefCoreTests` 280, `KsefWidgetTests` 53, `KsefAppTests` 20, `KsefE2ETests` 4. If the merged PR A ends with other numbers, start from those and apply this plan's deltas. Report what `xcodebuild` prints.
+- `KsefCore` imports only `Foundation`, `Security`, `CryptoKit`, `CommonCrypto`.
+- Regenerate after adding files: `xcodegen generate --spec widget/project.yml --project widget`.
+- `CORE_TESTS`, `WIDGET_TESTS`, `APP_TESTS`, `E2E_BUILD` and `GREEN` are as in the PR 0 plan. App renders use `TEST_RUNNER_SETTINGS_RENDER_DIR`.
+- **Counts at the start** (after PR A, per its plan): `KsefCoreTests` 315, `KsefWidgetTests` 67, `KsefAppTests` 10, `KsefE2ETests` 4. If they differ, start from the actual numbers and apply the deltas.
 
-**Money:**
-- All sums are `Int64` grosze via `grosze(_:)`. Formatting uses `formatAmount(Double(grosze) / 100, code)`.
-- Negative amounts in tests are written `formatAmount(-x, "PLN")`, never as a literal: the locale's minus sign is not pinned.
-- Amounts of 10 000 and more are grouped with U+00A0 (`10\u{a0}000,00 PLN`).
+**Money and text:**
+- Sums are `Int64` grosze (`grosze(_:)`); formatting is `formatAmount`.
+- Negative expectations in tests are written `formatAmount(-x, "PLN")`, never as a literal.
+- Amounts ≥ 10 000 are grouped with U+00A0.
+- Every name goes through `displayText`, then `Text(verbatim:)`. Every link goes through `KsefLink.isAllowed`.
 
-**Copy:** Polish for every user-facing string, exactly as pinned in the spec (7.7, 7.9, 7.10) and repeated in the tasks. Counterparty names are attacker-controlled: `Text(verbatim:)` always, one line, tail truncation, the full text in `.help(Text(verbatim:))`.
+**Copy:** Polish, exactly as pinned in spec 7.12–7.14 and repeated in the tasks.
 
 ## Review Focus
 
-1. **The owner's existing ledger** (lines without counterparties, state without `since`) must:
-   - still decode and sum exactly as before;
-   - be enriched without ever holding two lines for one invoice;
-   - keep the bytes of every line the backfill did not touch.
-
-   Tests: Task 1 (`testReadsALineWrittenByTheInstalledVersion`), Task 2 (`testTheBackfillEnrichesOldLinesInPlace`, `testTheFirstRunAfterTheUpdateBackfillsTheLedger`).
-2. **A rate-limited backfill** resumes from its cursor and never changes the run's outcome, `completeAt` or the summary line. Tests: Task 2 (`testTheBackfillResumesFromItsCursorAfterARateLimit`, `testABackfillFailureLeavesTheLiveResultAlone`).
-3. **The owner's existing `settings.json`** (no new keys) loads with `verified` intact. Saving keeps `verified` and carries the new fields. Tests: Task 3 (`testAFileWrittenByTheInstalledVersionLoadsUnchanged`, `testCarriesTheEstimateSettingsAndKeepsVerified`).
-4. **Corrections and foreign currencies.**
-   - Corrections enter every column and estimate with their sign; a negative revenue period gives a ryczałt of 0.
-   - Foreign-currency net amounts are never added to PLN and are left out of ryczałt with a note.
-   - Their VAT is included.
-
-   Tests: Task 4 (`testMonthTable`), Task 5 (`testMonthlyCards`, `testASurplusAndAHalfRate`).
-5. **January: the previous period lies in the previous year.** It is computed when `since` covers it and marked as unavailable when not. Tests: Task 5 (`testPreviousPeriodBeforeCoverage`); Task 2 (`testTheLiveSyncResumesAtAnOlderCheckpoint`).
+1. **The owner's v1 ledger is never misread.** The upgrade renames it, rebuilds without duplicates, and a rollback still reads the result. Tests: Task 3 (`testTheUpgradeRenamesAndRebuildsFromThePreviousYear`, `testARollbackBuildReadsTheV2Ledger`).
+2. **Sales downloads never crowd out purchases.** The ceiling of 30 holds across runs (the rolling hour counts both indexes); the sales step never runs before the purchase announcement or after a partial purchase download. Tests: Task 7.
+3. **Exclusions touch only the estimates.** Never the index, the notifications, the year line or the month table. They survive a rebuild. Tests: Task 6 (`testExclusionsChangeOnlyTheEstimate`, `testExclusionsSurviveARebuild`).
+4. **A torn last line is truncated with a visible note, while a bad middle line still stops.** Tests: Task 2.
+5. **January: the previous period lies in the previous year,** and is covered after the rebuild (`since` = previous year). Tests: Task 5 (`testPreviousPeriodBeforeCoverage`), Task 3.
 
 ---
 
@@ -97,359 +88,335 @@ To feed it, the year ledger now records the counterparty of every invoice; exist
 ```
 widget/
   Core/
-    KsefClient.swift          # T1: Buyer, lenient InvoiceMetadata.buyer
-    Ledger.swift              # T1: counterparty fields, raw lines; T2: since, floor, backfill, enrich, counterpartiesAt
-    YearSummary.swift         # T2: Ledger.open(dataDir:currentYear:)
-    Settings.swift SettingsSave.swift   # T3: vatPeriod, ryczaltRatePermille, parsing
-    Summary.swift             # T4 NEW: loadSummary, months, parties; T5: estimates, disclaimer
+    KsefClient.swift            # T1: Buyer (lenient)
+    Ledger.swift                # T1: v2 line; T2: dedupe, torn line; T3: since, upgrade rebuild
+    Store.swift                 # T2: index dedupe, torn line; T7: savedSince counts sales too
+    FolderIdentity.swift        # T3: formatVersion
+    Run.swift                   # T2: torn-line report note; T3: upgrade; T7: sales step
+    YearSummary.swift Totals.swift   # T5: Totals (NEW file) used by the year line and the window
+    Settings.swift SettingsSave.swift   # T4
+    Summary.swift               # T5 NEW: loadSummary, months, parties, notices; T6: estimates
+    Exclusions.swift            # T6 NEW
+    SalesSync.swift             # T7 NEW: sales-index, sales XML step
+    AppPaths.swift              # T6: estimateExclusions
+  Shared/Health.swift           # T7: salesDownload issue
   App/
-    SettingsView.swift SettingsWindow.swift   # T3: two new rows
-    SummaryView.swift         # T6 NEW: SummaryView, SummaryBody
-    SummaryWindow.swift       # T6 NEW: window controller
-    StatusMenu.swift AppDelegate.swift        # T6: Podsumowanie… item, reload after runs
-  CoreTests/
-    KsefClientTests.swift LedgerTests.swift Support/FakeKsef.swift   # T1, T2
-    RunTests.swift YearSummaryTests.swift     # T2
-    SettingsTests.swift SettingsSaveTests.swift   # T3
-    SummaryTests.swift        # T4 NEW, T5
-  AppTests/SettingsRenderTests.swift          # T3
-  AppTests/SummaryRenderTests.swift           # T6 NEW
-  E2ETests/FetchE2ETests.swift SummaryProbeE2ETests.swift
-  E2ETests/Fixtures/fa3-invoice-eu-buyer.xml fa3-invoice-no-buyer-id.xml   # T7 NEW
-README.md, AGENTS.md                          # T8
+    AppState.swift WindowPresenter.swift   # T8 NEW (P8)
+    Views/SettingsView.swift    # T8: moved from App/ (git mv)
+    Views/SummaryView.swift     # T8 NEW
+    AppDelegate.swift AppModel.swift StatusMenu.swift SettingsWindow.swift   # T4, T8
+  CoreTests/ KsefClientTests, LedgerTests, StoreTests, RunTests, YearSummaryTests, SettingsTests, SettingsSaveTests,
+             FolderIdentityTests (NEW), SummaryTests (NEW), ExclusionsTests (NEW), SalesSyncTests (NEW), Support/FakeKsef.swift
+  Tests/HealthTests.swift
+  AppTests/SettingsRenderTests.swift SummaryRenderTests.swift (NEW)
+  E2ETests/ FetchE2ETests.swift SummaryProbeE2ETests.swift Fixtures/fa3-invoice-eu-buyer.xml fa3-invoice-no-buyer-id.xml (NEW)
+README.md AGENTS.md
 ```
 
 ---
 
-### Task 1: Counterparties in the metadata and in new ledger lines
+### Task 1: Buyer metadata and the v2 ledger line
 
-Spec 5.1, 7.6 (new lines, decoding, old lines). Size: medium. Verified headlessly: fully.
+Spec 5.1, 7.13 (Lines). Size: medium. Verified headlessly: fully.
 
-**Files:**
-- Modify: `widget/Core/KsefClient.swift`, `widget/Core/Ledger.swift`, `widget/CoreTests/KsefClientTests.swift`, `widget/CoreTests/LedgerTests.swift`, `widget/CoreTests/Support/FakeKsef.swift`
+**Files:** Modify `widget/Core/KsefClient.swift`, `widget/Core/Ledger.swift`, `widget/CoreTests/KsefClientTests.swift`, `widget/CoreTests/LedgerTests.swift`, `widget/CoreTests/Support/FakeKsef.swift`.
 
 **Interfaces:**
 - Produces:
   ```swift
   public struct Buyer: Codable, Equatable, Sendable {
       struct Identifier: Codable, Equatable, Sendable { let type: String; let value: String? }
-      let identifier: Identifier
-      let name: String?
+      let identifier: Identifier; let name: String?
   }
-  public struct InvoiceMetadata { …; var buyer: Buyer? }   // decoded with try? decodeIfPresent: malformed → nil, page still decodes
+  public struct InvoiceMetadata { …; var buyer: Buyer? }   // try? decodeIfPresent: malformed → nil, the page still decodes
   struct LedgerEntry: Decodable, Equatable {
-      …existing…
-      let counterpartyType: String?   // present ⇔ the line carries its counterparty
-      let counterpartyId: String?
-      let counterpartyName: String?
+      …existing (required)…
+      let permanentStorageDate: String?; let invoiceNumber: String?; let invoiceHash: String?
+      let counterpartyType: String?; let counterpartyId: String?; let counterpartyName: String?   // all decodeIfPresent
   }
   func ledgerEntry(_ invoice: InvoiceMetadata, subject: Subject) throws -> LedgerEntry
-  // .buyer → ("Nip", seller.nip, seller.name); .seller → (buyer.identifier.type, .value, buyer.name), or all nil without a buyer
   ```
-  `Ledger` keeps each line's original bytes next to its entry (Task 2 rewrites the file from them). `fakeInvoice(n)` gains `buyer: Buyer(identifier: .init(type: "Nip", value: "2222222222"), name: "Nabywca \(n)")`.
+  - Line key order: `ksefNumber, subjectType, issueDate, invoiceType, currency, netAmount, grossAmount, vatAmount, permanentStorageDate, invoiceNumber, invoiceHash, counterpartyType, counterpartyId?, counterpartyName?`.
+  - `.buyer` gives counterparty (`Nip`, seller NIP, seller name); `.seller` gives (buyer type, value, name), or no counterparty keys without a buyer.
+  - `fakeInvoice(n)` gains `buyer: Buyer(identifier: .init(type: "Nip", value: "2222222222"), name: "Nabywca \(n)")`.
 
-- [ ] **Step 1: Write the failing tests.** Let `V1` be today's `PINNED_LINE`, renamed `PINNED_V1`.
-  - `KsefClientTests.testDecodesTheBuyerLeniently`: decode a `MetadataPage` with three invoices whose `buyer` is:
-    1. `{"identifier":{"type":"VatUe","value":"DE123456789"},"name":"Kunde GmbH"}` → `Buyer(identifier: .init(type: "VatUe", value: "DE123456789"), name: "Kunde GmbH")`;
-    2. `{"identifier":{"type":"None"}}` → type `None`, value nil, name nil;
-    3. `"x"` → `buyer == nil`, and the page still decodes with that invoice's `ksefNumber` intact.
-  - `LedgerTests.testWritesTheLinePinnedInTheSpec` (updated): the file text is exactly `PINNED_V1` without its closing `}\n`, followed by `,"counterpartyType":"Nip","counterpartyId":"1111111111","counterpartyName":"Sprzedawca"}\n`.
-  - `LedgerTests.testASalesLineCarriesTheBuyer`: `metadata()` with a buyer, added as `.seller`, for three buyers:
+- [ ] **Step 1: Write the failing tests.**
+  1. `KsefClientTests.testDecodesTheBuyerLeniently`: three invoices with buyers:
 
-    | Buyer | The line ends with |
-    |---|---|
-    | `VatUe` / `DE123456789` / `Kunde GmbH` | `"vatAmount":10.03,"counterpartyType":"VatUe","counterpartyId":"DE123456789","counterpartyName":"Kunde GmbH"}\n` |
-    | `None`, no value, no name | `"vatAmount":10.03,"counterpartyType":"None"}\n` |
-    | `buyer: nil` | `"vatAmount":10.03}\n` |
+     | Buyer JSON | Expected |
+     |---|---|
+     | `{"identifier":{"type":"VatUe","value":"DE123456789"},"name":"Kunde GmbH"}` | equal |
+     | `{"identifier":{"type":"None"}}` | value nil, name nil |
+     | `"x"` | `buyer == nil`, and the page still decodes |
 
-  - `LedgerTests.testReadsALineWrittenByTheInstalledVersion`: the file holds exactly `PINNED_V1`. After `Ledger.open`:
-    - one entry with `counterpartyType == nil` and the amounts 43.6 / 53.63 / 10.03;
-    - `has(.buyer, NUMBER)` is true.
+  2. `LedgerTests.testWritesTheLinePinnedInTheSpec` (updated; `metadata()` has `invoiceNumber` `FV/1`, `invoiceHash` `hash`, `storedAt` `2026-11-20T09:00:00.1234567+00:00`): the file text is exactly
+     ```
+     {"ksefNumber":"5265877635-20261120-0123456789AB-CD","subjectType":"Subject2","issueDate":"2026-11-20","invoiceType":"Vat","currency":"PLN","netAmount":43.6,"grossAmount":53.63,"vatAmount":10.03,"permanentStorageDate":"2026-11-20T09:00:00.1234567+00:00","invoiceNumber":"FV/1","invoiceHash":"hash","counterpartyType":"Nip","counterpartyId":"1111111111","counterpartyName":"Sprzedawca"}
+     ```
+     plus `\n`.
+  3. `LedgerTests.testASalesLineCarriesTheBuyer`: the line's tail for each buyer:
+
+     | Buyer | Tail |
+     |---|---|
+     | VatUe `DE123456789` `Kunde GmbH` | `…"invoiceHash":"hash","counterpartyType":"VatUe","counterpartyId":"DE123456789","counterpartyName":"Kunde GmbH"}` |
+     | None, no value, no name | `…"invoiceHash":"hash","counterpartyType":"None"}` |
+     | nil | `…"invoiceHash":"hash"}` |
+
+  4. `LedgerTests.testReadsTheFrozenV1Line`: PR 0's `shapes-2026-12.json` `ledgerLine` loads; the new fields are nil.
 
   Run `CORE_TESTS` → compile failure.
-- [ ] **Step 2: Implement.**
-  - `Ledger.add` appends `counterpartyType`, `counterpartyId` and `counterpartyName` after `vatAmount`, each only when non-nil.
-  - `Ledger.open` stores the raw bytes of each non-empty line.
-- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` 283.
-- [ ] **Step 4: Commit** `feat(core): ledger lines record the counterparty`.
+- [ ] **Step 2: Implement** as in Interfaces. `Ledger.add` writes optional keys only when non-nil.
+- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +3 (318).
+- [ ] **Step 4: Commit** `feat(core): v2 ledger lines with counterparty, hash and storage date`.
 
 ---
 
-### Task 2: Continuous coverage and the one-time backfill
+### Task 2: Dedupe on read and a tolerated torn last line (P5, P13)
 
-Spec 6.4, 7.6 (state, floor, backfill, cost). Size: large. Verified headlessly: fully (fake queries and `FakeKsef`, exact query counts).
+Spec 7.13. Size: medium. Verified headlessly: fully.
 
-**Files:**
-- Modify: `widget/Core/Ledger.swift`, `widget/Core/YearSummary.swift`, `widget/CoreTests/LedgerTests.swift`, `widget/CoreTests/YearSummaryTests.swift`, `widget/CoreTests/RunTests.swift`
+**Files:** Modify `widget/Core/Ledger.swift`, `widget/Core/Store.swift`, `widget/Core/Run.swift`, `widget/CoreTests/LedgerTests.swift`, `widget/CoreTests/StoreTests.swift`, `widget/CoreTests/RunTests.swift`.
 
 **Interfaces:**
-- Consumes: Task 1; `walkWindows`, `Query`, `SyncOutcome`, `yearStart`, `warsawYear`, `writeAtomic`.
 - Produces:
   ```swift
-  final class Ledger {
-      static func open(dataDir: URL, currentYear: Int) throws -> Ledger   // replaces open(dataDir:)
-      private(set) var since: Int               // state.since ?? inferredSince(entries) ?? currentYear; always written by writeState
-      private(set) var counterpartiesAt: String?
-      var needsBackfill: Bool                   // counterpartiesAt == nil && some entry has counterpartyType == nil
-      func backfillCursor(_ subject: Subject) -> String?
-      func lacksCounterparty(_ subject: Subject, _ ksefNumber: String) -> Bool
-      /// One atomic rewrite of ledger.jsonl: these entries replace their (subject, ksefNumber) lines; all other lines keep their bytes.
-      func enrich(_ entries: [LedgerEntry]) throws
-      func writeBackfillCursor(_ subject: Subject, _ value: String) throws
-      func writeCounterpartiesAt(_ instant: Date) throws   // also drops `backfill`
-  }
-  /// Year of the earliest KSeF-number date (<NIP>-<YYYYMMDD>-…), plus one when that date is 31 December; nil without lines.
-  func inferredSince(_ entries: [LedgerEntry]) -> Int?
-  func syncLedger(_ subject: Subject, ledger: Ledger, query: Query, now: @Sendable () -> Date, log: @Sendable (String) -> Void) async throws -> SyncOutcome
-  // `year:` removed: from = checkpoint ?? yearStart(ledger.since); an older checkpoint is never skipped
-  func backfillCounterparties(_ subject: Subject, ledger: Ledger, query: Query, now: @Sendable () -> Date, log: @Sendable (String) -> Void) async throws -> SyncOutcome
-  // updateLedger keeps its signature and Bool result (true = the live sync completed both subjects)
+  struct JsonLines<T> { let items: [T]; let duplicates: Int; let tornLineDropped: Bool }
+  /// Splits on the newline byte. A final line without "\n" that does not decode is dropped (and, when `truncate`,
+  /// cut from the file). Any other undecodable line throws "Uszkodzony plik <name>, linia <N>". Keeps the first item per key.
+  func readJsonLines<T: Decodable>(_ url: URL, name: String, key: (T) -> String, truncate: Bool) throws -> JsonLines<T>?
+  // Ledger.open(…, truncate: Bool = true) and readIndex(dataDir:truncate: Bool = true) use it;
+  // Ledger exposes `duplicates`, `tornLineDropped`; readIndex callers get the same through Store
+  let tornLineNote = "Usunięto uszkodzoną ostatnią linię pliku %@."   // %@ = file name; written in the run's report section
   ```
-  State key order: `Subject2, Subject1, completeAt, since, counterpartiesAt, backfill {Subject2, Subject1}, skipped`, absent keys omitted, `since` a JSON number.
+  - The ledger key is `"<subjectType> <ksefNumber>"`; the index key is the `ksefNumber`.
+  - A run whose loaders dropped a torn line writes a report section containing the note, even if it would otherwise write none. It never notifies for it.
+  - Log lines: `dropped a torn last line of <file>` and `<n> duplicate lines in <file>`.
 
-- [ ] **Step 1: Adapt the existing tests.**
-  - Every `Ledger.open(dataDir:)` call becomes `Ledger.open(dataDir:currentYear: 2026)` (`YearSummaryTests`, `LedgerTests`).
-  - In `testStateKeepsItsKeyOrder` and `testStateWritesSkippedLastAndKeepsItAcrossRewrites`, the expected texts gain `"since":2026` after `completeAt` (or after `Subject1` when there is no `completeAt`).
-  - `testResumesFromALaterCheckpointAndSkipsAnEarlierOne` becomes `testTheLiveSyncResumesAtAnOlderCheckpoint`:
-    - a checkpoint of `2026-11-20T00:00:00.000Z` → the first `from` is that checkpoint;
-    - a state `{"Subject2":"2025-06-01T00:00:00.000Z","since":2025}` → the first `from` is `2025-06-01T00:00:00.000Z`.
-  - `RunTests` assertions that compare the whole `ledger-state.json` object gain `since` and `counterpartiesAt`. **No metadata query count in any existing test changes.**
-- [ ] **Step 2: Write the failing tests** (`LedgerTests` unless stated). `v1(number, subject, issueDate)` writes a line in the exact v1 format; the fake `queries` helper answers per subject.
-  1. `testInfersSince`:
-     - KSeF dates `20260315` and `20260102` → 2026;
-     - `20251231` alone → 2026;
-     - `20250601` → 2025;
-     - no lines with `currentYear: 2027` → `since == 2027`;
-     - a state with `"since":2024` → 2024, whatever the lines say.
-  2. `testTheBackfillEnrichesOldLinesInPlace`: the file holds three lines: v1 line A (`Subject2`, `NUMBER`), v1 line B (`Subject1`, `LATER`), then the v2 line C of `metadata(SKIPPED)` as `.buyer`. The fake lists A (seller `Sprzedawca`) for `Subject2` and B (buyer `Nip` `2222222222` `Nabywca`) for `Subject1`. After `backfillCounterparties` for `.buyer`, then `.seller`:
-     - the file has exactly 3 lines, in the same order;
-     - line 1 is A's v2 encoding;
-     - line 2 ends `"counterpartyType":"Nip","counterpartyId":"2222222222","counterpartyName":"Nabywca"}`;
-     - line 3 is byte-identical to before;
-     - `backfillCursor` of both subjects equals the HWM;
-     - `ledger-state.json`'s `Subject2`/`Subject1` checkpoints and `completeAt` are unchanged.
-  3. `testTheBackfillResumesFromItsCursorAfterARateLimit`: a rate limit on the backfill's second window → `.partial("Limit zapytań KSeF — trzeba odczekać 900 s.")`.
-     - The cursor is the first window's `to`, and line A, listed in window 1, is enriched.
-     - A second `backfillCounterparties` call starts at the cursor.
-  4. `testTheBackfillAddsAnInvoiceTheLedgerNeverHad`: the fake lists an unknown `LATER` for `Subject2` → it is appended as a v2 line, and `has(.buyer, LATER)` is true.
-  5. `testUpdateLedgerBackfillsOnceThenStops`, with `NOW` = 2026-11-26T08:00:00Z:
-     - **Setup.** Two v1 lines; a state with both checkpoints at `HWM` and a `completeAt`.
-     - **First `updateLedger`** → true. Queries: 2 live (open windows) + 4 + 4 backfill windows from `2026-01-01T00:00:00+01:00` = **10**. The state has `counterpartiesAt`, no `backfill`, and `since` 2026. Both lines carry `counterpartyType`.
-     - **Second call** → 2 queries.
-  6. `testAFreshLedgerGetsCounterpartiesAtWithoutABackfill`: an empty folder → `updateLedger` makes 4 + 4 queries (live, from the year's start) and writes `counterpartiesAt`; there is no `backfill` key at any point.
-  7. `testABackfillFailureLeavesTheLiveResultAlone`: the legacy folder of test 5, with the backfill's first query answering 429 `Retry-After: 900`:
-     - `updateLedger` returns true;
-     - `completeAt` is written;
-     - a log line is exactly `ledger backfill Subject2 stopped: Limit zapytań KSeF — trzeba odczekać 900 s.`;
-     - no `counterpartiesAt`.
-  8. `RunTests.testTheFirstRunAfterTheUpdateBackfillsTheLedger`:
-     - **Setup.** A folder with a matching `identity.json`, `state.json` `{"checkpoint":"<HWM>"}`, a v1 `ledger.jsonl` for `fakeInvoice(1)` (`Subject2`) and `fakeInvoice(7)` (`Subject1`), and `ledger-state.json` `{"Subject2":"<HWM>","Subject1":"<HWM>","completeAt":"2026-11-26T06:00:00.000Z"}`. The rig lists the same invoices.
-     - **Run 1:** status complete; `metadataQueries == 1 + 2 + 4 + 4 = 11`; `ledger.jsonl` has 2 lines, both with `counterpartyType`; the snapshot's `yearSummary` text is `2026 netto · wydatki 100,00 PLN · przychody 700,00 PLN`.
-     - **Run 2:** 3 more queries.
-
-  Run `CORE_TESTS` → failures.
-- [ ] **Step 3: Implement.**
-  - `syncLedger` and `backfillCounterparties` share the per-invoice body. Unknown → `ledgerEntry`, add or skip, as today. In the backfill only, `lacksCounterparty` → collect `ledgerEntry` (a failing one is left as it is). `process` calls `enrich(collected)` once per window. `writeCheckpoint` is the backfill cursor.
-  - `updateLedger` order:
-    1. open with `warsawYear(now())`;
-    2. live `.buyer` then `.seller`, exactly as today (a stop returns false);
-    3. `writeCompleteAt(now())`;
-    4. if `needsBackfill`: `.buyer` then `.seller`, paced like the live queries; the first partial or error logs `ledger backfill <rawValue> stopped: <reason>` and returns true; after both, `writeCounterpartiesAt(now())`;
-    5. else if `counterpartiesAt == nil`: `writeCounterpartiesAt(now())`.
-
-    A failed write after the live sync logs `ledger stopped: …` and still returns true.
-  - `yearSummary` opens the ledger with `currentYear: warsawYear(now)`.
-- [ ] **Step 4: Verify.** `GREEN`; `KsefCoreTests` 291. `git diff --stat -- widget/CoreTests/Fixtures` → empty.
-- [ ] **Step 5: Commit** `feat(core): continuous ledger coverage and a one-time counterparty backfill`.
+- [ ] **Step 1: Write the failing tests.**
+  1. `LedgerTests.testDuplicatesAreCountedOnce`: the same v2 line twice, plus one other → 2 entries, `duplicates == 1`; the year summary sums once.
+  2. `LedgerTests.testATornLastLineIsDroppedAndCut`: two good lines plus `{"ksefNumber":` (no newline) → 2 entries, and the file now ends right after the second line's `\n`.
+  3. `LedgerTests.testABadMiddleLineStillStops`: line 2 corrupt and line 3 good → throws `Uszkodzony plik ledger.jsonl, linia 2`.
+  4. `LedgerTests.testTheReadOnlyLoaderNeverWrites`: `truncate: false` on a torn file → 2 entries, and the file bytes are unchanged.
+  5. `StoreTests.testTheIndexToleratesATornLastLineAndDuplicates`: the formats golden's index lines, plus a duplicate of line 1, plus a torn tail → `readIndex` gives the 3 golden entries, and the file is cut.
+  6. `RunTests.testATornIndexLineIsNotedInTheReport`: a folder whose `index.jsonl` ends with a torn line → status complete, and the report section contains `Usunięto uszkodzoną ostatnią linię pliku index.jsonl.`; no notification.
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Verify.** `StoreTests.testACorruptIndexLineFailsLoudly` and `testAShortIndexLineFailsLoudly` still pass: they are mid-file or terminated lines. If one uses a final unterminated line, adapt only its fixture text to end with `\n`, and say so. `GREEN`; `KsefCoreTests` +6 (324).
+- [ ] **Step 4: Commit** `feat(core): dedupe on read; truncate and report a torn last line`.
 
 ---
 
-### Task 3: VAT period and ryczałt rate settings
+### Task 3: Folder `formatVersion` and the ledger upgrade rebuild (P12, P3)
 
-Spec 7.7. Size: medium. Verified headlessly: the settings contract and parsing (offline), plus one settings PNG.
+Spec 7.13 (Folder format, Upgrade), ADR-0018. Size: medium. Verified headlessly: fully, with exact query counts.
 
-**Files:**
-- Modify: `widget/Core/Settings.swift`, `widget/Core/SettingsSave.swift`, `widget/CoreTests/SettingsTests.swift`, `widget/CoreTests/SettingsSaveTests.swift`, `widget/App/SettingsView.swift`, `widget/App/SettingsWindow.swift`, `widget/AppTests/SettingsRenderTests.swift`
+**Files:** Create `widget/CoreTests/FolderIdentityTests.swift`. Modify `widget/Core/FolderIdentity.swift`, `widget/Core/Ledger.swift`, `widget/Core/Run.swift`, `widget/CoreTests/RunTests.swift`, `widget/CoreTests/LedgerTests.swift`.
+
+**Interfaces:**
+- Produces:
+  ```swift
+  let currentFormatVersion = 2
+  // identity.json: {"nip","environment","formatVersion"?}; missing = 1; read with decodeIfPresent
+  func checkDataFolder(_ dataDir: URL, settings: Settings) throws -> Int?   // the folder's version, nil without a marker
+  // throws "Folder faktur zapisała nowsza wersja aplikacji (format N) — zaktualizuj aplikację." when N > currentFormatVersion
+  func writeDataFolderMarker(_ dataDir: URL, settings: Settings) throws    // writes formatVersion 2
+  /// Renames ledger files to ledger-v1.jsonl / ledger-state-v1.json (suffix -2, -3 … when taken) and writes version 2.
+  func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, log: @Sendable (String) -> Void) throws -> Bool   // true when it renamed anything
+  // Ledger state gains `since: Int?` (decodeIfPresent), written after completeAt
+  ```
+  - **In `run()`:** after the identity check, when the version is 1 and ledger files exist, `upgradeLedgerFolder` runs; that run's `updateLedger` uses `rebuildFrom: currentYear - 1` and writes `since`. A version-1 folder without ledger files just gets version 2.
+  - **`since`:** a new ledger without it writes the current year. The rebuild writes the previous year.
+  - Callers of today's `checkDataFolder` Bool adapt (`!= nil`).
+
+- [ ] **Step 1: Write the failing tests.**
+  1. `FolderIdentityTests`:
+     - `testFormatVersionMissingIsOne`: PR 0's `shapes` `identity` → version 1;
+     - `testANewerFolderIsRefused`: `"formatVersion":3` → the pinned message;
+     - `testTheMarkerWritesVersionTwo`: `{"nip":"…","environment":"…","formatVersion":2}\n`.
+  2. `RunTests.testTheUpgradeRenamesAndRebuildsFromThePreviousYear`.
+     - **Setup.** A folder with a v1 identity, `state.json` checkpoint `HWM`, a v1 `ledger.jsonl` (two lines in the exact v1 text) and a v1 `ledger-state.json` with `completeAt`. The rig lists `fakeInvoice(1)` (purchase) and `fakeInvoice(7)` (sale).
+     - **Run 1:**
+       - `ledger-v1.jsonl` and `ledger-state-v1.json` hold the old bytes;
+       - `identity.json` has `formatVersion` 2;
+       - the new `ledger.jsonl` has 2 v2 lines;
+       - the new state has `"since":2025`;
+       - `metadataQueries == 17` (1 + 8 + 8 windows from `2025-01-01T00:00:00+01:00` at 2026-11-26);
+       - status complete; the footer reads `2026 netto · wydatki 100,00 PLN · przychody 700,00 PLN`.
+     - **Run 2:** +3 queries, nothing renamed.
+  3. `RunTests.testABackupNameInUseGetsASuffix`: an existing `ledger-v1.jsonl` → the new backup is `ledger-v1-2.jsonl` (and `ledger-state-v1-2.json`).
+  4. `RunTests.testARateLimitedRebuildShowsPreparation`: 429 on the 3rd `Subject2` window → status complete, footer `2026 · podsumowanie w przygotowaniu`; the next run continues from the checkpoints.
+  5. `LedgerTests.testARollbackBuildReadsTheV2Ledger`: decode each v2 line with a local copy of the v1 `LedgerEntry` shape (the eight v1 keys only) → no error, the same amounts.
+  6. `RunTests.testANewFolderStartsAtVersionTwoWithoutRebuild`: an empty folder → `formatVersion` 2 at adoption, `since` = 2026, and `metadataQueries == 9` (unchanged first-run cost).
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Verify.** `RunTests.testTheLedgerCostsOneQueryPerSubjectWhenIdle` is unchanged (9, then +3). `GREEN`; `KsefCoreTests` +8 (332).
+- [ ] **Step 4: Commit** `feat(core): folder format version 2; rebuild the ledger from the previous year on upgrade`.
+
+---
+
+### Task 4: VAT period and ryczałt rate settings
+
+Spec 7.12. Size: small–medium. Verified headlessly: the contract, parsing and a render.
+
+**Files:** Modify `widget/Core/Settings.swift`, `widget/Core/SettingsSave.swift`, `widget/CoreTests/SettingsTests.swift`, `widget/CoreTests/SettingsSaveTests.swift`, `widget/App/Views/SettingsView.swift` (still `App/SettingsView.swift` until Task 8 moves it), `widget/App/SettingsWindow.swift`, `widget/AppTests/SettingsRenderTests.swift`.
 
 **Interfaces:**
 - Produces:
   ```swift
   public enum VatPeriod: String, Codable, Sendable { case monthly, quarterly }
-  public struct Settings { …; public var vatPeriod: VatPeriod?; public var ryczaltRatePermille: Int? }
-  // init gains `vatPeriod: VatPeriod? = nil, ryczaltRatePermille: Int? = nil`; validate rejects a permille outside 1...1000
-  /// "" or spaces → nil; "12", "8,5", "8.5", "12 %", "12%" → 120, 85, 85, 120, 120; at most one decimal; 0,1...100.
-  public func ryczaltRatePermille(fromText text: String) throws -> Int?
-  public func ryczaltRateText(_ permille: Int) -> String      // 120 → "12", 85 → "8,5", 1 → "0,1"
-  public struct SettingsDraft { …; public var vatPeriod: VatPeriod; public var ryczaltRate: String }
-  // init gains `vatPeriod: VatPeriod = .monthly, ryczaltRate: String = ""`
-  struct SettingsForm { …; var vatPeriod: VatPeriod; var ryczaltRate: String }
+  public struct Settings { …; public var vatPeriod: VatPeriod?; public var ryczaltRatePermille: Int? }   // decodeIfPresent; init defaults nil
+  public func ryczaltRatePermille(fromText text: String) throws -> Int?   // "" → nil; 12, 8,5, 8.5, "12 %", "12%"; one decimal; 0,1…100
+  public func ryczaltRateText(_ permille: Int) -> String                  // 120 → "12", 85 → "8,5", 1 → "0,1"
+  public struct SettingsDraft { …; public var vatPeriod: VatPeriod; public var ryczaltRate: String }   // init defaults .monthly, ""
   ```
-  `settings.json` gains `vatPeriod` and `ryczaltRatePermille` after `verified`, each only when non-nil. The error for both parsing and validation is `Stawka ryczałtu: wpisz liczbę od 0,1 do 100, np. 12 lub 8,5.`
+  - `SettingsFile.save` writes `vatPeriod` and then `ryczaltRatePermille` after `verified`, only when set.
+  - `validate` rejects a permille outside 1…1000 with `Stawka ryczałtu: wpisz liczbę od 0,1 do 100, np. 12 lub 8,5.` (the same message as parsing).
+  - `saveSettings` keeps starting from `previous` (PR 0) and applies the draft's two fields.
 
 - [ ] **Step 1: Write the failing tests.**
-  1. `SettingsTests.testAFileWrittenByTheInstalledVersionLoadsUnchanged`: the file `{"nip":"5265877635","environment":"prod","startDate":"2026-02-01","dataDir":"/tmp/KSeF","verified":true}` → loads with `verified == true`, `vatPeriod == nil`, `ryczaltRatePermille == nil`.
-  2. `SettingsTests.testSavesTheEstimateKeysOnlyWhenSet`:
-     - with both nil, the saved text contains neither `vatPeriod` nor `ryczaltRatePermille`;
-     - with `.quarterly` and 85, it contains `"vatPeriod"` after `"verified"` and `"ryczaltRatePermille"` after that, and round-trips equal.
-  3. `SettingsTests.testRejectsAnInvalidEstimateSetting`: a file with `"ryczaltRatePermille":0`, one with `1001`, and one with `"vatPeriod":"yearly"` → each throws a message starting `Uszkodzony plik ustawień`. The first two end with `Stawka ryczałtu: wpisz liczbę od 0,1 do 100, np. 12 lub 8,5.`
-  4. `SettingsTests.testParsesTheRateField`:
+  1. `testTheFrozenSettingsShapeLoadsWithoutTheNewKeys`: PR 0's `settings` shape → `vatPeriod` nil, permille nil, `verified` true.
+  2. `testSavesTheEstimateKeysOnlyWhenSet`: absent when nil; with `.quarterly` and 85, present in order and round-tripping.
+  3. `testRejectsAnInvalidEstimateSetting`: `0`, `1001` and `"yearly"` → `Uszkodzony plik ustawień…`, the first two ending with the pinned message.
+  4. `testParsesTheRateField`:
      - `""` and `"  "` → nil;
      - `"12"` → 120, `"8,5"` → 85, `"8.5"` → 85, `"12 %"` → 120, `"12%"` → 120, `" 0,1 "` → 1, `"100"` → 1000;
-     - these throw the pinned message: `"0"`, `"100,1"`, `"8,55"`, `"abc"`, `"-5"`, `"１２"`, `"12,"`;
-     - `ryczaltRateText` gives 120 → `12`, 85 → `8,5`, 1 → `0,1`.
-  5. `SettingsSaveTests.testCarriesTheEstimateSettingsAndKeepsVerified`:
-     - **Setup.** Previous settings verified, the same NIP and environment, stored credentials present.
-     - A draft with `.quarterly` and `"8,5"` → the result is verified, `.quarterly`, 85, and the file loads equal.
-     - A draft with `"abc"` → throws the pinned message, and the file is unchanged.
-  6. `SettingsRenderTests.testRenderEstimates` → `settings-estimates` (`stored: true`, `.quarterly`, `"8,5"`). The helper `form(...)` gains `vatPeriod: VatPeriod = .monthly, ryczaltRate: String = ""`.
+     - these throw: `"0"`, `"100,1"`, `"8,55"`, `"abc"`, `"-5"`, `"１２"`, `"12,"`;
+     - `ryczaltRateText` gives `12`, `8,5`, `0,1`.
+  5. `SettingsSaveTests.testCarriesTheEstimateSettingsAndKeepsVerified`: `"8,5"` with `.quarterly` → stored and still verified; `"abc"` → throws, and the file is unchanged.
+  6. Render `settings-estimates` (`.quarterly`, `"8,5"`).
+- [ ] **Step 2: Implement.** The settings window gets two rows after **Folder faktur**:
+  - `Rozliczenie VAT`: segmented `Miesięcznie` / `Kwartalnie`;
+  - `Stawka ryczałtu (%)`: a text field, 80 pt wide, with the caption `Do szacunku w oknie Podsumowanie. Przy kilku stawkach wpisz główną — wynik będzie przybliżony.`
 
-  Run `CORE_TESTS` → compile failure.
-- [ ] **Step 2: Implement.**
-  - **`saveSettings`** parses `draft.ryczaltRate` first, then builds `Settings` with both fields. The `verified` rule is unchanged.
-  - **`SettingsView`**: two rows after **Folder faktur**:
-    - `Rozliczenie VAT`: segmented `Picker` with `Text("Miesięcznie").tag(VatPeriod.monthly)` and `Text("Kwartalnie").tag(VatPeriod.quarterly)`, `.fixedSize()`;
-    - `Stawka ryczałtu (%)`: `TextField("", text: $form.ryczaltRate)` 80 pt wide, with the caption (`.caption`, `.secondary`) `Do szacunku w oknie Podsumowanie. Przy kilku stawkach wpisz główną — wynik będzie przybliżony.`
-  - **`SettingsWindow`**:
-    - `makeForm` sets `vatPeriod: settings?.vatPeriod ?? .monthly` and `ryczaltRate: settings?.ryczaltRatePermille.map(ryczaltRateText) ?? ""`;
-    - `save()` passes both to the draft.
-- [ ] **Step 3: Verify and render.** `GREEN`; `KsefCoreTests` 296, `KsefAppTests` 21. Render with `TEST_RUNNER_SETTINGS_RENDER_DIR` and open `settings-estimates.png` plus one earlier settings PNG: the new rows are aligned with the others, and the caption wraps.
+  `makeForm` reads both; `save()` passes both.
+- [ ] **Step 3: Verify and render.** `GREEN`; `KsefCoreTests` +5 (337), `KsefAppTests` +1 (11). Open the PNG.
 - [ ] **Step 4: Commit** `feat: VAT period and ryczałt rate settings`.
 
 ---
 
-### Task 4: Summary content — notices, years, month table, top lists
+### Task 5: Summary content — totals, notices, years, months, parties with invoices
 
-Spec 7.9. Size: large. Verified headlessly: fully (ledger folders built through `Ledger`).
+Spec 7.14.1, 7.14.2, 7.13 (Totals). Size: large. Verified headlessly: fully.
 
-**Files:**
-- Create: `widget/Core/Summary.swift`, `widget/CoreTests/SummaryTests.swift`
+**Files:** Create `widget/Core/Totals.swift`, `widget/Core/Summary.swift`, `widget/CoreTests/SummaryTests.swift`. Modify `widget/Core/YearSummary.swift` (use `Totals`; the text is unchanged), `widget/CoreTests/YearSummaryTests.swift` (unchanged expectations).
 
 **Interfaces:**
-- Consumes: `Ledger`, `LedgerEntry`, `grosze`, `formatAmount`, `formatTotals`, `warsawStamp`, `warsawDay`, `yearStart`, `checkDataFolder`, `errorMessage`, `Settings`.
 - Produces:
   ```swift
+  struct Totals: Equatable { private(set) var grosze: [String: Int64]; mutating func add(_ amount: Double, _ currency: String) -> Bool
+                             var pln: Int64; var others: [(String, Int64)] }   // others: non-zero, ascending
+  func formatTotals(_ t: Totals) -> String                                    // today's formatTotals text
   public enum SummaryTone: Sendable { case secondary, warning, error }
   public struct SummaryNotice: Equatable, Sendable { public let text: String; public let tone: SummaryTone }
-  public struct MonthRow: Equatable, Sendable, Identifiable {
-      public var id: String { label }
+  public struct MonthRow: Equatable, Sendable, Identifiable { public var id: String { label }
       public let label: String; public let expenses: [String]; public let incomes: [String]
-      public let inputVat: String; public let outputVat: String; public let difference: String
-  }
-  public struct PartyRow: Equatable, Sendable, Identifiable { public let id: String; public let name: String; public let amount: String; public let invoices: String }
-  public struct YearContent: Equatable, Sendable, Identifiable {
-      public var id: Int { year }
+      public let inputVat: String; public let outputVat: String; public let difference: String }
+  public struct InvoiceRow: Equatable, Sendable, Identifiable { public let id: String   // KSeF number
+      public let text: String; public let url: String?; public let excludable: Bool; public let excluded: Bool }
+  public struct PartyRow: Equatable, Sendable, Identifiable { public let id: String
+      public let name: String; public let identifier: String?; public let amount: String; public let count: String
+      public let invoices: [InvoiceRow] }
+  public struct YearContent: Equatable, Sendable, Identifiable { public var id: Int { year }
       public let year: Int; public let months: [MonthRow]; public let total: MonthRow
-      public let suppliers: [PartyRow]; public let clients: [PartyRow]; public let partiesNote: String?
-  }
-  public struct SummaryContent: Equatable, Sendable {
-      public let notices: [SummaryNotice]
-      public let estimates: [EstimateCard]   // Task 5; [] in this task
-      public let years: [YearContent]        // current year first; [] when pending or unavailable
-  }
-  public func loadSummary(settings: Settings, now: Date) -> SummaryContent
-  func invoicesLabel(_ n: Int) -> String   // "1 faktura", "2 faktury", "5 faktur", "12 faktur", "22 faktury"
+      public let suppliers: [PartyRow]; public let clients: [PartyRow]; public let captionNote: String? }
+  public struct SummaryContent: Equatable, Sendable { public let notices: [SummaryNotice]
+      public let estimates: [EstimateCard]; public let years: [YearContent] }   // EstimateCard: Task 6
+  public func loadSummary(settings: Settings, now: Date, exclusionsURL: URL?, salesProblem: String?) -> SummaryContent
+  func invoicesLabel(_ n: Int) -> String   // 1 faktura, 2–4 faktury (not 12–14), else faktur
   ```
-  For this task, declare `public struct EstimateCard: Equatable, Sendable, Identifiable { public let id: String; public let title: String; public let lines: [String]; public let notes: [String] }` with nothing producing it yet. Task 5 fills it.
+  - **Loading.** `loadSummary` runs the identity check (read-only), then `Ledger.open(…, truncate: false)` (the lenient read-only loader).
+  - **Invoice rows.**
+    - Text: `DD.MM.YYYY · <invoiceNumber> · <formatAmount(net, currency)>`, plus ` · <invoiceType>` unless `Vat`.
+    - URL: `invoiceViewUrl(settings.environment, sellerNip: <purchase: counterpartyId; sale: settings.nip>, issueDate:, invoiceHash:)` when `invoiceHash` is present.
+    - `excludable` only for `Subject2`. `excluded` comes from the exclusion list (Task 6; empty here).
+    - Newest first.
+  - **Party identifier:** `NIP <id>`, `VAT UE <id>`, `Identyfikator <id>`, or nil for the two buckets.
 
-- [ ] **Step 1: Write the failing tests.**
-  - **Setup.** `NOW = instant("2026-12-15T10:00:00Z")`. Settings: `dataDir` is a temp folder, NIP `5265877635`, environment `.test`. Entries go in with `Ledger.add(LedgerEntry(...))`. Unless a test says otherwise, `writeCompleteAt(instant("2026-12-15T09:00:00Z"))` and `writeCounterpartiesAt(...)`. `nbsp = "\u{a0}"`.
-  1. `testMonthTable`. Entries:
+- [ ] **Step 1: Write the failing tests** (`NOW` 2026-12-15T10:00:00Z; ledger folders through `Ledger.add`; state with `completeAt` 2026-12-15T09:00:00Z and `since` 2026 unless stated):
+  1. `testMonthTable`: the entries and expectations below (the 2025 line is excluded from 2026):
 
-     | Subject | Type | issueDate | Currency | Net | VAT |
+     | Subject | Type | Date | Currency | Net | VAT |
      |---|---|---|---|---|---|
      | `Subject2` | `Vat` | 2026-01-10 | PLN | 100 | 23 |
-     | `Subject2` | `Kor` | 2026-01-20 | PLN | -10 | -2.3 |
+     | `Subject2` | `Kor` | 2026-01-20 | PLN | −10 | −2.3 |
      | `Subject1` | `Vat` | 2026-03-05 | PLN | 1000 | 230 |
      | `Subject1` | `Vat` | 2026-03-06 | EUR | 100 | 98.42 |
      | `Subject2` | `Vat` | 2026-12-01 | USD | 50 | 0 |
      | `Subject2` | `Vat` | 2025-12-31 | PLN | 999 | 229.77 |
 
-     Expected for year 2026 (the first `years` element):
-     - `months.map(\.label)` is `Styczeń … Grudzień` (12).
-     - `Styczeń`: expenses `["90,00 PLN"]`, incomes `["0,00 PLN"]`, inputVat `"20,70 PLN"`, outputVat `"0,00 PLN"`, difference `formatAmount(-20.7, "PLN")`.
-     - `Marzec`: incomes `["1000,00 PLN", "+ 100,00 EUR"]`, outputVat `"328,42 PLN"`, difference `"328,42 PLN"`.
+     - `Styczeń`: expenses `["90,00 PLN"]`, inputVat `20,70 PLN`, difference `formatAmount(-20.7, "PLN")`.
+     - `Marzec`: incomes `["1000,00 PLN", "+ 100,00 EUR"]`, outputVat `328,42 PLN`.
      - `Grudzień`: expenses `["0,00 PLN", "+ 50,00 USD"]`.
-     - `total` (label `Razem`): expenses `["90,00 PLN", "+ 50,00 USD"]`, incomes `["1000,00 PLN", "+ 100,00 EUR"]`, inputVat `"20,70 PLN"`, outputVat `"328,42 PLN"`, difference `"307,72 PLN"`.
-  2. `testMonthsStopAtTheCurrentMonth`: `now` 2026-03-15T10:00:00Z (`completeAt` the same day) → `Styczeń, Luty, Marzec`.
-  3. `testTopListsRankByPlnNet`. `Subject2` lines (counterparty `Nip` unless stated):
+     - `Razem`: difference `307,72 PLN`.
+     - 12 rows.
+  2. `testMonthsStopAtTheCurrentMonth`: in March → 3 rows.
+  3. `testTopListsGroupByIdentifier`. Suppliers, expected exactly in this order:
 
-     | Id | Name | Net |
-     |---|---|---|
-     | `2222222222` | `Beta stara` | 200 PLN |
-     | `2222222222` | `Beta Sp. z o.o.` | 300 PLN |
-     | `1111111111` | `Alfa` | 300 PLN |
-     | `3333333333` | (none) | 40 PLN |
-     | `4444444444` | `Delta` | 1000 EUR |
-     | `5555555555` | `Zero` | 100 PLN |
-     | `5555555555` | `Zero` | -100 PLN |
-     | a v1 line (no counterparty) | | 50 PLN |
-
-     `suppliers` is exactly:
-
-     | name | amount | invoices |
-     |---|---|---|
-     | `Beta Sp. z o.o.` | `500,00 PLN` | `2 faktury` |
-     | `Alfa` | `300,00 PLN` | `1 faktura` |
-     | `Kontrahent nieznany` | `50,00 PLN` | `1 faktura` |
-     | `NIP 3333333333` | `40,00 PLN` | `1 faktura` |
-     | `Delta` | `0,00 PLN + 1000,00 EUR` | `1 faktura` |
-
-     `Subject1` lines:
-
-     | Type | Id | Name | Net |
+     | name | identifier | amount | count |
      |---|---|---|---|
-     | `VatUe` | `DE123` | (none) | 30 |
-     | `Other` | `X1` | (none) | 20 |
-     | `None` | (none) | `Jan` | 10 |
-     | `None` | (none) | `Anna` | 10 |
+     | `Beta Sp. z o.o.` (names `Beta stara` then `Beta Sp. z o.o.`, NIP 2222222222, 200 + 300 PLN) | `NIP 2222222222` | `500,00 PLN` | `2 faktury` |
+     | `Alfa` | `NIP 1111111111` | 300 | |
+     | `Kontrahent nieznany` (a line without counterparty, 50) | nil | | |
+     | `NIP 3333333333` (no name, 40) | `NIP 3333333333` | | |
+     | `Delta` (EUR 1000) | | `0,00 PLN + 1000,00 EUR` | |
 
-     `clients` names: `VAT UE DE123` (30), then `Nabywcy bez identyfikatora` (`20,00 PLN`, `2 faktury`) and `Identyfikator X1` (20), ordered by label for the tie: `Identyfikator X1`, then `Nabywcy bez identyfikatora`.
-  4. `testTopListsStopAtFive`: six suppliers with 60, 50, 40, 30, 20 and 10 PLN → five rows; the one with 10 is left out.
-  5. `testYearsAndCoverage`: a state with `"since":2025` and lines in 2025 → `years.map(\.year) == [2026, 2025]`, and 2025 has 12 months; `since` 2026 → `[2026]`.
-  6. `testNotices`:
-     - no `completeAt` → `notices == [("Podsumowanie w przygotowaniu — pierwsze pobranie z KSeF jeszcze się nie zakończyło.", .warning)]` and `years == []`;
-     - a `completeAt` of `2025-12-31T10:00:00Z` (before this year) → the same;
-     - with `completeAt` set → `[("Stan na 15.12 10:00", .secondary)]`;
-     - plus two skipped invoices → the second notice is `("Pominięte faktury z nieprawidłowymi metadanymi: 2 (nie są wliczone).", .warning)`;
-     - line 3 corrupt → `[("Podsumowanie niedostępne: Uszkodzony plik ledger.jsonl, linia 3", .error)]` and `years == []`.
-  7. `testAnotherIdentityIsRefused`: an `identity.json` of NIP `1111111111`, environment `test` → a single `.error` notice whose text is `"Podsumowanie niedostępne: "` + the existing `checkDataFolder` message. The folder's files are unchanged.
-  8. `testPartiesNoteWhileTheBackfillIsPending`: `counterpartiesAt` absent → each year's `partiesNote == "Kontrahenci są uzupełniani po aktualizacji — listy mogą być niepełne do końca pierwszego pobrania."`; when present → nil.
-  9. `testHostileNamesStayVerbatim`: name `"**x** [y](https://e.example)\u{202E}abc"` → `PartyRow.name` identical.
+     A zero-sum party is left out. Clients: `VAT UE DE123` (30); then `Identyfikator X1` (20) and `Nabywcy bez identyfikatora` (two `None` lines, `2 faktury`), in that order.
+  4. `testTopListsStopAtFive`.
+  5. `testPartyRowsListTheirInvoicesWithLinks`:
+     - Beta's invoices: newest first, text `01.03.2026 · FV/2 · 300,00 PLN`, URL `https://qr.ksef.mf.gov.pl/invoice/2222222222/01-03-2026/<hash>`, `excludable` true;
+     - a client invoice's URL uses `settings.nip`, and `excludable` is false;
+     - a line without `invoiceHash` → `url == nil`.
+  6. `testYearsAndCoverage`: `since` 2025 → years `[2026, 2025]`; `since` 2026 → `[2026]`.
+  7. `testNotices`:
+
+     | Ledger state | Notices |
+     |---|---|
+     | no `completeAt` | `[("Podsumowanie w przygotowaniu — pierwsze pobranie z KSeF jeszcze się nie zakończyło.", .warning)]`, years `[]` |
+     | set | `("Stan na 15.12 10:00", .secondary)` |
+     | 2 skipped | + `("Pominięte faktury z nieprawidłowymi metadanymi: 2 (nie są wliczone).", .warning)` |
+     | 1 duplicate | + `("Pominięte powtórzone wpisy w pliku ledger.jsonl: 1.", .warning)` |
+     | `salesProblem: "X"` | + `("Nie pobrano faktur sprzedaży: X", .warning)` |
+     | corrupt middle line 3 | `[("Podsumowanie niedostępne: Uszkodzony plik ledger.jsonl, linia 3", .error)]` |
+
+  8. `testAnotherIdentityIsRefused`: `.error` with the `checkDataFolder` message; the files are untouched.
+  9. `testHostileNamesAreDisplaySafe`: `"**x** [y](https://e.example)\u{202E}abc"` → `name == "**x** [y](https://e.example)abc"`.
   10. `testInvoicesLabel`: 1, 2, 4, 5, 12, 22, 25 → `faktura`, `faktury`, `faktury`, `faktur`, `faktur`, `faktury`, `faktur`.
 
-  Run `CORE_TESTS` → compile failure.
-- [ ] **Step 2: Implement `Summary.swift`.**
-  - **Folder.** `checkDataFolder` first; a throw gives the error notice.
-  - **Ledger.** `Ledger.open(dataDir:currentYear: warsawYear(now))`.
-  - **Pending.** Pending iff `completeAt` is nil or earlier than `yearStart(current year)`.
-  - **Years.** The current year, plus `current - 1` when `since <= current - 1`.
-  - **Months.** `Styczeń, Luty, Marzec, Kwiecień, Maj, Czerwiec, Lipiec, Sierpień, Wrzesień, Październik, Listopad, Grudzień`. A net cell is `[formatAmount(PLN)]` plus `"+ " + formatAmount(sum, code)` for each other currency with a non-zero sum, codes ascending.
-  - **Parties.**
-    - Group key: `"<type> <id>"` when `id` is non-nil and `type != "None"`; `"none"` when `id` is nil or `type == "None"`; `"unknown"` without a counterparty.
-    - Label: the last non-empty name in file order, else the pinned fallback (`NIP …`, `VAT UE …`, `Identyfikator …`, `Nabywcy bez identyfikatora`, `Kontrahent nieznany`).
-    - Sort by PLN sum descending, then label. Drop groups whose sums are all zero, and keep the top 5.
-    - Amount: `formatTotals`.
-- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` 306.
-- [ ] **Step 4: Commit** `feat(core): month table and top counterparties for the summary window`.
+  `YearSummaryTests` pass unchanged.
+- [ ] **Step 2: Implement.**
+  - **Months:** `Styczeń … Grudzień`; net cells are PLN first, then `+ <amount> <CODE>`.
+  - **Parties:**
+    - group by `"<type> <id>"`; `"none"` when the id is nil or the type is `None`; `"unknown"` without a counterparty;
+    - the label is the last non-empty name in file order (through `displayText(_, limit: 120)`), else the fallback;
+    - sort by PLN descending, then label;
+    - drop all-zero groups;
+    - keep the top 5.
+- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +10 (347).
+- [ ] **Step 4: Commit** `feat(core): summary content with typed totals, month table and counterparties with their invoices`.
 
 ---
 
-### Task 5: VAT and ryczałt estimates
+### Task 6: Estimates and the owner's exclusions (D3)
 
-Spec 5.4, 7.10. Size: medium. Verified headlessly: fully.
+Spec 7.12.1, 7.14.3. Size: medium. Verified headlessly: fully.
 
-**Files:**
-- Modify: `widget/Core/Summary.swift`, `widget/CoreTests/SummaryTests.swift`
+**Files:** Create `widget/Core/Exclusions.swift`, `widget/CoreTests/ExclusionsTests.swift`. Modify `widget/Core/Summary.swift`, `widget/Core/AppPaths.swift` (`public let estimateExclusions` = app folder + `estimate-exclusions.json`), `widget/CoreTests/SummaryTests.swift`.
 
 **Interfaces:**
-- Consumes: Task 3's `VatPeriod`, `ryczaltRateText`, and `Settings.ryczaltRatePermille`; Task 4.
-- Produces: `loadSummary` fills `estimates` with two `EstimateCard`s: the current period, then the previous one. It is empty while pending or unavailable. Also `public let summaryDisclaimer: String`, the spec 7.10 text verbatim:
-
+- Produces:
+  ```swift
+  /// nil set + note when unreadable; empty when missing.
+  func readEstimateExclusions(_ url: URL) -> (excluded: Set<String>, unreadable: Bool)
+  /// Validates the KSeF-number pattern; writes {"excluded":[sorted]} compact, writePrivately (0600).
+  public func setEstimateExclusion(_ ksefNumber: String, excluded: Bool, url: URL) throws
+  public struct EstimateCard: Equatable, Sendable, Identifiable { public let id: String; public let title: String
+      public let lines: [String]; public let notes: [String] }
+  public let summaryDisclaimer: String   // spec 7.14.3, verbatim
   ```
-  To szacunek, nie rozliczenie podatkowe. Liczony tylko z faktur w KSeF, według miesiąca wystawienia faktury — VAT i przychód mogą należeć do innego miesiąca (np. gdy fakturę wystawiasz po wykonaniu usługi), a VAT naliczony można odliczyć także później. Nie uwzględnia sprzedaży zaewidencjonowanej tylko na kasie fiskalnej, zakupów spoza KSeF (np. z zagranicy), ograniczeń w odliczaniu VAT (np. 50% przy samochodach), składek ZUS i zdrowotnej ani innych odliczeń. VAT obejmuje faktury w walutach obcych (KSeF podaje VAT w złotych); ryczałt liczony jest tylko z faktur w złotych. Ryczałt liczony za ten sam okres co VAT i według jednej stawki — przy kilku stawkach to przybliżenie. Sprawdź kwoty w swojej ewidencji lub u księgowej.
-  ```
+  - `loadSummary` fills `estimates` (current period, then previous; empty while pending or unavailable) and marks `InvoiceRow.excluded`.
+  - A month with an excluded purchase gets `inputVat` + `*`, and the year's `captionNote` is `* zawiera faktury pominięte w szacunku.`
+  - An unreadable list adds the notice `("Nie można odczytać listy pominiętych faktur — szacunek liczy wszystkie.", .warning)`.
+  - `setEstimateExclusion` only accepts KSeF numbers present as `Subject2` lines; the UI offers it only there. A number that fails the pattern throws `Nieprawidłowy numer KSeF`.
 
-- [ ] **Step 1: Write the failing tests** (`NOW` 2026-12-15T10:00:00Z, monthly, permille 120 unless stated):
+- [ ] **Step 1: Write the failing tests** (monthly, permille 120, `NOW` 2026-12-15T10:00:00Z):
   1. `testMonthlyCards`. Entries:
 
      | Subject | Month | Currency | Net | VAT |
@@ -459,199 +426,240 @@ Spec 5.4, 7.10. Size: medium. Verified headlessly: fully.
      | `Subject2` | December | PLN | 1000 | 230 |
      | `Subject1` | November | PLN | 5000 | 1150 |
 
-     `estimates` is exactly:
+     The cards:
 
      | title | lines | notes |
      |---|---|---|
      | `Grudzień 2026 (okres trwa)` | `VAT należny 3284,20 PLN − VAT naliczony 230,00 PLN = do zapłaty 3054,20 PLN`; `Ryczałt 12%: przychód netto 10\u{a0}000,00 PLN × 12% = 1200,00 PLN` | `Pominięte w ryczałcie: 1 faktura w innych walutach (1000,00 EUR)` |
      | `Listopad 2026` | `VAT należny 1150,00 PLN − VAT naliczony 0,00 PLN = do zapłaty 1150,00 PLN`; `Ryczałt 12%: przychód netto 5000,00 PLN × 12% = 600,00 PLN` | (none) |
 
-  2. `testQuarterlyCards`: `.quarterly`. Titles are `IV kwartał 2026 (okres trwa)` and `III kwartał 2026`; sums cover October–December and July–September (a `Subject1` line in October and one in September land in the right card).
+  2. `testQuarterlyCards`: `IV kwartał 2026 (okres trwa)` and `III kwartał 2026`, with the right months summed.
   3. `testASurplusAndAHalfRate`:
-     - input VAT 330 and output VAT 230 in December → `… = nadwyżka naliczonego 100,00 PLN`;
-     - permille 85 with P = 333.33 → `Ryczałt 8,5%: przychód netto 333,33 PLN × 8,5% = 28,33 PLN`;
-     - P = 1.00 → `= 0,09 PLN` (half away from zero);
-     - P negative (a `Kor` exceeding sales) → the line ends `= 0,00 PLN`.
-  4. `testNoRate`: permille nil → line 2 is `Ryczałt: ustaw stawkę w Ustawieniach, aby zobaczyć szacunek.`
-  5. `testAdvanceNote`: one `Zal` and one `Roz` in December → the notes include `W tym okresie są faktury zaliczkowe lub rozliczeniowe (2) — kwoty mogą być policzone podwójnie.`
-  6. `testForeignNoteJoinsCurrencies`: EUR 1000 and USD 99 incomes in December → `Pominięte w ryczałcie: 2 faktury w innych walutach (1000,00 EUR + 99,00 USD)`.
-  7. `testPreviousPeriodBeforeCoverage`: `NOW` 2027-01-10T10:00:00Z with `completeAt` that day.
-     - With `since` 2027 → the previous card is `Grudzień 2026`, with `lines == ["Brak danych za ten okres: podsumowanie obejmuje faktury od 1 stycznia 2027."]` and `notes == []`.
-     - With `since` 2026 and a December 2026 `Subject1` PLN line → a normal card.
-  8. `testNoEstimatesWhilePending`: no `completeAt` → `estimates == []`.
-  9. `testDisclaimerIsPinned`: `summaryDisclaimer` equals the text above.
-
-  Run `CORE_TESTS` → failures.
+     - `= nadwyżka naliczonego 100,00 PLN`;
+     - permille 85: P 333.33 → `Ryczałt 8,5%: przychód netto 333,33 PLN × 8,5% = 28,33 PLN`; P 1.00 → `= 0,09 PLN`; a negative P → `= 0,00 PLN`.
+  4. `testNoRate`: `Ryczałt: ustaw stawkę w Ustawieniach, aby zobaczyć szacunek.`
+  5. `testAdvanceNote`: `W tym okresie są faktury zaliczkowe lub rozliczeniowe (2) — kwoty mogą być policzone podwójnie.`
+  6. `testForeignNoteJoinsCurrencies`: `(1000,00 EUR + 99,00 USD)` with `2 faktury`.
+  7. `testPreviousPeriodBeforeCoverage`: `NOW` 2027-01-10 with `since` 2027 → `Grudzień 2026` with `["Brak danych za ten okres: podsumowanie obejmuje faktury od 1 stycznia 2027."]`; with `since` 2026 → a normal card.
+  8. `testNoEstimatesWhilePending` and `testDisclaimerIsPinned`.
+  9. `ExclusionsTests.testWritesAndReadsTheListPrivately`:
+     - two numbers (unsorted) → exact text `{"excluded":["<a>","<b>"]}\n` sorted, 0600;
+     - removing one works;
+     - a missing file → empty set;
+     - `garbage` → `unreadable` true;
+     - an unknown key is ignored;
+     - a bad number throws.
+  10. `SummaryTests.testExclusionsChangeOnlyTheEstimate`: exclude one December purchase (VAT 100) →
+      - the December card's B drops by `100,00 PLN`, with the note `Pominięte przez Ciebie: 1 faktura zakupu — VAT naliczony 100,00 PLN nie jest wliczony.`;
+      - the month table's `Grudzień` `inputVat` keeps the full sum plus `*`, and the `captionNote` is set;
+      - the supplier totals are unchanged; the `InvoiceRow` has `excluded == true`;
+      - the ryczałt line is unchanged;
+      - `yearSummary(...)` text unchanged.
+  11. `SummaryTests.testExclusionsSurviveARebuild`: the exclusion file is outside the invoice folder. After `upgradeLedgerFolder` and a new ledger with the same invoice, it is still excluded.
+  12. `SummaryTests.testAnUnreadableExclusionListCountsEverything`: the pinned notice, and no exclusions.
 - [ ] **Step 2: Implement.**
-  - **Period.** The month of `warsawDay(now)`, or its quarter (`(m - 1) / 3 + 1`). The previous period wraps into the previous year.
-  - **Membership.** `issueDate` prefix `YYYY-MM` for the period's months.
-  - **VAT.** A = Σ `grosze(vatAmount)` of `Subject1`; B = the same for `Subject2` (all currencies).
-  - **Ryczałt.** P = Σ `grosze(netAmount)` of `Subject1` in PLN. `T = max(0, (P * permille + 500) / 1000)` for P > 0, else 0.
-  - **Quarter titles.** Roman `I`–`IV`.
-  - **Coverage.** The coverage card applies when the period's first day is earlier than `since`-01-01.
-- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` 315.
-- [ ] **Step 4: Commit** `feat(core): VAT and ryczałt estimates for the current and previous period`.
+  - **Period:** a Warsaw month or quarter; the previous period wraps across the year.
+  - **VAT:** A and B from `vatAmount` of every currency; B minus excluded purchases.
+  - **Ryczałt:** P = PLN net of sales; `T = max(0, (P * permille + 500) / 1000)` for P > 0.
+  - **Quarter titles:** Roman numerals.
+  - **Coverage:** the coverage card applies when the period starts before `since`.
+- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +12 (359).
+- [ ] **Step 4: Commit** `feat(core): VAT and ryczałt estimates with the owner's exclusions`.
 
 ---
 
-### Task 6: The Podsumowanie window and its menu item
+### Task 7: Sales invoice XML (D2)
 
-Spec 7.9–7.12. Size: medium. Verified headlessly:
-- PNG renders of realistic and hostile content, light and dark, plus the pending and unavailable states;
-- the shell compiles inside `KsefAppTests`.
+Spec 7.13.1, ADR-0019. Size: medium–large. Verified headlessly: fully, with the fake KSeF (downloads, ceiling, order).
 
-Left for the owner: the real window and the menu item.
-
-**Files:**
-- Create: `widget/App/SummaryView.swift`, `widget/App/SummaryWindow.swift`, `widget/AppTests/SummaryRenderTests.swift`
-- Modify: `widget/App/StatusMenu.swift`, `widget/App/AppDelegate.swift`
+**Files:** Create `widget/Core/SalesSync.swift`, `widget/CoreTests/SalesSyncTests.swift`. Modify `widget/Core/Store.swift`, `widget/Core/Run.swift`, `widget/Core/Report.swift` (`RunSummary.salesProblem`), `widget/Shared/Health.swift`, `widget/Tests/HealthTests.swift`, `widget/CoreTests/RunTests.swift`, `widget/CoreTests/Support/FakeKsef.swift` (serves sales XML for `salesInvoices`).
 
 **Interfaces:**
-- Consumes: `loadSummary`, `SummaryContent` and its parts, `summaryDisclaimer` (Tasks 4–5); `RunGate.isRunning`; `AppModel.settingsState`.
 - Produces:
   ```swift
-  struct SummaryBody: View { let content: SummaryContent?; let loadingText: String? }   // the whole stack, 760 pt wide; rendered by tests
-  struct SummaryView: View { … }   // ScrollView { SummaryBody }
-  @MainActor final class SummaryWindowController {
-      init(app: AppModel)
-      func show()              // loads unless a run is in progress
-      func reloadIfVisible()   // called after every run ends
-  }
-  struct MenuContent { …; let canOpenSummary: Bool }   // settingsState.settings != nil
-  StatusMenu.init(…, openSummary: @escaping () -> Void)
+  let salesDownloadCeiling = 30
+  struct SalesIndexEntry: Codable, Equatable { let ksefNumber, invoiceNumber, issueDate, buyerType: String
+      let buyerId, buyerName: String?; let grossAmount: Double; let currency, permanentStorageDate, invoiceHash, file, savedAt: String }
+  // sales-index.jsonl key order as spec 7.13.1; read through readJsonLines (dedupe, torn line)
+  struct SalesOutcome: Equatable { let saved: Int; let problem: String? }
+  func syncSalesXml(dataDir: URL, ledger: Ledger, store: Store, download: (String) async throws -> Data,
+                    now: @Sendable () -> Date, sleep: @Sendable (Int) async -> Void,
+                    stopRequested: @Sendable () -> Bool, log: @Sendable (String) -> Void) async -> SalesOutcome
+  // Store.savedSince counts index.jsonl AND sales-index.jsonl savedAt
+  public struct RunSummary { …; public let salesProblem: String? }
+  // Health: kind .salesDownload after .credentialExpiring, text "Nie pobrano faktur sprzedaży: <reason>", .warning;
+  // HealthFacts gains salesProblem: String?
   ```
+  - **In `run()`,** after `updateLedger` and only when the purchase download was `.complete`: `syncSalesXml`.
+  - **Candidates:** `Subject1` ledger lines with `invoiceHash`, not in the sales index, oldest `permanentStorageDate` first.
+  - **Each candidate:**
+    1. stop at `stopRequested`;
+    2. stop when `store.savedSince(now − 1 h) >= salesDownloadCeiling`;
+    3. keep the 4 s spacing;
+    4. download and verify the hash;
+    5. write `sales/YYYY/MM/<n>.xml` (`writeAtomic`), then append the index line.
+  - **Problems.** A mismatch or error ends the step with `problem` set and the log line `sales download stopped: <reason>`. A ceiling stop is not a problem.
+  - Nothing reaches the report, the notification or the snapshot. `RunSummary.salesProblem` carries it to the shell (health facts and the window).
 
-- [ ] **Step 1: Write the failing renders.** `SummaryRenderTests` follows `SettingsRenderTests`: a never-shown window hosting `SummaryBody`, `fittingSize`, `SETTINGS_RENDER_DIR`, skipped without it.
-  - **Content.** Each test writes `ledger.jsonl` and `ledger-state.json` as text into a temp folder (`KsefAppTests` imports `KsefCore` without `@testable`), then calls `loadSummary(settings: Settings(nip: "5265877635", environment: .test, startDate: "2026-01-01", dataDir: <temp>, verified: true, vatPeriod: …, ryczaltRatePermille: …), now: <instant>)`.
+- [ ] **Step 1: Write the failing tests.**
+  1. `SalesSyncTests.testDownloadsMissingSalesOldestFirst`: three `Subject1` lines (two new, one already in the sales index) → 2 downloads in `permanentStorageDate` order; the files are written byte for byte; the index has 3 lines with the pinned key order; `SalesOutcome(saved: 2, problem: nil)`.
+  2. `testTheCeilingCountsBothIndexes`: 25 purchases saved in the last hour + 10 candidates → 5 downloads, then stop, `problem == nil`.
+  3. `testAHashMismatchStopsAndIsReported`: problem `Skrót pobranej faktury <n> nie zgadza się z metadanymi KSeF`; the file is not written; the next call retries.
+  4. `testAQuitStopsTheSalesStep`.
+  5. `RunTests.testSalesComeAfterThePurchaseAnnouncementAndOnlyAfterACompleteDownload`:
+     - in the fake's request order, every `/invoices/ksef/<sale>` comes after the last purchase download and after `notify` was called (record the request count inside `notify`);
+     - with a partial purchase download, no sales request at all.
+  6. `RunTests.testSalesAreNeverAnnounced`: a run that saves 1 purchase and 2 sales → exactly one notification (`KSeF: 1 nowa faktura`); the report lists only the purchase; the snapshot rows show only the purchase.
+  7. `RunTests.testTheHourlyCapCountsSales`: 50 sales `savedAt` within the hour + 20 listed purchases → purchases stop at 10 with `Limit 60 pobrań na godzinę.`
+  8. `HealthTests.testSalesProblemIsAWarning`: ordered after `credentialExpiring`.
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +7 (366), `KsefWidgetTests` +1 (68).
+- [ ] **Step 4: Commit** `feat(core): store sales invoice XML within a ceiling of the hourly download cap`.
+
+---
+
+### Task 8: Observable app state, one window presenter, and the Podsumowanie window (P8, K3)
+
+Spec 7.14. Size: large. Verified headlessly: renders (realistic and hostile, light and dark, pending, unavailable); the shell compiles. Left for the owner: the real window, toggles and links.
+
+**Files:**
+- Create: `widget/App/AppState.swift`, `widget/App/WindowPresenter.swift`, `widget/App/Views/SummaryView.swift`, `widget/AppTests/SummaryRenderTests.swift`
+- Move: `git mv widget/App/SettingsView.swift widget/App/Views/SettingsView.swift`
+- Modify: `widget/App/AppDelegate.swift`, `widget/App/AppModel.swift`, `widget/App/StatusMenu.swift`, `widget/App/SettingsWindow.swift`
+
+**Interfaces:**
+- Produces:
+  ```swift
+  @MainActor @Observable final class AppState {
+      var runStartedAt: Date?; var runFinishedCount = 0; var salesProblem: String?
+      var summary: SummaryContent?; var summaryLoadedFor: Int = -1   // the runFinishedCount it was loaded for
+      func loadSummaryIfNeeded(settings: Settings, paths: AppPaths)   // Task.detached { loadSummary(...) }, skipped while a run is in progress
+  }
+  @MainActor final class WindowPresenter { func showSettings(); func showSummary() }   // one NSWindow per kind, reused
+  struct SummaryBody: View { let content: SummaryContent?; let loadingText: String?; let toggleExclusion: (String, Bool) -> Void; let open: (URL) -> Void }
+  struct SummaryView: View { … }   // ScrollView { SummaryBody }
+  struct MenuContent { …; let canOpenSummary: Bool }
+  ```
+  - **Run bookkeeping.** `AppModel.fetch` updates `AppState`: `runStartedAt` from the gate; `runFinishedCount += 1` and `salesProblem` at the end.
+  - **Window.** The summary window reloads when `runFinishedCount` changes while it is visible.
+  - **Toggles.** A toggle calls `setEstimateExclusion(..., url: paths.estimateExclusions)` and reloads.
+  - **Links.** `open` goes through `AppDelegate.openLink` (`KsefLink.isAllowed`).
+  - **Main menu.** Next to `Edycja`, the menu `Okno` with `Zamknij okno` (⌘W → `performClose:`).
+  - **Menu item.** `Podsumowanie…` goes right after **Pobierz teraz**, enabled when the settings are ready.
+
+- [ ] **Step 1: Write the failing renders.** `SummaryRenderTests`, as `SettingsRenderTests`: a never-shown window hosting `SummaryBody` at 760 pt.
+  - **Content.** Each test writes ledger and state text plus an exclusion file into a temp folder, then calls `loadSummary(settings:now:exclusionsURL:salesProblem:)`.
   - **Renders:**
-    1. `summary-realistic` and `summary-realistic-dark`:
-       - about 30 v2 lines across 2025 and 2026, `"since":2025`, monthly, permille 120;
-       - real-looking supplier names (`Orange Polska S.A.`, `Hetzner Online GmbH` in EUR, `Allegro.pl sp. z o.o.`) and two clients;
-       - one correction; `completeAt` and `counterpartiesAt` set; `now` 2026-12-15T10:00:00Z.
-    2. `summary-hostile` and `summary-hostile-dark`:
+    1. `summary-realistic` and `-dark`:
+       - about 30 v2 lines over 2025–2026, `since` 2025, monthly, permille 120;
+       - suppliers `Orange Polska S.A.`, `Hetzner Online GmbH` (EUR) and `Allegro.pl sp. z o.o.`, plus two clients;
+       - one correction and one excluded purchase;
+       - the first supplier row rendered expanded.
+    2. `summary-hostile` and `-dark`:
        - names `**Evil** [x](https://e.example)`, `"\u{202E}LTR override"`, a 200-character name, and a name with `\n`;
-       - amounts `1234567.89`, and three currencies in one month;
-       - quarterly, no rate, `counterpartiesAt` absent (the parties note shows), one skipped invoice.
-    3. `summary-pending`: no `completeAt`.
-    4. `summary-unavailable`: line 2 corrupt.
+       - `1234567.89`, three currencies in one month;
+       - quarterly with no rate, one skipped, one duplicate, a `salesProblem`.
+    3. `summary-pending`.
+    4. `summary-unavailable`.
+- [ ] **Step 2: Implement `SummaryView.swift`** (every dynamic string `Text(verbatim:)`), top to bottom:
+  1. notices (tone colours);
+  2. `Szacunek podatków` with a `GroupBox` per card (lines, then notes in `.caption .orange`), then the disclaimer in `.caption .secondary`;
+  3. the year picker, when there are two years;
+  4. the `Grid` month table: the pinned headers, PLN plus currency lines, `.monospacedDigit()`, `Razem` bold, then the caption and `captionNote`;
+  5. the two top lists. Each party is a `DisclosureGroup` showing `name · identifier`, amount and count; its invoice rows open the URL, and purchases carry `Toggle("Pomiń w szacunku")`, with an excluded row struck through.
 
-  Run `APP_TESTS` → compile failure.
-- [ ] **Step 2: Implement `SummaryView.swift`.** Every dynamic string is `Text(verbatim:)`. `SummaryBody` is a `VStack(alignment: .leading)`, top to bottom:
-  1. **Loading text**, when set; then nothing else.
-  2. **Notices**: `.secondary`, `.orange` or `.red` by tone.
-  3. **Estimates**, when not empty:
-     - heading `Szacunek podatków`;
-     - one `GroupBox` per card: the title in `.headline`, then each line, then the notes in `.caption` `.orange`;
-     - `summaryDisclaimer` in `.caption` `.secondary`, `.fixedSize(horizontal: false, vertical: true)`.
-  4. **Year picker**: a segmented `Picker` of the years, only when there are two.
-  5. **Month table**: a `Grid` with the headers `Miesiąc`, `Wydatki netto`, `Przychody netto`, `VAT naliczony`, `VAT należny`, `Różnica`. Each net cell is a `VStack` whose lines after the first are `.caption` `.secondary`. Amounts use `.monospacedDigit()`, trailing alignment, and the `Razem` row in bold. The caption follows: `Netto w złotych; kwoty w innych walutach pod kwotą w złotych, bez przeliczania. VAT w złotych dla wszystkich faktur. Różnica = VAT należny − VAT naliczony.`
-  6. **Top lists**: two columns, `Najwięksi dostawcy` and `Najwięksi klienci`. Rows show name (one line, `.truncationMode(.tail)`, `.help`), amount and count. `Brak faktur.` when empty; the `partiesNote` in `.caption` `.orange`.
-
-  Width 760 pt, padding 20, `.background(.background)`.
-- [ ] **Step 3: Implement the window and the menu.**
-  - **`SummaryWindowController`**:
-    - an `NSWindow` titled `Podsumowanie KSeF`, `[.titled, .closable, .resizable]`, content size 800×720, `isReleasedWhenClosed = false`, hosting `SummaryView` through an `@Observable` model;
-    - `show()`: while `app.gate.isRunning`, it shows `Trwa pobieranie — podsumowanie odświeży się po jego zakończeniu.`; otherwise it loads `loadSummary(settings:now: Date())` for `app.settingsState.settings`;
-    - `reloadIfVisible()` loads again when the window is visible.
-  - **`StatusMenu`**: the item `Podsumowanie…` right after **Pobierz teraz**, `isEnabled = content.canOpenSummary`.
-  - **`AppDelegate`**: creates the controller and wires `openSummary`. At the end of `fetch(_:)`'s task, after `refreshIcon()`, it calls `summaryWindow?.reloadIfVisible()`.
-- [ ] **Step 4: Verify and render.** `mkdir -p widget/build/renders`, then `TEST_RUNNER_SETTINGS_RENDER_DIR="$PWD/widget/build/renders"` + `APP_TESTS` → `** TEST SUCCEEDED **`, `KsefAppTests` 27. Open all six PNGs and check:
-  - nothing overlaps or is clipped;
-  - the hostile names stay on one line, truncated, with the right-to-left override confined to its own cell;
-  - the amounts line up;
+  Names are on one line, tail-truncated, with `.help`.
+- [ ] **Step 3: Implement** `AppState`, `WindowPresenter` (the settings window moves under it), the main `Okno` menu, the menu item and the reload wiring.
+- [ ] **Step 4: Verify and render.** `TEST_RUNNER_SETTINGS_RENDER_DIR=…` + `APP_TESTS` → `KsefAppTests` +6 (17). Open all six PNGs and check:
+  - nothing is clipped or overlapping;
+  - hostile text stays in its cell;
+  - the amounts align;
   - the disclaimer is fully visible;
-  - dark mode is legible.
+  - dark mode is legible;
+  - the struck-through excluded row and the `*` are visible.
 
-  If the realistic table does not fit 760 pt, report it with the PNG instead of shrinking fonts. `GREEN`.
-- [ ] **Step 5: Commit** `feat(app): Podsumowanie window with month table, top counterparties and estimates`. List the PNG paths.
-
----
-
-### Task 7: Counterparties on KSeF TEST
-
-Spec 5.1 (UNCONFIRMED buyer shapes). Size: medium. Network: check the time window and the hourly limits before each run. Verified on TEST: the counterparty fields on both sides; the `VatUe` and `None` shapes.
-
-**Files:**
-- Create: `widget/E2ETests/Fixtures/fa3-invoice-eu-buyer.xml`, `widget/E2ETests/Fixtures/fa3-invoice-no-buyer-id.xml`
-- Modify: `widget/E2ETests/FetchE2ETests.swift`, `widget/E2ETests/SummaryProbeE2ETests.swift`
-
-- [ ] **Step 1: Extend `FetchE2ETests.assertLedgerLine`** with the expected counterparty:
-  - the buyer's line: `counterpartyType` `Nip`, `counterpartyId` the seller's NIP, `counterpartyName` `Sprzedawca Testowy Sp. z o.o.`;
-  - the seller's line: `Nip`, the buyer's NIP, `Nabywca Testowy`.
-
-  Both folders' `ledger-state.json` have `counterpartiesAt` and no `backfill`. The query budget is unchanged: a fresh ledger has no backfill.
-- [ ] **Step 2: Write the two templates** as copies of `fa3-invoice.xml` in which only `Podmiot2/DaneIdentyfikacyjne` changes:
-  - `fa3-invoice-eu-buyer.xml`: `<KodUE>DE</KodUE><NrVatUE>123456789</NrVatUE><Nazwa>Kunde Testowy GmbH</Nazwa>`;
-  - `fa3-invoice-no-buyer-id.xml`: `<BrakID>1</BrakID><Nazwa>Jan Testowy</Nazwa>`.
-
-  Keep every other element of the template unchanged.
-- [ ] **Step 3: Extend the probe.**
-  - The seller also sends both new templates, so five invoices in total. The attempts wait until the seller's `ledger.jsonl` has 5 `Subject1` lines.
-  - Print `counterpartyType`, `counterpartyId` and `counterpartyName` of every line.
-  - Assert type `VatUe` with name `Kunde Testowy GmbH`, and type `None` with name `Jan Testowy`. Do not assert the `VatUe` value or the `None` id: print them.
-- [ ] **Step 4: Run on TEST**, each command once:
-  - `E2E_BUILD`;
-  - `xcodebuild … -scheme KsefE2ETests test -only-testing:KsefE2ETests/FetchE2ETests` → `** TEST SUCCEEDED **`;
-  - `… -only-testing:KsefE2ETests/SummaryProbeE2ETests` → `** TEST SUCCEEDED **`.
-
-  If TEST rejects a new template:
-  - fix it once from the rejection text and rerun once (not within the same hour as two earlier runs);
-  - if it is still rejected, remove that template and its assertions, and report KSeF's exact rejection.
-- [ ] **Step 5: Commit** `test(e2e): counterparties on both sides and the EU and no-ID buyer shapes`. Report the printed `VatUe` value and `None` id to the orchestrator: they settle spec 5.1.
+  If the table exceeds 760 pt, report it with the PNG. `GREEN`.
+- [ ] **Step 5: Commit** `feat(app): observable app state, one window presenter and the Podsumowanie window`.
 
 ---
 
-### Task 8: Docs and the single app build
+### Task 9: Counterparties and sales XML on KSeF TEST
 
-Spec 10, 11. Size: small. Verified headlessly: one ad-hoc build, its checks and the `pluginkit` filter.
+Spec 5.1, 7.13.1. Size: medium. Network: check the time and the hourly limits. Verified on TEST: the counterparty fields, the buyer shapes, the sales XML.
 
-**Files:**
-- Modify: `README.md`, `AGENTS.md`
+**Files:** Create `widget/E2ETests/Fixtures/fa3-invoice-eu-buyer.xml`, `widget/E2ETests/Fixtures/fa3-invoice-no-buyer-id.xml`. Modify `widget/E2ETests/FetchE2ETests.swift`, `widget/E2ETests/SummaryProbeE2ETests.swift`.
 
-- [ ] **Step 1: README.**
-  - **Set up:** the two new fields, with their copy and meaning, and the single-rate approximation.
-  - **New section "Podsumowanie"** after "Desktop widget":
-    - what the window shows, with the exact headings and the notice states of spec 7.9;
-    - the estimates with the spec 7.10 rules and the full disclaimer quoted;
-    - that it reads only local data;
-    - that the previous year appears when the ledger covers it.
-  - **Running:** the first run after this update uses up to 11 metadata queries (13 from 27 December and in January) to add counterparties to the existing ledger once, then 3 per idle run as before. A limit only pauses that step.
-  - **Where things live:** `ledger.jsonl` lines gain `counterpartyType`, `counterpartyId` and `counterpartyName`; `ledger-state.json` gains `since`, `counterpartiesAt` and, while it runs, `backfill`.
-  - **Troubleshooting:** deleting both ledger files now rebuilds from 1 January of the **current** year only; the previous year is then no longer shown.
-  - **New section "After updating to the summary window"**: spec 10, items 4–6, and the questions of spec 11 as "Worth checking".
-  - Add the new spec to the design links.
-- [ ] **Step 2: AGENTS.md.** First paragraph: one sentence on the **Podsumowanie** window and estimates. "State": the new ledger keys.
+- [ ] **Step 1: `FetchE2ETests`.**
+  - The buyer's ledger line: `counterpartyType` `Nip`, `counterpartyId` the seller's NIP, `counterpartyName` `Sprzedawca Testowy Sp. z o.o.`, `invoiceHash` and `invoiceNumber` set.
+  - The seller's line: `Nip`, the buyer's NIP, `Nabywca Testowy`.
+  - Both identities have `formatVersion` 2.
+  - The seller's folder has one `sales-index.jsonl` line, and `sales/<YYYY>/<MM>/<ksefNumber>.xml` whose SHA-256 (Base64) equals the line's `invoiceHash`.
+  - The seller's run sent no notification.
+- [ ] **Step 2: Templates.** Copies of `fa3-invoice.xml` with only `Podmiot2/DaneIdentyfikacyjne` changed:
+  - `<KodUE>DE</KodUE><NrVatUE>123456789</NrVatUE><Nazwa>Kunde Testowy GmbH</Nazwa>`;
+  - `<BrakID>1</BrakID><Nazwa>Jan Testowy</Nazwa>`.
+- [ ] **Step 3: Probe.**
+  - The seller also sends both templates, so five invoices in total. Wait for 5 `Subject1` lines.
+  - Print `counterpartyType`, `counterpartyId` and `counterpartyName` of each line.
+  - Assert `VatUe` with `Kunde Testowy GmbH` and `None` with `Jan Testowy`. Print, without asserting, the `VatUe` value and the `None` id.
+- [ ] **Step 4: Run on TEST**, each once: `E2E_BUILD`, then `-only-testing:KsefE2ETests/FetchE2ETests`, then `-only-testing:KsefE2ETests/SummaryProbeE2ETests` → succeeded. On a template rejection, fix it once and rerun once (not within the same hour as two earlier runs); otherwise remove that template and report KSeF's exact rejection.
+- [ ] **Step 5: Commit** `test(e2e): counterparties, buyer shapes and sales XML on TEST`. Report the printed values.
+
+---
+
+### Task 10: Docs and the single app build
+
+Spec 10 (items 9–13), 11. Size: small.
+
+**Files:** Modify `README.md`, `AGENTS.md`.
+
+- [ ] **Step 1: README** (every behaviour statement cites its function and test):
+  - **Set up:** the two settings.
+  - **New section "Podsumowanie":** what the window shows (spec 7.14), the estimates and the full disclaimer, the exclusions (stored privately; only estimates change), and opening invoices.
+  - **"Running":**
+    - the upgrade run (up to 17 queries, 19 from 22 December, 11 in January) and its `w przygotowaniu` line;
+    - sales XML: stored, never announced, at most 30 downloads in any hour, with purchases first;
+    - idle runs still use 3 metadata queries.
+  - **"Where things live":** `sales/`, `sales-index.jsonl`, the v2 ledger keys, `since`, `formatVersion`, `ledger-v1*.jsonl` backups, and `estimate-exclusions.json` in the app folder.
+  - **"Troubleshooting":**
+    - the torn-line note;
+    - `Folder faktur zapisała nowsza wersja aplikacji…`;
+    - deleting both ledger files rebuilds from the current year only (the previous year is then hidden).
+  - **New section "After updating to the summary window":** spec 10, items 9–13, and spec 11's questions 1–4.
+- [ ] **Step 2: AGENTS.md.**
+  - "State": the new files and keys.
+  - First paragraph: the window, the estimates and the sales XML.
 - [ ] **Step 3: Pre-build checks.**
-  - `git status --short` → only `README.md` and `AGENTS.md`.
-  - `git grep -n <your login name>` → nothing; `git grep -nE "DEVELOPMENT_TEAM|Developer ID Application:"` → nothing.
+  - `git status --short` → the two docs.
+  - `git grep -n <your login name>` → nothing.
   - The import check prints the four modules.
-  - `GREEN`: `KsefCoreTests` 315, `KsefWidgetTests` 53, `KsefAppTests` 27.
-- [ ] **Step 4: Build the app, once.** Run `scripts/build-app.sh` (no arguments) and read the whole output. Expect:
-  - no warnings in `widget/` sources;
-  - `hardened runtime present and no get-task-allow in the app and the extension`;
-  - a designated requirement with `cdhash`;
+  - `GREEN`: `KsefCoreTests` 366, `KsefWidgetTests` 68, `KsefAppTests` 17.
+- [ ] **Step 4: Build the app, once.** Run `scripts/build-app.sh` and read the whole output. Expect:
+  - no warnings;
+  - the hardened-runtime and entitlements checks passing;
+  - `cdhash`;
   - `built … (not installed)`.
 
-  Then run the two `pluginkit` checks. Do not open, launch or copy the app.
-- [ ] **Step 5: Commit** `docs: summary window, estimates, ledger counterparties and owner checks`.
+  Then the `pluginkit` checks. Do not open the app.
+- [ ] **Step 5: Commit** `docs: summary window, estimates, exclusions, sales XML, ledger v2 and owner checks`.
 
 ---
 
 ## Done when
 
-- `KsefCoreTests` 315, `KsefWidgetTests` 53 and `KsefAppTests` 27 pass offline. `KsefE2ETests` compiles. `FetchE2ETests` and the probe passed once on TEST, or a template's rejection was reported.
-- The settings PNG (Task 3) and the six summary PNGs (Task 6) were looked at, and their paths reported.
-- `widget/CoreTests/Fixtures/` is unchanged.
-- The app was built exactly once (Task 8), not installed and not launched. The filtered `pluginkit` check prints `0`.
-- `git status` is clean, and nothing personal is tracked.
+- `KsefCoreTests` 366, `KsefWidgetTests` 68 and `KsefAppTests` 17 pass offline. `KsefE2ETests` compiles. `FetchE2ETests` and the probe passed once on TEST, or a template's rejection was reported.
+- The settings PNG and the six summary PNGs were looked at.
+- No frozen fixture changed.
+- The app was built once, not installed or launched. The `pluginkit` check prints `0`. `git status` is clean.
 
 ## Verifiable headlessly vs left for the owner
 
-| Task | Implementer verifies | Owner verifies after `scripts/build-app.sh --install` (spec 10, 11) |
+| Task | Implementer verifies | Owner verifies after installing (spec 10) |
 |---|---|---|
-| 1–2 | line format, legacy decoding, backfill in place, resumption, exact query counts | the first run completes the backfill (no "uzupełniani" note), and only the two ledger files changed (item 4) |
-| 3 | settings contract, parsing, render | they set their period and rate (questions 1–2) |
-| 4–5 | every pinned string and sum, coverage, foreign currency, corrections | the month table and top lists match their records (item 5); the estimates are plausible for a closed period (item 6) |
-| 6 | renders, light and dark, hostile data | the real window, its resizing and the menu item |
-| 7 | both sides and buyer shapes on TEST | PROD counterparty data (item 5) |
-| 8 | docs, one ad-hoc build | — |
+| 1–3 | v2 line, dedupe, torn line, version guard, upgrade rename and rebuild with exact query counts, rollback readability | the upgrade run on their folder (item 9) |
+| 4 | settings contract and render | they set period and rate (questions 1–2) |
+| 5–6 | every pinned string and sum, coverage, exclusions only in estimates | the month table and top lists against their records (item 10); estimates plausible (item 11); an exclusion survives a run (item 13) |
+| 7 | sales order, ceiling, never announced, cap shared | sales XML appears over a few runs; purchase notifications never late (item 12) |
+| 8 | renders, light and dark, hostile data | the real window, toggles and links |
+| 9 | both sides, buyer shapes, sales XML on TEST | PROD data |
+| 10 | docs, one ad-hoc build | — |
