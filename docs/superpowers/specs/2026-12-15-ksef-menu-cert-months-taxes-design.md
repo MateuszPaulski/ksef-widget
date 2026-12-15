@@ -1,7 +1,7 @@
 # KSeF safety foundation, menu parity, credential validity, month breakdown and tax estimates — design
 
 Date: 2026-12-15 (revised the same day after the architecture review)
-Status: scope chosen by the owner. Direction and sequencing are set by the architecture review's consensus, adopted by the orchestrator (C). Technical calls are by the orchestrator (O); details are by the spec author (S).
+Status: scope chosen by the owner. Direction and sequencing are set by the architecture review's consensus, adopted by the orchestrator (C). The owner answered the review's open decisions (D): all three yes. Technical calls are by the orchestrator (O); details are by the spec author (S).
 
 ## 1. Intent
 
@@ -12,7 +12,9 @@ The owner picked items from a list of extension ideas. Four reviewers then exami
   - No saved invoice goes unannounced, including when the app quits mid-run (P1).
   - Persisted formats can evolve without making the owner's files unreadable (P2, with P3's rule on fixtures).
 - **PR A — F1.** (12) The menu-bar menu shows what the widget shows, and (9) the owner is warned before the KSeF credential expires. It carries the foundation items P6, P7, P9, P10, P14 and P15.
-- **PR B — F2.** (4) A month-by-month breakdown with the largest suppliers and clients, and (3) VAT and ryczałt estimates. It carries P12 with `formatVersion`, P5, P13 and P8.
+- **PR B — F2.** (4) A month-by-month breakdown with the largest suppliers and clients, and (3) VAT and ryczałt estimates. It carries P12 with `formatVersion`, P5, P13 and P8. With the owner's decisions it also adds:
+  - the stored XML of sales invoices (D2);
+  - excluding single purchase invoices from the estimates (D3).
 
 The owner is a Polish sole proprietor (JDG) on ryczałt and an active VAT payer, and uses the app daily against production KSeF. Items (1), the invoice view with PDF (F3), and (13), a packaged release with updates and multi-NIP support, come later. Nothing here may block them (7.15).
 
@@ -47,7 +49,7 @@ P-numbers and K-numbers refer to the review's digest and consensus. The P and K 
 - No new settings in PR 0 or PR A. PR B adds exactly two.
 - No change to the formats of `index.jsonl`, `state.json`, `invoices/` or `reports/`. `identity.json` only gains `formatVersion` (PR B).
 - No edit of accepted ADRs 0001–0013 or of the historical specs and plans (C: accepted ADRs are merged history). New decisions get new records.
-- The open decisions for the owner are not decided here: storing sales XML (7.13) and excluding single purchase invoices from the estimates (7.12). Both default to "no", with the point where a "yes" would plug in marked.
+- No notification, report entry or index entry for sales invoices, even though their XML is now stored (7.13.1).
 
 ## 4. Anti-goals
 
@@ -158,6 +160,13 @@ The ledger supplies the issue date (and the KSeF number's date). Every figure is
 - **K6 (c, research).** The model is "credential validity". The owner decides on Developer ID.
 - **K7 (c).** PR 0 first, then the foundation items ride with F1 and F2 as listed in section 1.
 - **Process.** Every PR gets a docs check: statements in README/AGENTS.md about behaviour must cite a Core function with a test, or be removed.
+
+The owner's decisions on the review's open questions (D):
+1. **Developer ID install: yes.** The owner installs with `scripts/build-app.sh --install "<identity>"`. The README presents it as the normal path (PR 0), with ad hoc as the fallback.
+   - No code change is needed. The script's Developer ID branch was reviewed (spec author, 2026-12-15): it re-signs the extension first with its entitlements file, then the app, both with `--options runtime`, then runs `--verify --deep --strict` and the hardened-runtime check. No defect was found.
+   - That branch has never been executed by an agent, so it is an owner-verified step.
+2. **Store sales XML too: yes** (PR B, 7.13.1, ADR-0019).
+3. **Exclude single purchase invoices from the tax estimates: yes** (PR B, 7.12.1).
 
 Re-checked against the code, with three corrections (S):
 
@@ -392,12 +401,30 @@ Items 4–6 are omitted when there are no rows and no empty text. Titles are pla
   - `Rozliczenie VAT` (`Miesięcznie` / `Kwartalnie`);
   - `Stawka ryczałtu (%)`: accepts `12`, `8,5`, `8.5`, `12 %`, empty; at most one decimal; 0,1–100. The error is `Stawka ryczałtu: wpisz liczbę od 0,1 do 100, np. 12 lub 8,5.` The caption is `Do szacunku w oknie Podsumowanie. Przy kilku stawkach wpisz główną — wynik będzie przybliżony.`
 - **Assumption:** the ryczałt estimate uses the VAT period. T7 says the two periods are separate choices; this is an owner question (11).
-- **Open decision 3, default no:** there is no per-invoice exclusion. Plug-in point: `estimates(…)` takes the entries to sum, and a later private exclusion list would filter them there.
+#### 7.12.1 Excluding purchase invoices from the estimates (D3)
+
+Anyone can invoice this NIP, so a purchase total includes unsolicited claims. The owner may exclude individual purchase invoices from the tax estimates.
+
+- **Storage.** `estimate-exclusions.json` in the private app folder: `{"excluded":["<ksefNumber>", …]}` (compact, sorted, 0600, `writePrivately`).
+  - It is keyed by KSeF number, which embeds the seller's NIP and is unique across KSeF.
+  - It lives outside the invoice folder, so it survives a ledger rebuild and the v1→v2 rename.
+  - A missing file means nothing is excluded. An unreadable file means nothing is excluded, plus the window notice `Nie można odczytać listy pominiętych faktur — szacunek liczy wszystkie.` (orange); it is rewritten at the next toggle.
+- **Who can be excluded.** Only `Subject2` (purchase) KSeF numbers that match the KSeF-number pattern can be added. A toggle on a sales invoice is not offered.
+- **Effect: only the estimates.** An excluded invoice leaves the VAT estimate's input VAT (B) for its period. It cannot affect the ryczałt estimate, which is computed from sales only.
+  - It never affects the downloaded files, `index.jsonl`, the notifications, the report, the year summary line (widget and menu), the month table or the top lists.
+  - Call (S): those show what KSeF holds, and the month table must keep matching the owner's KSeF records. A per-row mark is enough there.
+- **Display:**
+  - in the expanded supplier rows (7.14.2), each purchase invoice has a checkbox `Pomiń w szacunku`, and an excluded invoice is shown struck through;
+  - each estimate card adds the note `Pominięte przez Ciebie: <n> <faktura|faktury|faktur> zakupu — VAT naliczony <V> nie jest wliczony.` when n > 0 in that period;
+  - the month table's `VAT naliczony` cell keeps the full value, with a `*` and the caption line `* zawiera faktury pominięte w szacunku.` when the month has an excluded invoice.
+- **Changes.** A toggle writes the file, then invalidates the summary cache. No run is involved. The toggle is a Core function, `setEstimateExclusion(_:excluded:url:)`; the view only calls it.
 
 #### 7.13 Ledger v2 and `formatVersion` (P12, P3, P5, P13; ADR-0018)
 
 **Lines.** New lines gain these keys after `vatAmount`, the last two omitted when null:
 - `permanentStorageDate`;
+- `invoiceNumber`;
+- `invoiceHash` (needed to download and verify sales XML, 7.13.1, and to build KSeF links);
 - `counterpartyType`: `Nip` for purchases, the buyer identifier's `type` verbatim for sales;
 - `counterpartyId`;
 - `counterpartyName`.
@@ -432,6 +459,29 @@ Many **Pobierz teraz** presses in the same hour push the rest into the next hour
 - A bad line anywhere else still stops loudly.
 - The window's loader is read-only: it skips such a line and never writes.
 
+#### 7.13.1 Sales invoice XML (D2, ADR-0019)
+
+This supersedes ADR-0013's "sales as summary data only". The XML of every sales invoice in the ledger is stored too, so a client row can open it: through the KSeF link now, and in F3's viewer later.
+
+- **Where.**
+  - `sales/YYYY/MM/<ksefNumber>.xml` in the same invoice folder, under the same `identity.json`, with the bytes exactly as KSeF returned them. The year and month come from `issueDate`.
+  - `sales-index.jsonl`, append-only. Keys in order: `ksefNumber`, `invoiceNumber`, `issueDate`, `buyerType`, `buyerId` (omitted when null), `buyerName` (omitted when null), `grossAmount`, `currency`, `permanentStorageDate`, `invoiceHash`, `file`, `savedAt`.
+  - Purchases' `invoices/`, `index.jsonl` and `state.json` are untouched.
+  - Dedupe on read and write by KSeF number (P5). A torn last line is handled as for `index.jsonl` (P13).
+- **What is downloaded.** Every `Subject1` ledger line with no `sales-index.jsonl` entry, oldest `permanentStorageDate` first. This needs **no extra metadata query**: the ledger already lists sales, and the v2 line carries the hash. The bytes are verified against `invoiceHash`.
+  - A mismatch stops the sales step for this run. It logs `sales download stopped: <reason>` and is shown in the Podsumowanie window (`Nie pobrano faktur sprzedaży: <reason>`, orange) and in the health issues as a warning, never only in the log (K4). It is retried next run.
+- **Nothing announced.** No notification, no report entry, no widget or menu row for sales invoices. A sales failure never changes the run's status.
+- **Sharing the downloads budget.**
+  - KSeF allows 64 single-invoice downloads per hour; the app keeps a cap of 60 per rolling hour (`maxDownloadsPerHour`), now counted over `index.jsonl` **and** `sales-index.jsonl`.
+  - The sales step runs last in a run: after the purchase download, the purchase announcement, the ledger and the backfill. It runs only when the purchase download completed.
+  - It downloads only while the rolling-hour count of all downloads (purchases and sales) is below 30 (`salesDownloadCeiling`).
+  - So purchases always have at least 30 downloads in any rolling hour, and the sales step never delays a purchase notification (it comes after it).
+  - A purchase burst of more than 30 in an hour that also had sales downloads is cut at the cap, then continues next hour as today (accepted: far above this owner's volume).
+  - The 4-second spacing between downloads applies.
+  - A quit request stops the sales step at the next invoice (P1).
+- **First backfill.** All sales lines since `since` (the previous year's 1 January), at most 30 per hour and 0 metadata queries. For a sole proprietor with about 10–60 sales a year, that is 1–4 hourly runs.
+- **Opening.** Until F3, a client's invoice row opens `invoiceViewUrl(environment, sellerNip: <owner NIP>, issueDate:, invoiceHash:)` through the allow-list. F3 opens the stored XML.
+
 **Totals.** `Totals` (grosze per currency) and one formatter replace the fused logic of `yearSummary`. The summary line's text is unchanged. Aggregation is by counterparty identifier, never by name.
 
 #### 7.14 The Podsumowanie window (P8, K3)
@@ -464,7 +514,10 @@ Many **Pobierz teraz** presses in the same hour push the rest into the next hour
   - Grouped by `counterpartyType` + `counterpartyId`. Null id or `None` forms one group, `Nabywcy bez identyfikatora`; no counterparty forms `Kontrahent nieznany`.
   - Each row shows the label (the last non-empty name; else `NIP <id>`, `VAT UE <id>` or `Identyfikator <id>`) with the identifier beside it (`· NIP 1111111111`, `· VAT UE …`, P14), the amount (`formatTotals`) and the count (`1 faktura`, `2 faktury`, `5 faktur`).
   - `Brak faktur.` when empty.
-  - **Open decision 2, default no:** client rows are not clickable, because sales XML is never stored (ADR-0013). Plug-in point: `PartyRow` would gain the KSeF numbers of its invoices, and F3's viewer would open them.
+  - Each party row expands (a disclosure) into its invoices of the year, newest first: `DD.MM.YYYY · <invoiceNumber> · <net amount> <CODE>`, plus `Kor` or `Zal` etc. when the type is not `Vat`.
+    - Each invoice opens its KSeF link through the allow-list. For purchases the seller's NIP comes from the line; for sales the owner's NIP from the settings (7.13.1, D2).
+    - Purchase invoices carry the `Pomiń w szacunku` checkbox (7.12.1, D3).
+    - Lines without `invoiceHash` (impossible after the v2 rebuild, but tolerated) have no link.
 
 **7.14.3 Estimates** (above the year section, under the heading `Szacunek podatków`)
 - **Cards:** the current and the previous period, monthly or quarterly. Titles are `Grudzień 2026 (okres trwa)`, `Listopad 2026`, `IV kwartał 2026 (okres trwa)` and so on.
@@ -472,7 +525,8 @@ Many **Pobierz teraz** presses in the same hour push the rest into the next hour
 - **Ryczałt line:** `Ryczałt <r>%: przychód netto <P> × <r>% = <T>`, where P is the PLN net of sales only and T = max(0, P × permille / 1000), rounded half away from zero to grosze. Without a rate: `Ryczałt: ustaw stawkę w Ustawieniach, aby zobaczyć szacunek.`
 - **Notes:**
   - `Pominięte w ryczałcie: <n> <faktura|faktury|faktur> w innych walutach (<sums joined by " + ">)`;
-  - `W tym okresie są faktury zaliczkowe lub rozliczeniowe (<n>) — kwoty mogą być policzone podwójnie.` (`Zal`, `Roz`, `KorZal`, `KorRoz`).
+  - `W tym okresie są faktury zaliczkowe lub rozliczeniowe (<n>) — kwoty mogą być policzone podwójnie.` (`Zal`, `Roz`, `KorZal`, `KorRoz`);
+  - `Pominięte przez Ciebie: <n> <faktura|faktury|faktur> zakupu — VAT naliczony <V> nie jest wliczony.` (7.12.1).
 - **Before coverage:** `Brak danych za ten okres: podsumowanie obejmuje faktury od 1 stycznia <since>.`
 - **Invoice types:** all types count as reported, with their sign. `Zal`/`Roz` are flagged; PEF, FA_RR and `Upr` semantics are **UNCONFIRMED**.
 - **Disclaimer**, pinned:
@@ -493,8 +547,11 @@ Many **Pobierz teraz** presses in the same hour push the rest into the next hour
 | ADR-0016 | PR 0 | The ledger resumes across the year boundary; explicit rebuild start (supersedes ADR-0013's start rule) |
 | ADR-0017 | PR A | Credential validity: reminders keyed by certificate fingerprint in the app folder, the optional `credentialNotice` and `sellerNip` snapshot fields, sanitised snapshot text, the cause named after a failed login |
 | ADR-0018 | PR B | Ledger v2 lines, `formatVersion` in `identity.json`, the rebuild from the previous year, dedupe on read, torn-line truncation (amends ADR-0013's line format and append-only rule) |
+| ADR-0019 | PR B | Sales invoice XML is stored too (`sales/`, `sales-index.jsonl`), never announced, within a sales ceiling of the shared download cap (supersedes ADR-0013's "sales as summary only") |
 
-No ADR for UI.
+ADR-0013's file stays untouched. Only its index row's status names the records that supersede or amend it (orchestrator's instruction).
+
+No ADR for UI or for the exclusion list: a private, optional file affecting only an estimate.
 
 ## 8. Risks
 
@@ -508,7 +565,8 @@ No ADR for UI.
   - the medium widget shows one row while a credential banner and a footer both show.
 - **PR B:**
   - the rebuild costs 17–19 queries in its December run, and shows `w przygotowaniu` for that run;
-  - the estimates are approximations (5.4, 7.14.3).
+  - the estimates are approximations (5.4, 7.14.3);
+  - sales downloads share KSeF's 64-per-hour limit. The ceiling of 30 leaves purchases at least 30 per rolling hour; a larger purchase burst waits an hour, as today.
 - **Builds:** one app build per PR registers a second copy with macOS.
 
 ## 9. Left to the builder
@@ -521,6 +579,7 @@ Private helper names; test order; log wording beyond what is pinned; SwiftUI spa
 1. The first run after installing announces nothing old (`announce mark reset` in the log) and behaves as before.
 2. Quitting during **Pobierz teraz** quits within about 8 seconds. Invoices saved before the quit are announced then, or by the next run.
 3. On 1 January, the first run records invoices stored late on 31 December (the year summary for the old year then matches their records).
+3a. The install with `scripts/build-app.sh --install "<identity>"` (Developer ID, D1) succeeds and asks for the Keychain once; the widget keeps loading. No agent has ever run that branch.
 
 **PR A:**
 4. The menu shows the summary line, the health lines and up to 8 invoices with their NIPs. Clicks open the KSeF pages.
@@ -533,6 +592,8 @@ Private helper names; test order; log wording beyond what is pinned; SwiftUI spa
 9. The upgrade run renames the v1 ledger files and rebuilds 2025–2026 (up to 19 queries). The summary line returns after it.
 10. The month table matches their records, and the top lists name their real counterparties with identifiers.
 11. With their period and rate set, the estimates are plausible for a closed period.
+12. Sales XML appears under `sales/` within a few hourly runs, with no notification or report line for it. Purchase notifications are never late. A client's invoice opens its KSeF page.
+13. Excluding a purchase invoice changes only the estimate card (with its note), and survives a later run.
 
 ## 11. Questions only the owner can answer
 
@@ -540,8 +601,6 @@ Private helper names; test order; log wording beyond what is pinned; SwiftUI spa
 2. Which ryczałt rate or rates apply?
 3. Do they issue invoices after the month of the service?
 4. Do they have foreign-currency sales (left out of ryczałt today)?
-5. From the review's open decisions:
-   - Developer ID install now?
-   - Store sales XML (client rows clickable)?
-   - Exclude single purchase invoices from the estimates?
-   - The 2-minute delivery check for P11.
+5. Run the 2-minute delivery check for P11 (the dead-man notification), when asked.
+
+The review's three open decisions are answered (D, 5.5).
