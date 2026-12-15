@@ -328,11 +328,11 @@ Spec 10 (items 1–3). Size: small. Verified headlessly: one ad-hoc build and it
   - **"Where things live":** `announced.json` (app folder).
   - **New section "After updating to the safety release (before 31 December)":** spec 10, items 1–3.
   - Every behaviour statement you add cites the Core function and test that pin it, in a parenthesis (C process note), e.g. `(run(), RunTests.testInvoicesSavedButNotAnnouncedAreAnnouncedByTheNextRun)`.
-  - **"Build and install" (the owner's decision: Developer ID).**
-    - Present `scripts/build-app.sh --install "<identity>"` as the normal path: the identity's full name or SHA-1 from `security find-identity -v -p codesigning`, passed on the command line and never stored.
-    - The first launch after switching from an ad-hoc build asks once for Keychain access to the key password ("Zawsze pozwalaj"). Later rebuilds signed with the same identity do not ask.
-    - Ad hoc (`scripts/build-app.sh --install`) stays the documented fallback.
-    - Agents never run the Developer ID branch, so it is an owner-verified step. Its order was reviewed when this plan was written: the extension is re-signed with `widget/Extension/Extension.entitlements` before the app, both with `--options runtime`, then `--verify --deep --strict` and the hardened-runtime checks run. No defect was found, so no code change.
+  - **"Build and install"** (spec 5.5, D1 as corrected).
+    - Ad hoc (`scripts/build-app.sh --install`) stays the normal path. Keep the optional identity parameter's description as it is.
+    - Add exactly one sentence after it: "Never sign this personal app with an employer's or a client's signing identity."
+    - Say that the first launch after every ad-hoc rebuild asks once for Keychain access to the key password; allow it.
+    - Do not mention self-signed identities: spec 5.5 records them as UNCONFIRMED.
 - [ ] **Step 2: AGENTS.md.**
   - "State": `announced.json` in the app folder.
   - Rules: the schema rule from Task 2 (if not already there).
@@ -373,4 +373,4 @@ Spec 10 (items 1–3). Size: small. Verified headlessly: one ad-hoc build and it
 | 2 | shapes load, unknown keys, round trips, mutation check | nothing visible changes |
 | 3 | mark, baseline, announcement of unannounced entries, failed runs | the first run announces nothing old (item 1) |
 | 4 | stop at the invoice boundary, quiet stop, ledger stop; the shell compiles | quitting during **Pobierz teraz** takes ≤ 8 s, and saved invoices are announced (item 2) |
-| 5 | docs, one ad-hoc build | the install with `--install "<identity>"` succeeds (the Developer ID branch has never run on an agent), the first launch asks for the Keychain once, the widget still loads |
+| 5 | docs, one ad-hoc build | the ad-hoc install; the first launch asks for the Keychain once; the widget still loads |

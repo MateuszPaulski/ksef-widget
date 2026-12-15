@@ -1,7 +1,7 @@
 # KSeF safety foundation, menu parity, credential validity, month breakdown and tax estimates — design
 
 Date: 2026-12-15 (revised the same day after the architecture review)
-Status: scope chosen by the owner. Direction and sequencing are set by the architecture review's consensus, adopted by the orchestrator (C). The owner answered the review's open decisions (D): all three yes. Technical calls are by the orchestrator (O); details are by the spec author (S).
+Status: scope chosen by the owner. Direction and sequencing are set by the architecture review's consensus, adopted by the orchestrator (C). The owner answered the review's open decisions (D): no Developer ID (corrected), store sales XML, allow estimate exclusions. Technical calls are by the orchestrator (O); details are by the spec author (S).
 
 ## 1. Intent
 
@@ -157,14 +157,23 @@ The ledger supplies the issue date (and the KSeF number's date). Every figure is
 - **K3 (c).** F2 aggregations are on-demand Core queries over the ledger. They are cached until a run finishes and loaded off the main thread. No derived file is written, and nothing derived goes into the widget-readable folder.
 - **K4.** Logs stay readable, and no new log file is added. Every reason that today lives only in the log (setup failures, ledger stops) must also reach a visible place. PR 0 and PR A put new reasons in the report, menu or window, never only in the log.
 - **K5 (not now).** No debug variant.
-- **K6 (c, research).** The model is "credential validity". The owner decides on Developer ID.
+- **K6 (c, research).** The model is "credential validity". Developer ID: the owner has none of their own, so the app stays ad hoc (D1).
 - **K7 (c).** PR 0 first, then the foundation items ride with F1 and F2 as listed in section 1.
 - **Process.** Every PR gets a docs check: statements in README/AGENTS.md about behaviour must cite a Core function with a test, or be removed.
 
 The owner's decisions on the review's open questions (D):
-1. **Developer ID install: yes.** The owner installs with `scripts/build-app.sh --install "<identity>"`. The README presents it as the normal path (PR 0), with ad hoc as the fallback.
-   - No code change is needed. The script's Developer ID branch was reviewed (spec author, 2026-12-15): it re-signs the extension first with its entitlements file, then the app, both with `--options runtime`, then runs `--verify --deep --strict` and the hardened-runtime check. No defect was found.
-   - That branch has never been executed by an agent, so it is an owner-verified step.
+1. **Developer ID install: no** (corrected by the orchestrator). The owner has no Developer ID of their own; the identities on this Mac belong to a client and must never be used for this app.
+   - Ad hoc stays the normal install path (`scripts/build-app.sh --install`). The script's optional identity parameter stays as it is.
+   - The README gains one sentence: never sign a personal app with an employer's or a client's identity.
+   - With ad hoc, the Keychain asks again after every rebuild (TN3127: an ad-hoc DR "is tied to that specific version of the code"). That makes P9 essential: unattended runs never raise or wait on a Keychain prompt, and a held gate shows as "run stuck" (PR A, 7.9, 7.8).
+   - **Optional self-signed identity: UNCONFIRMED, not in the README.** The question was whether a self-signed code-signing certificate, made once by the owner in Keychain Access, would give the app a stable designated requirement, so that "Zawsze pozwalaj" survives rebuilds. Apple's documentation does not settle it:
+     - TN3127 (`developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements`) says only that `codesign` "applies a default designated requirement based on the code signing identity you supply", and shows Apple-issued identities only.
+     - TN3137 (`…/tn3137-on-mac-keychains`) says the file-based keychain "uses access control lists (SecAccess)", without tying them to the DR.
+     - TN3161 (`…/tn3161-inside-code-signing-certificates`) says `codesign` builds a chain to a trusted anchor and can fail with `unable to build chain to self-signed root`.
+     - Library validation under the hardened runtime blocks loading libraries "unless they're either signed by Apple or signed with the same Team ID" (the `com.apple.security.cs.disable-library-validation` page). This app loads no non-system library (`KsefCore` is static, and the widget is a separate process), so it would not apply.
+     - Whether chronod loads a widget extension signed by a non-Apple identity is not documented.
+
+     If the owner wants to try it, the script's existing identity parameter would accept such an identity. Confirming it is an owner experiment, not a plan step.
 2. **Store sales XML too: yes** (PR B, 7.13.1, ADR-0019).
 3. **Exclude single purchase invoices from the tax estimates: yes** (PR B, 7.12.1).
 
@@ -579,7 +588,7 @@ Private helper names; test order; log wording beyond what is pinned; SwiftUI spa
 1. The first run after installing announces nothing old (`announce mark reset` in the log) and behaves as before.
 2. Quitting during **Pobierz teraz** quits within about 8 seconds. Invoices saved before the quit are announced then, or by the next run.
 3. On 1 January, the first run records invoices stored late on 31 December (the year summary for the old year then matches their records).
-3a. The install with `scripts/build-app.sh --install "<identity>"` (Developer ID, D1) succeeds and asks for the Keychain once; the widget keeps loading. No agent has ever run that branch.
+3a. After the ad-hoc install, the first launch asks for the Keychain once, as after every rebuild (D1).
 
 **PR A:**
 4. The menu shows the summary line, the health lines and up to 8 invoices with their NIPs. Clicks open the KSeF pages.

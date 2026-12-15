@@ -39,7 +39,8 @@
 
   Work only in the worktree and on the branch the orchestrator gives you for PR A.
 - **Never launch, quit, kill or signal the app.** Never run `open`, `pkill`, `killall`, `osascript`, `launchctl`, or `scripts/build-app.sh --install`. Never pass a signing identity or `DEVELOPMENT_TEAM`. Never show a real notification.
-  - The script's Developer ID branch (re-sign with an identity) is **owner-verified only**: agents never execute it. Task 9 changes the checks that run after it; keep them valid for a Developer ID signature too.
+  - The owner installs ad hoc and has no signing identity of their own (spec 5.5, D1). The script's optional identity branch stays untouched and is never executed by agents. Task 9's checks run after it too, so keep them valid for any signature (they compare entitlements and flags, not identities).
+  - With ad hoc, the Keychain asks again after every rebuild. Task 6 (no prompt in unattended runs) and the run-stuck issue (Task 5) are therefore essential, not optional.
 - **Building.** The test bundles may be built and run freely. **Build the app exactly once**, in Task 10 Step 5, with `scripts/build-app.sh` and no arguments. Never build `-scheme KsefWidget` or `-scheme SnapshotProbe` elsewhere.
 - **Network.**
   - KSeF: only `https://api-test.ksef.mf.gov.pl/v2`, only from `KsefE2ETests`, never between 16:00 and 18:00 Europe/Warsaw (check `TZ=Europe/Warsaw date`), never DEMO or PROD. This plan runs only `AuthE2ETests`, once (Task 10).
@@ -560,7 +561,7 @@ CI itself runs when the orchestrator opens the PR.
   - an empty `codesign -d --entitlements - --xml` output means "none";
   - fail with `error: <bundle> entitlements differ from <expected or none>`.
 
-  Call it for the app (none) and the extension (`widget/Extension/Extension.entitlements`), after `check_hardened`. It must hold for both the ad-hoc and the Developer ID signature.
+  Call it for the app (none) and the extension (`widget/Extension/Extension.entitlements`), after `check_hardened`. It must hold for any signature: it compares entitlements, not identities.
   - **Negative stand-in check** (no app build): run the function against `/System/Applications/Calculator.app` with the expected file `widget/Extension/Extension.entitlements` → it must print the error and return 1. Do not run Calculator.
 - [ ] **Step 4: Keep the previous bundle.** In `install-app.zsh`, add `keep_previous <installed>`: when `$installed` exists, `ditto -c -k --keepParent "$installed" "${installed:h}/${installed:t:r}-previous.zip"`. `install_app` calls it right before `rm -rf`.
   - **Stand-in:** in a scratch folder, create `Foo.app/Contents/x`, `source scripts/install-app.zsh`, run `keep_previous <scratch>/Foo.app` → `Foo-previous.zip` exists, and `ditto -x -k` into another folder gives an identical tree (`diff -r`). Nothing is opened.
@@ -637,5 +638,5 @@ Spec 10 (items 4–8). Size: small.
 | 5 | health ordering, widget renders | the widget banner and the 0600 snapshot read (item 6) |
 | 6 | shell decisions, password cache, non-interactive read flag | no Keychain prompt in a scheduled run after a rebuild (item 7) |
 | 7–8 | menu model with hostile data, settings renders | the real menu and clicks (item 4) |
-| 9 | version line, entitlements check (both ways), zip stand-in, CI skip check locally | `Wersja …` matches the installed commit; `KSeF-previous.zip`; the Developer ID install still passes the new checks (item 8) |
+| 9 | version line, entitlements check (both ways), zip stand-in, CI skip check locally | `Wersja …` matches the installed commit; `KSeF-previous.zip` (item 8); after the rebuild, a scheduled run raises no Keychain prompt (item 7) |
 | 10 | one ad-hoc build, one TEST login | — |
