@@ -102,7 +102,7 @@ widget/
     Schedule.swift                # T4: StopSignal
   App/AppDelegate.swift AppModel.swift   # T4: applicationShouldTerminate, wiring
   CoreTests/
-    LedgerTests.swift             # T1, T4
+    LedgerTests.swift             # T1 (the ledger's quit stop is tested in RunTests, T4)
     Fixtures/shapes-2026-12.json  # T2 NEW (frozen once written)
     Fixtures/README.md            # T2
     ShapeTests.swift              # T2 NEW
@@ -247,15 +247,16 @@ Spec 7.2, ADR-0014. Size: medium. Verified headlessly: fully, with a fake KSeF a
     5. `testAFailedRunStillAnnouncesWhatWasSavedBefore`: `prepare(saved: [1, 2], markLines: 1)` with `authStatus` 460 → a failed notification whose body ends with `Zapisano wcześniej: 1.`; the report lists `FV/2`; mark 2.
     6. `testAMarkThatCannotBeWrittenIsLoggedAndTheRunCompletes`: `announceMarkURL` = a path under a regular file (`root/file-not-dir/announced.json`) → status complete, and a log line starts with `could not save the announce mark:`.
     7. `testADryRunNeverTouchesTheMark`: `dryRun: true` with `prepare(saved: [1], markLines: 0)` → the mark file is unchanged and there is no notification.
+    8. `testTheMarkStaysWhenNothingCouldBeAnnounced`: `prepare(saved: [1, 2], markLines: 1)`, a regular file named `reports` in the data folder (so the report write fails), and a `notify` that throws → the mark is still 1. The next run with both working announces `FV/2` and writes 2.
 
   Run `CORE_TESTS` → compile failure.
 - [ ] **Step 2: Implement.** In `run()`, only when `announceMarkURL` is set:
   1. **After `Store.open`.** Compute the unannounced entries: `entriesAtOpen[mark.indexLines...]` when the mark exists, is for `dataDir.path` and is ≤ the count. Otherwise none, and log `announce mark reset to <count>`.
   2. **Before the download,** set `saved` to the converted unannounced entries; newly saved invoices append after them.
-  3. **After the existing report-and-notification block,** for any run that opened the store (including failed ones), write `AnnounceMark(dataDir: dataDir.path, indexLines: store.indexCount)`. A failure logs. The dry-run path returns before all of this.
+  3. **After the existing report-and-notification block,** for any run that opened the store (including failed ones), write `AnnounceMark(dataDir: dataDir.path, indexLines: store.indexCount)`. Skip the write when there was something to announce but both the report write and the notification failed: the mark then stays, and the next run retries. A write failure logs. The dry-run path returns before all of this.
 
   Everything else in `run()` stays as it is.
-- [ ] **Step 3: Verify.** All earlier `RunTests` pass unchanged (their rig passes no mark). `GREEN`; `KsefCoreTests` 276.
+- [ ] **Step 3: Verify.** All earlier `RunTests` pass unchanged (their rig passes no mark). `GREEN`; `KsefCoreTests` 277.
 - [ ] **Step 4: Commit** `feat(core): announce every saved invoice at least once`.
 
 ---
@@ -296,14 +297,15 @@ Spec 7.2, ADR-0014. Size: small–medium. Verified headlessly: the stop in Core,
          - the report contains `Status: częściowe — Pobieranie przerwane przy zamykaniu aplikacji.`;
          - `metadataQueries == 1` (no ledger); mark 1.
        - **Then.** Clear the flag and run again → complete, saves 2 and 3, mark 3.
-     - `testAQuitBeforeAnythingWasSavedStaysQuiet`: the flag set from the start, `invoices: [1]` → status partial, saved 0, no notification, no report file, and the snapshot `status` is `partial`.
+     - `testAQuitBeforeAnythingWasSavedStaysQuiet`: the flag set from the start, `invoices: [1]`, and a snapshot written beforehand by a complete run → status partial, saved 0, no notification, no report file, and **the snapshot is byte-identical to before**. A quit-stopped run never writes the snapshot: a fresh `updatedAt` would make the relaunch after a reinstall wait an hour (`RunSchedule.lastRunAt`).
+     - In `testAQuitDuringARunAnnouncesWhatWasSaved`, also assert that the snapshot was not rewritten by the stopped run.
      - `testAQuitStopsTheLedgerBeforeItsNextQuery`: a `notify` closure sets the flag (it runs after the download and before the ledger), `invoices: [1]` → status complete, `metadataQueries == 1`, and the logs contain `ledger stopped: quit`.
 
   Run `CORE_TESTS` → compile failure.
 - [ ] **Step 3: Implement the Core side.**
   - `syncInvoices` checks `deps.stopRequested()` at the top of each not-yet-saved invoice and returns `.partial(quitStopReason)`.
   - `run()` passes `options.stopRequested` to `SyncDeps` and to `updateLedger`.
-  - When the outcome is `.partial(quitStopReason)` and `summary.saved` is empty, `run()` skips the report and notification block.
+  - When the outcome is `.partial(quitStopReason)`, `run()` never writes the snapshot. When `summary.saved` is also empty, it skips the report and notification block too.
   - `updateLedger` logs `ledger stopped: quit` and returns false when the stop is requested before a query.
 - [ ] **Step 4: Implement the shell.**
   - **`AppModel`** owns `let stopSignal = StopSignal()` and passes `stopRequested: { [stopSignal] in stopSignal.isRequested }` and `announceMarkURL: paths.announceMark` in `perform`.

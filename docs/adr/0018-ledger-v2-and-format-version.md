@@ -25,12 +25,13 @@ Design: `docs/superpowers/specs/2026-12-15-ksef-menu-cert-months-taxes-design.md
 
 **Folder format.** `identity.json` gains `formatVersion` (missing means 1; this change makes it 2). A folder with a newer version than the app knows is refused before anything is read.
 
-**Upgrade.** On the first run with a version-1 folder that has ledger files:
+**Upgrade.** On the first run with a version-1 folder that has ledger files, at the ledger step after a complete download (never in a dry run or after a failed login):
 1. `ledger.jsonl` and `ledger-state.json` are renamed to `ledger-v1.jsonl` and `ledger-state-v1.json`, with a numeric suffix if those names exist;
-2. `identity.json` is written with version 2;
-3. the ledger is synced from 1 January of the previous year (ADR-0016's rebuild start).
+2. a new `ledger-state.json` records `since` = the previous year before any query;
+3. `identity.json` is written with version 2;
+4. the ledger is synced.
 
-`ledger-state.json` gains `since`, the first covered year.
+A subject without a usable checkpoint always starts at 1 January of `since` (ADR-0016's explicit start). A rebuild interrupted by a rate limit therefore resumes the previous year in later runs.
 
 **Dedupe on read.** Readers keep the first line per (subject, KSeF number), and per KSeF number in `index.jsonl`, and count the dropped duplicates. There is no lock now; if one is ever needed, it is `flock` on a file in the private app folder.
 

@@ -239,7 +239,7 @@ On-demand Core queries, cached until a run finishes and loaded off the main thre
 (S) **In every non-dry run that opened the store:**
 1. Read the mark. If it is missing, unreadable, for another `dataDir`, or larger than the index, it is a **baseline**: nothing older is announced (no flood after installing this version, or after switching folders), and the log says `announce mark reset to <n>`.
 2. Index entries beyond the mark at the start of the run are **unannounced**. They join the run's saved invoices, ahead of the new ones, for the report section, the notification and the repeated-failure rule. A run that only has unannounced entries notifies `KSeF: N nowe faktury` as usual.
-3. After the report and notification step (whether or not the notification could be shown, since the report holds them), write the mark with the index's current line count. A failed write logs `could not save the announce mark: …` and is retried by the next run, which re-announces at worst.
+3. After the report and notification step, write the mark with the index's current line count, if at least one of the two succeeded. If both the report write and the notification failed, the mark stays and the next run retries. A failed write logs `could not save the announce mark: …` and is retried by the next run, which re-announces at worst.
 
 Announcement is at-least-once: a crash between the report and the mark repeats an announcement, and never loses one.
 
@@ -247,7 +247,7 @@ Announcement is at-least-once: a crash between the report and the mark repeats a
 - `RunOptions` gains `stopRequested: @Sendable () -> Bool`.
 - `syncInvoices` checks it before each invoice download. When true, it ends the download as `.partial("Pobieranie przerwane przy zamykaniu aplikacji.")`; the checkpoint is not advanced past unprocessed invoices.
 - The ledger checks it before each query and stops (log `ledger stopped: quit`).
-- A stopped run with nothing to announce writes neither a report nor a notification; the snapshot shows partial. Otherwise the usual partial announcement applies: `KSeF: pobrano częściowo (N)` with body `Pobieranie przerwane przy zamykaniu aplikacji. Reszta przy następnym uruchomieniu.`
+- A quit-stopped run never writes the snapshot: a fresh `updatedAt` would make the relaunch after a reinstall wait an hour (`RunSchedule.lastRunAt`). With nothing to announce, it also writes neither a report nor a notification. Otherwise the usual partial announcement applies: `KSeF: pobrano częściowo (N)` with body `Pobieranie przerwane przy zamykaniu aplikacji. Reszta przy następnym uruchomieniu.`
 - The app implements `applicationShouldTerminate`:
   - with no run in progress, it terminates now;
   - otherwise it requests the stop, answers `.terminateLater`, and replies `true` when the run's task ends or after **8 seconds**, whichever comes first (the install script waits 10).
@@ -270,12 +270,11 @@ Announcement is at-least-once: a crash between the report and the mark repeats a
 | `settings` | the exact text of `SettingsFile.save` |
 | `identity` | `writeDataFolderMarker` |
 | `state` | `Store.writeCheckpoint` |
-| `indexLine` | one `index.jsonl` line |
 | `ledgerLine` | ADR-0013's example line |
 | `ledgerState` | with both checkpoints, `completeAt` and one `skipped` |
 | `snapshot` | with invoices and a `yearSummary` |
 
-The `Fixtures/README.md` gains a paragraph on it.
+The `index.jsonl` line is not repeated: `formats.json`'s `indexLines` already freezes it. The `Fixtures/README.md` gains a paragraph on it.
 
 ### PR A — menu parity and credential validity (F1)
 
@@ -372,7 +371,10 @@ The credential-expiring line opens **Ustawienia…**. The alert-style and login-
 
 - **Into Core, with tests:** `SettingsState` (missing, broken, ready); `shouldFetch(state:lastRunAt:now:)` (the tick decision); `menuStatus(state:gateRunning:snapshot:)`, returning the status-line state, `canFetch`, `configured` and `statusLineShowsOutcome`. The app only wires them.
 - **Gate start time.** `RunGate` records `startedAt`, which feeds "run stuck".
-- **No unattended Keychain prompt.** Scheduled and wake ticks read the Keychain non-interactively (`kSecUseAuthenticationUI: kSecUseAuthenticationUIFail`). Launch, **Pobierz teraz**, **Zapisz** and **Sprawdź połączenie** may prompt. A refused non-interactive read fails the run as a setup failure with `Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF.` It is reported, notified once a day and shown as failed. Whether the flag suppresses the legacy keychain's access dialog is **UNCONFIRMED** (owner check); the run-stuck issue covers it if it does not.
+- **No unattended Keychain access at all.** Scheduled and wake ticks never call the Keychain. They use the in-memory password cache only, and an empty cache fails the run as a setup failure with `Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF.` That failure is reported, notified once a day and shown as failed.
+  - The cache is filled by launch, **Pobierz teraz**, **Zapisz** and **Sprawdź połączenie**, which may prompt.
+  - A non-interactive Keychain flag was considered and rejected. `kSecUseAuthenticationUIFail` is deprecated, so a warning would fail the build, and its replacement needs LocalAuthentication, which `KsefCore` may not import. Neither is documented to suppress the login keychain's access dialog.
+  - With ad hoc signing (D1) the prompt follows every rebuild, so this matters every time the owner installs.
 - **Password cache.** A `PasswordCache` (Core) with a generation counter: `forget()` increments it, and a read started under an older generation is not cached. This closes the launch-read race.
 - **Notification authorization** in **Zapisz** is requested after the gate is released.
 
@@ -442,12 +444,13 @@ Anyone can invoice this NIP, so a purchase total includes unsolicited claims. Th
 
 **Folder format version.** `identity.json` gains `"formatVersion": 2` (missing means 1). A folder whose version is greater than 2 is refused before anything is read: `Folder faktur zapisała nowsza wersja aplikacji (format N) — zaktualizuj aplikację.`
 
-**Upgrade.** On the first run with a folder at version 1 that has `ledger.jsonl` or `ledger-state.json`:
+**Upgrade.** It runs at the ledger step: only in a non-dry run whose purchase download completed, never after a failed login, and never in **Sprawdź połączenie**. On the first such run with a folder at version 1 that has `ledger.jsonl` or `ledger-state.json`:
 1. rename them to `ledger-v1.jsonl` and `ledger-state-v1.json` (adding `-2`, `-3` … when those names exist);
-2. write `identity.json` with `formatVersion` 2;
-3. sync the ledger from `yearStart(currentYear - 1)` through P4's `rebuildFrom`.
+2. write a new `ledger-state.json` holding only `"since": currentYear - 1`, **before** any query;
+3. write `identity.json` with `formatVersion` 2;
+4. sync.
 
-`ledger-state.json` gains `since` (the first year covered). A new folder gets version 2 at adoption and `since` = the current year.
+**The floor is durable.** For every run, the floor of a subject without a usable checkpoint is `yearStart(since)` (P4's `floorYear`). A rate-limited upgrade run therefore resumes the previous year for both subjects in later runs, including a subject that got no checkpoint. A new folder gets version 2 at adoption and `since` = the current year.
 
 **Cost of the rebuild's first run** (one download query, then windows per side):
 
@@ -482,7 +485,8 @@ This supersedes ADR-0013's "sales as summary data only". The XML of every sales 
 - **Nothing announced.** No notification, no report entry, no widget or menu row for sales invoices. A sales failure never changes the run's status.
 - **Sharing the downloads budget.**
   - KSeF allows 64 single-invoice downloads per hour; the app keeps a cap of 60 per rolling hour (`maxDownloadsPerHour`), now counted over `index.jsonl` **and** `sales-index.jsonl`.
-  - The sales step runs last in a run: after the purchase download, the purchase announcement, the ledger and the backfill. It runs only when the purchase download completed.
+  - The sales step runs last in a run: after the purchase download, the purchase announcement and the ledger. It runs only when the purchase download completed.
+  - Each ledger line's KSeF number and issue date are checked against `ksefNumberPattern` and `issueDatePattern` before they become a file path or a download URL; a line that fails is skipped and logged.
   - It downloads only while the rolling-hour count of all downloads (purchases and sales) is below 30 (`salesDownloadCeiling`).
   - So purchases always have at least 30 downloads in any rolling hour, and the sales step never delays a purchase notification (it comes after it).
   - A purchase burst of more than 30 in an hour that also had sales downloads is cut at the cap, then continues next hour as today (accepted: far above this owner's volume).
@@ -569,7 +573,7 @@ No ADR for UI or for the exclusion list: a private, optional file affecting only
 - **PR A:**
   - expiry wording depends on the clock and on `notAfter` parsing;
   - KSeF's own answer is UNCONFIRMED;
-  - the non-interactive Keychain flag is UNCONFIRMED for legacy ACL dialogs;
+  - after every ad-hoc rebuild, scheduled runs fail with the Keychain message until the owner opens the app or presses **Pobierz teraz** (by design);
   - a 0600 snapshot read by the sandboxed widget is UNCONFIRMED;
   - the medium widget shows one row while a credential banner and a footer both show.
 - **PR B:**

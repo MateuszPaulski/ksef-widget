@@ -16,7 +16,7 @@
 - **Display text (P14).** `Shared/DisplayText.swift` is compiled into `KsefCore`, the app, the extension and the tests, so one function makes every sink safe. It is applied where the snapshot is written.
 - **Snapshot contract (P6).** The snapshot gains optional `sellerNip` and `credentialNotice`, and its writer and decoder are cross-tested.
 - **Health (P10).** A pure health model in `Shared/` orders the issues that the widget, the menu and the icon render. The menu model (also `Shared/`) reuses `WidgetModel` (K2).
-- **Core.** Credential validity, the reminder, the tick decision, the menu status, the password cache and the non-interactive Keychain read live in `KsefCore`, test-first (P7, P9).
+- **Core.** Credential validity, the reminder, the tick decision, the menu status, the password cache and the "unattended runs never read the Keychain" rule live in `KsefCore`, test-first (P7, P9).
 - **Build identity and CI (P15, P7).** Build scripts and CI close the change, with one app build.
 
 **Tech Stack:** Swift 6 (language mode 6.0), Xcode `xcodebuild`, XcodeGen, XCTest, Foundation, Security, CryptoKit, AppKit, SwiftUI, WidgetKit, UserNotifications, ServiceManagement; zsh; GitHub Actions; macOS 14.0 on Apple Silicon.
@@ -78,7 +78,7 @@
 1. **The installed widget and a snapshot from the new writer.** It decodes, and a snapshot from the installed writer still decodes in the new widget. Tests: Task 3 (`ContractTests`).
 2. **A hostile seller** (bidi override, controls, Markdown, 300 characters) is safe in the snapshot, the widget row and the menu title, and the NIP stays visible beside it. Tests: Task 3 (`testDisplayTextRules`, `testWritesTheCredentialNoticeAndSellerNipLast`) and Task 7 (`testHostileSellerCannotReorderOrBreakTheTitle`).
 3. **A reminder that was posted is never repeated across restarts; a failed one is retried.** Test: Task 2.
-4. **A scheduled run after a rebuild** never raises a Keychain prompt, and its failure is visible. Tests: Task 6 (`testUnattendedRunsReadTheKeychainWithoutAPrompt`, `testAnInteractionRefusalHasThePinnedMessage`). The real dialog is an owner check.
+4. **A scheduled run after a rebuild** never touches the Keychain, so it never raises or waits on a prompt, and its failure is visible. Tests: Task 6 (`testUnattendedRunsNeverReadTheKeychain`). The real behaviour after an ad-hoc reinstall is an owner check.
 5. **A run held for more than 15 minutes** shows in the menu and turns the icon to a warning, even with no event: the icon is re-checked on a timer. Tests: Task 5 (`testRunStuck`), Task 7 (wiring compiled).
 
 ---
@@ -104,13 +104,13 @@ widget/
     Run.swift                         # T4: expired-credential reason, notice
     Shell.swift                       # T6 NEW: SettingsState, shouldFetch, menuStatus, PasswordCache, keychainReadError, versionLine
     Schedule.swift                    # T6: RunGate.startedAt
-    Secrets.swift                     # T6: readKeyPassword(interactive:)
+    (Secrets.swift unchanged)
     StatusLine.swift                  # T6: uses menuStatus
   App/
     AppModel.swift AppDelegate.swift StatusMenu.swift    # T6, T7
     SettingsView.swift SettingsWindow.swift              # T6 (auth outside gate), T8
   CoreTests/ CertificateTests, CredentialValidityTests (NEW), DisplayTextTests (NEW), ContractTests (NEW),
-             WidgetSnapshotTests, RunTests, ShellTests (NEW), Support/FakeSecretStore.swift, Support/TestCredentials.swift
+             WidgetSnapshotTests, RunTests, ShellTests (NEW), Support/TestCredentials.swift
   Tests/ HealthTests (NEW), MenuModelTests (NEW), WidgetModelTests, SnapshotTests, RenderTests, Fixtures
   AppTests/SettingsRenderTests.swift
 scripts/build-app.sh install-app.zsh  # T9
@@ -399,9 +399,9 @@ Spec 7.8. Size: medium. Verified headlessly: model rules and PNG renders.
 
 ### Task 6: Shell decisions in Core; the gate and the Keychain (P7, P9)
 
-Spec 7.9. Size: medium. Verified headlessly: fully in Core with `FakeSecretStore`. The real Keychain dialog is an owner check.
+Spec 7.9. Size: medium. Verified headlessly: fully in Core, with a counting read closure. The real behaviour after an ad-hoc reinstall is an owner check.
 
-**Files:** Create `widget/Core/Shell.swift`, `widget/CoreTests/ShellTests.swift`. Modify `widget/Core/Schedule.swift`, `widget/Core/Secrets.swift`, `widget/Core/StatusLine.swift`, `widget/CoreTests/Support/FakeSecretStore.swift`, `widget/App/AppModel.swift`, `widget/App/AppDelegate.swift`, `widget/App/SettingsWindow.swift`.
+**Files:** Create `widget/Core/Shell.swift`, `widget/CoreTests/ShellTests.swift`. Modify `widget/Core/Schedule.swift`, `widget/Core/StatusLine.swift`, `widget/App/AppModel.swift`, `widget/App/AppDelegate.swift`, `widget/App/SettingsWindow.swift`.
 
 **Interfaces:**
 - Produces:
@@ -413,11 +413,11 @@ Spec 7.9. Size: medium. Verified headlessly: fully in Core with `FakeSecretStore
   public struct MenuStatus: Equatable { public let line: String; public let canFetch: Bool; public let configured: Bool; public let showsOutcome: Bool }
   public func menuStatus(state: SettingsState, gateRunning: Bool, snapshot: SnapshotStatus?) -> MenuStatus
   // RunGate gains `public private(set) var startedAt: Date?` (set with isRunning, cleared after)
-  public protocol SecretStore { func readKeyPassword(interactive: Bool) throws -> String; func saveKeyPassword(_:) throws }
-  // KeychainSecretStore: interactive false adds kSecUseAuthenticationUI: kSecUseAuthenticationUIFail;
-  // errSecInteractionNotAllowed → KsefError(keychainNeedsConfirmation)
-  let keychainNeedsConfirmation = "Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF."
-  func keychainReadError(_ status: OSStatus) -> KsefError
+  // SecretStore and KeychainSecretStore are unchanged: no non-interactive flag (spec 7.9 says why).
+  public let keychainNeedsConfirmation = "Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF."
+  /// Attended triggers return the cached password or read the store (which may prompt); unattended ones never read:
+  /// they return the cached password or throw KsefError(keychainNeedsConfirmation).
+  @MainActor public func keyPasswordForRun(trigger: String, cache: PasswordCache, read: () throws -> String) throws -> String
   @MainActor public final class PasswordCache {
       public init(); public private(set) var generation: Int
       public func value() -> String?
@@ -443,14 +443,13 @@ Spec 7.9. Size: medium. Verified headlessly: fully in Core with `FakeSecretStore
 
   4. `testTheGateRecordsItsStart`: inside `runIfIdle`, `startedAt` is set; after it, nil.
   5. `testPasswordCacheIgnoresAReadStartedBeforeAForget`: read generation 0 → `forget()` → `store("old", readAt: 0)` → `value() == nil`; `store("new", readAt: 1)` → `"new"`.
-  6. `testUnattendedRunsReadTheKeychainWithoutAPrompt`: `FakeSecretStore` records its `interactive` arguments. `isAttended` gives `schedule` false, `wake` false, `manual` true, `verified` true, `launch` true.
-  7. `testAnInteractionRefusalHasThePinnedMessage`: `keychainReadError(errSecInteractionNotAllowed).message == keychainNeedsConfirmation`; `keychainReadError(errSecItemNotFound)` keeps today's missing-password message.
+  6. `testUnattendedRunsNeverReadTheKeychain`: `isAttended` gives `schedule` false, `wake` false, `manual` true, `verified` true, `launch` true. With an empty cache, `keyPasswordForRun(trigger: "schedule", …)` and `"wake"` throw `keychainNeedsConfirmation`, and the `read` closure (a counter) is called **0** times. With a cached password, they return it without reading. `"manual"` with an empty cache reads once and caches.
+  7. `testAReadStartedBeforeAForgetIsNotCached`: an attended read whose generation was taken before a `forget()` returns its value but leaves the cache empty.
   8. `testAppPathsAndStatusLineUnchanged`: every existing `StatusLineTests` passes, with `menuStatusLine` now built from `menuStatus`.
   9. `testVersionLine`: `["CFBundleShortVersionString": "1.0", "KSeFBuild": "a1b2c3d-dirty"]` → `Wersja 1.0 (a1b2c3d-dirty)`; nil → `Wersja 1.0 (dev)`. `public func versionLine(_ info: [String: Any]?) -> String` lives in `Shell.swift`.
-- [ ] **Step 2: Implement** Core as in Interfaces. Update `FakeSecretStore` and the `KeychainAdapterTests` call sites (compiled, not run).
+- [ ] **Step 2: Implement** Core as in Interfaces. `Secrets.swift` is not changed.
 - [ ] **Step 3: Wire the shell.**
-  - `AppModel` uses `PasswordCache`. `password(interactive:)` reads with the generation taken before the read.
-  - `fetch(trigger:)` passes `interactive: isAttended(trigger:)`. A refusal goes through `reportSetupFailure` with the pinned message.
+  - `AppModel` uses `PasswordCache`. `fetch(trigger:)` gets its password through `keyPasswordForRun(trigger:cache:read:)`; the read is the existing detached Keychain read, with the generation taken before it. The thrown message goes through `reportSetupFailure`.
   - `prepareConfiguredLaunch` stores its read with the generation taken before it.
   - `AppDelegate.tick` uses `shouldFetch`; `menuContent` uses `menuStatus`.
   - `SettingsWindow.performSave` calls `Notifier.requestAuthorizationIfNeeded()` after `gate.runIfIdle` has returned.
@@ -636,7 +635,7 @@ Spec 10 (items 4–8). Size: small.
 |---|---|---|
 | 1–4 | parsing, copy, reminder memory, sanitised snapshot, contract, run wording | the real certificate's date; the 30-day notification when due (item 5) |
 | 5 | health ordering, widget renders | the widget banner and the 0600 snapshot read (item 6) |
-| 6 | shell decisions, password cache, non-interactive read flag | no Keychain prompt in a scheduled run after a rebuild (item 7) |
+| 6 | shell decisions, password cache, no Keychain read in unattended runs | no Keychain prompt in a scheduled run after a rebuild (item 7) |
 | 7–8 | menu model with hostile data, settings renders | the real menu and clicks (item 4) |
 | 9 | version line, entitlements check (both ways), zip stand-in, CI skip check locally | `Wersja …` matches the installed commit; `KSeF-previous.zip` (item 8); after the rebuild, a scheduled run raises no Keychain prompt (item 7) |
 | 10 | one ad-hoc build, one TEST login | — |

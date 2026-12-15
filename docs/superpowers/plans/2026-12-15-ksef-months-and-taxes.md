@@ -219,12 +219,14 @@ Spec 7.13 (Folder format, Upgrade), ADR-0018. Size: medium. Verified headlessly:
   func checkDataFolder(_ dataDir: URL, settings: Settings) throws -> Int?   // the folder's version, nil without a marker
   // throws "Folder faktur zapisała nowsza wersja aplikacji (format N) — zaktualizuj aplikację." when N > currentFormatVersion
   func writeDataFolderMarker(_ dataDir: URL, settings: Settings) throws    // writes formatVersion 2
-  /// Renames ledger files to ledger-v1.jsonl / ledger-state-v1.json (suffix -2, -3 … when taken) and writes version 2.
-  func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, log: @Sendable (String) -> Void) throws -> Bool   // true when it renamed anything
+  /// Renames ledger files to ledger-v1.jsonl / ledger-state-v1.json (suffix -2, -3 … when taken), writes a new
+  /// ledger-state.json holding only {"since": since}, then writes identity version 2. Before any query.
+  func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, since: Int, log: @Sendable (String) -> Void) throws -> Bool   // true when it renamed anything
   // Ledger state gains `since: Int?` (decodeIfPresent), written after completeAt
   ```
-  - **In `run()`:** after the identity check, when the version is 1 and ledger files exist, `upgradeLedgerFolder` runs; that run's `updateLedger` uses `rebuildFrom: currentYear - 1` and writes `since`. A version-1 folder without ledger files just gets version 2.
-  - **`since`:** a new ledger without it writes the current year. The rebuild writes the previous year.
+  - **In `run()`, at the ledger step** (only when the purchase download was `.complete`, so never in a dry run and never after a failed login): when the folder's version is 1 and ledger files exist, call `upgradeLedgerFolder(…, since: currentYear - 1)`, then `updateLedger`. A version-1 folder without ledger files just gets version 2 at that step.
+  - **The floor is durable.** `updateLedger` always passes `floorYear: ledger.since ?? currentYear` to `syncLedger` (PR 0's parameter). So a subject that got no checkpoint in a rate-limited upgrade run still starts at `yearStart(since)` in later runs. PR 0's `rebuildFrom` parameter becomes unused: remove it.
+  - **`since`:** a new ledger without it writes the current year with its first state write.
   - Callers of today's `checkDataFolder` Bool adapt (`!= nil`).
 
 - [ ] **Step 1: Write the failing tests.**
@@ -243,11 +245,14 @@ Spec 7.13 (Folder format, Upgrade), ADR-0018. Size: medium. Verified headlessly:
        - status complete; the footer reads `2026 netto · wydatki 100,00 PLN · przychody 700,00 PLN`.
      - **Run 2:** +3 queries, nothing renamed.
   3. `RunTests.testABackupNameInUseGetsASuffix`: an existing `ledger-v1.jsonl` → the new backup is `ledger-v1-2.jsonl` (and `ledger-state-v1-2.json`).
-  4. `RunTests.testARateLimitedRebuildShowsPreparation`: 429 on the 3rd `Subject2` window → status complete, footer `2026 · podsumowanie w przygotowaniu`; the next run continues from the checkpoints.
+  4. `RunTests.testARateLimitedRebuildResumesThePreviousYearForBothSubjects`: 429 on the 3rd `Subject2` window of the upgrade run →
+     - run 1: status complete, footer `2026 · podsumowanie w przygotowaniu`, and `ledger-state.json` already has `"since":2025` but no `Subject1` key;
+     - run 2, without the limit: the first `Subject1` metadata request's `dateRange.from` is `2025-01-01T00:00:00+01:00` (read from the fake's recorded request bodies), and `Subject2` continues from its checkpoint.
+  4a. `RunTests.testNoUpgradeAfterAFailedLoginOrInADryRun`: a v1 folder with auth 460 → the ledger files keep their names and `identity.json` its bytes; the same folder with `dryRun: true` → likewise.
   5. `LedgerTests.testARollbackBuildReadsTheV2Ledger`: decode each v2 line with a local copy of the v1 `LedgerEntry` shape (the eight v1 keys only) → no error, the same amounts.
   6. `RunTests.testANewFolderStartsAtVersionTwoWithoutRebuild`: an empty folder → `formatVersion` 2 at adoption, `since` = 2026, and `metadataQueries == 9` (unchanged first-run cost).
 - [ ] **Step 2: Implement.**
-- [ ] **Step 3: Verify.** `RunTests.testTheLedgerCostsOneQueryPerSubjectWhenIdle` is unchanged (9, then +3). `GREEN`; `KsefCoreTests` +8 (332).
+- [ ] **Step 3: Verify.** `RunTests.testTheLedgerCostsOneQueryPerSubjectWhenIdle` is unchanged (9, then +3). `GREEN`; `KsefCoreTests` +9 (333).
 - [ ] **Step 4: Commit** `feat(core): folder format version 2; rebuild the ledger from the previous year on upgrade`.
 
 ---
@@ -287,7 +292,7 @@ Spec 7.12. Size: small–medium. Verified headlessly: the contract, parsing and 
   - `Stawka ryczałtu (%)`: a text field, 80 pt wide, with the caption `Do szacunku w oknie Podsumowanie. Przy kilku stawkach wpisz główną — wynik będzie przybliżony.`
 
   `makeForm` reads both; `save()` passes both.
-- [ ] **Step 3: Verify and render.** `GREEN`; `KsefCoreTests` +5 (337), `KsefAppTests` +1 (11). Open the PNG.
+- [ ] **Step 3: Verify and render.** `GREEN`; `KsefCoreTests` +5 (338), `KsefAppTests` +1 (11). Open the PNG.
 - [ ] **Step 4: Commit** `feat: VAT period and ryczałt rate settings`.
 
 ---
@@ -389,7 +394,7 @@ Spec 7.14.1, 7.14.2, 7.13 (Totals). Size: large. Verified headlessly: fully.
     - sort by PLN descending, then label;
     - drop all-zero groups;
     - keep the top 5.
-- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +10 (347).
+- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +10 (348).
 - [ ] **Step 4: Commit** `feat(core): summary content with typed totals, month table and counterparties with their invoices`.
 
 ---
@@ -403,7 +408,7 @@ Spec 7.12.1, 7.14.3. Size: medium. Verified headlessly: fully.
 **Interfaces:**
 - Produces:
   ```swift
-  /// nil set + note when unreadable; empty when missing.
+  /// Empty set when missing; empty set with unreadable == true when the file cannot be read.
   func readEstimateExclusions(_ url: URL) -> (excluded: Set<String>, unreadable: Bool)
   /// Validates the KSeF-number pattern; writes {"excluded":[sorted]} compact, writePrivately (0600).
   public func setEstimateExclusion(_ ksefNumber: String, excluded: Bool, url: URL) throws
@@ -414,7 +419,7 @@ Spec 7.12.1, 7.14.3. Size: medium. Verified headlessly: fully.
   - `loadSummary` fills `estimates` (current period, then previous; empty while pending or unavailable) and marks `InvoiceRow.excluded`.
   - A month with an excluded purchase gets `inputVat` + `*`, and the year's `captionNote` is `* zawiera faktury pominięte w szacunku.`
   - An unreadable list adds the notice `("Nie można odczytać listy pominiętych faktur — szacunek liczy wszystkie.", .warning)`.
-  - `setEstimateExclusion` only accepts KSeF numbers present as `Subject2` lines; the UI offers it only there. A number that fails the pattern throws `Nieprawidłowy numer KSeF`.
+  - `setEstimateExclusion` validates only the KSeF-number pattern (a failing number throws `Nieprawidłowy numer KSeF`); restricting it to purchases is the UI's job, since only purchase invoice rows carry the toggle.
 
 - [ ] **Step 1: Write the failing tests** (monthly, permille 120, `NOW` 2026-12-15T10:00:00Z):
   1. `testMonthlyCards`. Entries:
@@ -463,7 +468,7 @@ Spec 7.12.1, 7.14.3. Size: medium. Verified headlessly: fully.
   - **Ryczałt:** P = PLN net of sales; `T = max(0, (P * permille + 500) / 1000)` for P > 0.
   - **Quarter titles:** Roman numerals.
   - **Coverage:** the coverage card applies when the period starts before `since`.
-- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +12 (359).
+- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +13 (361).
 - [ ] **Step 4: Commit** `feat(core): VAT and ryczałt estimates with the owner's exclusions`.
 
 ---
@@ -506,6 +511,7 @@ Spec 7.13.1, ADR-0019. Size: medium–large. Verified headlessly: fully, with th
   2. `testTheCeilingCountsBothIndexes`: 25 purchases saved in the last hour + 10 candidates → 5 downloads, then stop, `problem == nil`.
   3. `testAHashMismatchStopsAndIsReported`: problem `Skrót pobranej faktury <n> nie zgadza się z metadanymi KSeF`; the file is not written; the next call retries.
   4. `testAQuitStopsTheSalesStep`.
+  4a. `testALedgerLineWithAnUnsafeNumberOrDateIsSkipped`: `Subject1` lines with `ksefNumber` `../../x` and with `issueDate` `2026/../..` (written directly into `ledger.jsonl`) → no download request for them, no file outside `sales/`, one log line each (`sales skipped <quoted number>: …`), and the valid line beside them is still downloaded. Both values are checked against `ksefNumberPattern` and `issueDatePattern` before any path or URL is built.
   5. `RunTests.testSalesComeAfterThePurchaseAnnouncementAndOnlyAfterACompleteDownload`:
      - in the fake's request order, every `/invoices/ksef/<sale>` comes after the last purchase download and after `notify` was called (record the request count inside `notify`);
      - with a partial purchase download, no sales request at all.
@@ -513,7 +519,7 @@ Spec 7.13.1, ADR-0019. Size: medium–large. Verified headlessly: fully, with th
   7. `RunTests.testTheHourlyCapCountsSales`: 50 sales `savedAt` within the hour + 20 listed purchases → purchases stop at 10 with `Limit 60 pobrań na godzinę.`
   8. `HealthTests.testSalesProblemIsAWarning`: ordered after `credentialExpiring`.
 - [ ] **Step 2: Implement.**
-- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +7 (366), `KsefWidgetTests` +1 (68).
+- [ ] **Step 3: Verify.** `GREEN`; `KsefCoreTests` +8 (369), `KsefWidgetTests` +1 (68).
 - [ ] **Step 4: Commit** `feat(core): store sales invoice XML within a ceiling of the hourly download cap`.
 
 ---
@@ -633,7 +639,7 @@ Spec 10 (items 9–13), 11. Size: small.
   - `git status --short` → the two docs.
   - `git grep -n <your login name>` → nothing.
   - The import check prints the four modules.
-  - `GREEN`: `KsefCoreTests` 366, `KsefWidgetTests` 68, `KsefAppTests` 17.
+  - `GREEN`: `KsefCoreTests` 369, `KsefWidgetTests` 68, `KsefAppTests` 17.
 - [ ] **Step 4: Build the app, once.** Run `scripts/build-app.sh` and read the whole output. Expect:
   - no warnings;
   - the hardened-runtime and entitlements checks passing;
@@ -647,7 +653,7 @@ Spec 10 (items 9–13), 11. Size: small.
 
 ## Done when
 
-- `KsefCoreTests` 366, `KsefWidgetTests` 68 and `KsefAppTests` 17 pass offline. `KsefE2ETests` compiles. `FetchE2ETests` and the probe passed once on TEST, or a template's rejection was reported.
+- `KsefCoreTests` 369, `KsefWidgetTests` 68 and `KsefAppTests` 17 pass offline. `KsefE2ETests` compiles. `FetchE2ETests` and the probe passed once on TEST, or a template's rejection was reported.
 - The settings PNG and the six summary PNGs were looked at.
 - No frozen fixture changed.
 - The app was built once, not installed or launched. The `pluginkit` check prints `0`. `git status` is clean.
