@@ -846,6 +846,33 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(mark(r), AnnounceMark(dataDir: r.dataDir.path, indexLines: 3))
     }
 
+    func testTheBaselineMarkIsWrittenBeforeTheDownloadSoACrashStillAnnouncesWhatWasSaved() async throws {
+        let url = markURL()
+        let atDownload = Locked<Data?>(nil)
+        let r = rig(
+            invoices: [fakeInvoice(4)],
+            downloadStatus: { _ in
+                atDownload.value = try? Data(contentsOf: url)
+                return nil
+            },
+            announceMarkURL: url
+        )
+        try prepare(r, saved: [1, 2, 3], markLines: nil)
+
+        _ = await KsefCore.run(r.options)
+
+        let markAtDownload = try XCTUnwrap(atDownload.value)
+        XCTAssertEqual(try JSONDecoder().decode(AnnounceMark.self, from: markAtDownload), AnnounceMark(dataDir: r.dataDir.path, indexLines: 3))
+        XCTAssertEqual(r.notifications.value.count, 1)
+
+        // The process dies before the end-of-run mark write: the mark is what the download left behind.
+        try markAtDownload.write(to: url)
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.map(\.message), ["Sprzedawca 4: 400,50 PLN", "Sprzedawca 4: 400,50 PLN"])
+        XCTAssertEqual(mark(r)?.indexLines, 4)
+    }
+
     func testAMarkForAnotherFolderOrBeyondTheIndexIsABaseline() async throws {
         let elsewhere = rig(announceMarkURL: markURL())
         try prepare(elsewhere, saved: [1, 2], markLines: 0, markDir: "/elsewhere")

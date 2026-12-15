@@ -62,8 +62,12 @@ public func run(_ options: RunOptions) async -> RunSummary {
         let store = try Store.open(dataDir: dataDir, now: now)
         openedStore = store
         if !options.dryRun, let markURL = options.announceMarkURL {
-            let unannounced = unannouncedEntries(store.entriesAtOpen, mark: readAnnounceMark(markURL), dataDir: dataDir, log: log)
-            saved = unannounced.map { InvoiceMetadata($0) }
+            if let unannounced = unannouncedEntries(store.entriesAtOpen, mark: readAnnounceMark(markURL), dataDir: dataDir, log: log) {
+                saved = unannounced.map { InvoiceMetadata($0) }
+            } else {
+                // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
+                saveAnnounceMark(indexLines: store.entriesAtOpen.count, dataDir: dataDir, to: markURL, log: log)
+            }
         }
         let http = KsefHTTP(apiBase: settings.environment.apiBase, transport: options.transport, sleep: options.sleep)
         let accessToken = try await authenticate(
@@ -141,11 +145,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
         nothingAnnounced = !summary.saved.isEmpty && !reported && !notified
     }
     if let markURL = options.announceMarkURL, let openedStore, !nothingAnnounced {
-        do {
-            try writeAnnounceMark(AnnounceMark(dataDir: dataDir.path, indexLines: openedStore.indexCount), to: markURL)
-        } catch {
-            log("could not save the announce mark: \(errorMessage(error))")
-        }
+        saveAnnounceMark(indexLines: openedStore.indexCount, dataDir: dataDir, to: markURL, log: log)
     }
 
     // After the announcement: the ledger can take minutes when rate-limited, and a quit in that window must not
@@ -188,6 +188,14 @@ public func reportSetupFailure(
     writeSnapshotLogging(
         buildSnapshot(status: .failed, reason: message, failureKey: message, invoices: [], now: now), to: snapshotURL, log: log
     )
+}
+
+private func saveAnnounceMark(indexLines: Int, dataDir: URL, to url: URL, log: @Sendable (String) -> Void) {
+    do {
+        try writeAnnounceMark(AnnounceMark(dataDir: dataDir.path, indexLines: indexLines), to: url)
+    } catch {
+        log("could not save the announce mark: \(errorMessage(error))")
+    }
 }
 
 private func isRepeatedFailure(_ failureKey: String?, snapshotURL: URL, now: Date) -> Bool {

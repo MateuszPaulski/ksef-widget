@@ -21,14 +21,15 @@ func writeAnnounceMark(_ mark: AnnounceMark, to url: URL) throws {
     try writePrivately(Data(json.utf8), to: url)
 }
 
-/// The entries saved but never announced. A mark that is missing, for another folder or beyond the index is a baseline:
-/// nothing older is announced, so installing this version or switching folders does not flood the owner.
+/// The entries saved but never announced; nil when the mark is a baseline. A mark that is missing, for another folder
+/// or beyond the index is a baseline: nothing older is announced, so installing this version or switching folders does
+/// not flood the owner.
 func unannouncedEntries(
     _ entries: [IndexEntry], mark: AnnounceMark?, dataDir: URL, log: @Sendable (String) -> Void
-) -> [IndexEntry] {
+) -> [IndexEntry]? {
     guard let mark, mark.dataDir == dataDir.path, mark.indexLines <= entries.count else {
         log("announce mark reset to \(entries.count)")
-        return []
+        return nil
     }
     return Array(entries[mark.indexLines...])
 }
