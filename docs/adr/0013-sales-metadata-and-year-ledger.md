@@ -1,7 +1,7 @@
 # ADR-0013 — The app also syncs sales-invoice metadata into a year ledger in the invoice folder
 
 Date: 2026-11-27
-Status: accepted
+Status: accepted; start rule and append-only amended by ADR-0015
 
 ## Context
 
