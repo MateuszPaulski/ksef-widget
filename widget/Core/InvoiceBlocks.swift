@@ -1,0 +1,81 @@
+import Foundation
+
+public enum InvoiceSectionPart: Hashable, Sendable { case head(Int), tail(Int) }
+
+/// One unit of the invoice that is never split: the screen and the PDF both lay the document out as this sequence.
+public enum InvoiceBlock: Hashable, Sendable {
+    case notices, title, section(InvoiceSectionPart), linesHeader(orders: Bool), line(Int), orderLine(Int),
+         vat, total, issuerCaption, issuerField(Int)
+}
+
+public func invoiceBlocks(_ document: InvoiceDocument) -> [InvoiceBlock] {
+    var blocks: [InvoiceBlock] = []
+    if !document.notices.isEmpty { blocks.append(.notices) }
+    blocks.append(.title)
+    blocks += document.head.indices.map { .section(.head($0)) }
+    if !document.lines.isEmpty { blocks += [.linesHeader(orders: false)] + document.lines.indices.map { .line($0) } }
+    if !document.orderLines.isEmpty { blocks += [.linesHeader(orders: true)] + document.orderLines.indices.map { .orderLine($0) } }
+    if !document.vatRows.isEmpty { blocks.append(.vat) }
+    if !document.total.isEmpty { blocks.append(.total) }
+    for (index, section) in document.tail.enumerated() {
+        if section.style == .issuer {
+            blocks += [.issuerCaption] + section.fields.indices.map { .issuerField($0) }
+        } else {
+            blocks.append(.section(.tail(index)))
+        }
+    }
+    return blocks
+}
+
+public struct PageBreaks: Equatable, Sendable {
+    public let pages: [Range<Int>]
+    public let repeatsHeader: [Bool]
+}
+
+/// Greedy; never splits a block. `headers` maps a header block's index to the indices of the line blocks it heads: a page that
+/// starts inside that range repeats the header, and a header never ends a page. Nil when a block, plus the header repeated
+/// above it, is taller than a page.
+public func paginate(heights: [Double], pageHeight: Double, headers: [Int: ClosedRange<Int>]) -> PageBreaks? {
+    var pages: [Range<Int>] = []
+    var repeats: [Bool] = []
+    var start = 0
+    var used = 0.0
+
+    func open(at index: Int) {
+        start = index
+        let header = headers.first { $0.key < index && $0.value.contains(index) }?.key
+        used = header.map { heights[$0] } ?? 0
+        repeats.append(header != nil)
+    }
+
+    guard !heights.isEmpty else { return PageBreaks(pages: [], repeatsHeader: []) }
+    open(at: 0)
+    for index in heights.indices {
+        let next = headers[index] != nil && index + 1 < heights.count ? heights[index + 1] : 0
+        let needed = heights[index] + next
+        if used + needed > pageHeight, index > start {
+            pages.append(start..<index)
+            open(at: index)
+        }
+        if used + needed > pageHeight { return nil }
+        used += heights[index]
+    }
+    pages.append(start..<heights.count)
+    return PageBreaks(pages: pages, repeatsHeader: repeats)
+}
+
+/// `Faktura <date> <number>.pdf`: at most 83 characters, inside the 100 the spec allows.
+public func pdfFileName(issueDate: String, invoiceNumber: String, ksefNumber: String) -> String {
+    var number = ""
+    for character in displayText(invoiceNumber, limit: 60) {
+        let kept = character.isLetter || character.unicodeScalars.allSatisfy { $0.properties.numericType == .decimal }
+            || " -_.,()".contains(character)
+        let mapped: Character = kept ? character : "-"
+        if (mapped == "-" || mapped == " "), number.last == mapped { continue }
+        number.append(mapped)
+    }
+    number = number.trimmingCharacters(in: CharacterSet(charactersIn: ".- "))
+    if number.isEmpty { number = ksefNumber }
+    let date = issueDate.wholeMatch(of: issueDatePattern) != nil ? issueDate + " " : ""
+    return "Faktura \(date)\(number).pdf"
+}

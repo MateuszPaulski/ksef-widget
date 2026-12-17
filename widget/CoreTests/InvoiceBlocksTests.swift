@@ -1,0 +1,79 @@
+import XCTest
+@testable import KsefCore
+
+final class InvoiceBlocksTests: XCTestCase {
+    private func document(_ name: String, _ edits: [(String, String)] = []) throws -> InvoiceDocument {
+        var text = String(decoding: try invoiceFixture(name), as: UTF8.self)
+        for (old, new) in edits {
+            XCTAssertTrue(text.contains(old), old)
+            text = text.replacingOccurrences(of: old, with: new)
+        }
+        let facts = InvoiceFacts(
+            ksefNumber: "1234567890-20261210-ABCDEF012345-01", issueDate: "2026-12-10", invoiceNumber: "FV/2026/12/0001",
+            permanentStorageDate: "2026-12-10T09:15:00.1234567+00:00", viewUrl: nil, fileURL: URL(fileURLWithPath: "/tmp/x.xml")
+        )
+        return try invoiceDocument(xml: Data(text.utf8), facts: facts).get()
+    }
+
+    func testBlocksFollowTheDocumentOrder() throws {
+        XCTAssertEqual(invoiceBlocks(try document("fa3-full")), [
+            .title, .section(.head(0)), .section(.head(1)), .section(.head(2)), .section(.head(3)), .section(.head(4)), .section(.head(5)),
+            .linesHeader(orders: false), .line(0), .line(1), .line(2), .line(3), .line(4), .line(5), .vat, .total,
+            .section(.tail(0)), .section(.tail(1)), .section(.tail(2)), .issuerCaption,
+            .issuerField(0), .issuerField(1), .issuerField(2), .issuerField(3), .issuerField(4), .issuerField(5),
+            .section(.tail(4)), .section(.tail(5)),
+        ])
+    }
+
+    func testBlocksOfTheAdvanceFixture() throws {
+        XCTAssertEqual(invoiceBlocks(try document("fa3-zal")), [
+            .title, .section(.head(0)), .section(.head(1)), .section(.head(2)), .section(.head(3)),
+            .linesHeader(orders: true), .orderLine(0), .orderLine(1), .vat, .total, .section(.tail(0)), .section(.tail(1)),
+        ])
+        let noticed = try document("fa3-minimal", [("</Fa>", "<NowyElement>1</NowyElement></Fa>")])
+        XCTAssertFalse(noticed.notices.isEmpty)
+        XCTAssertEqual(invoiceBlocks(noticed).prefix(2), [.notices, .title])
+    }
+
+    func testPaginate() {
+        func pages(_ heights: [Double], _ headers: [Int: ClosedRange<Int>] = [:]) -> PageBreaks? {
+            paginate(heights: heights, pageHeight: 700, headers: headers)
+        }
+        XCTAssertEqual(pages([100, 50, 300, 300, 300], [1: 2...4]), PageBreaks(pages: [0..<3, 3..<5], repeatsHeader: [false, true]))
+        XCTAssertEqual(pages([350, 350]), PageBreaks(pages: [0..<2], repeatsHeader: [false]))
+        XCTAssertEqual(pages([]), PageBreaks(pages: [], repeatsHeader: []))
+        XCTAssertNil(pages([800]))
+        XCTAssertEqual(pages([600, 50, 100], [1: 2...2]), PageBreaks(pages: [0..<1, 1..<3], repeatsHeader: [false, false]))
+        XCTAssertNil(pages([50, 680, 680], [0: 1...2]))
+        XCTAssertEqual(
+            pages([10, 50, 345, 345, 650], [1: 2...4]),
+            PageBreaks(pages: [0..<3, 3..<4, 4..<5], repeatsHeader: [false, true, true])
+        )
+    }
+
+    func testTenThousandLinesPaginate() throws {
+        let heights: [Double] = [30, 20] + Array(repeating: 14, count: 10_000)
+        let breaks = try XCTUnwrap(paginate(heights: heights, pageHeight: 747.89, headers: [1: 2...10_001]))
+        XCTAssertEqual(breaks.pages.count, 197)
+        XCTAssertEqual(breaks.pages[0], 0..<51)
+        XCTAssertEqual(breaks.pages.dropFirst().dropLast().map(\.count), Array(repeating: 51, count: 195))
+        XCTAssertEqual(breaks.pages.last?.count, 6)
+        XCTAssertEqual(breaks.repeatsHeader, [false] + Array(repeating: true, count: 196))
+    }
+
+    func testPdfFileName() {
+        let n = "1234567890-20261210-ABCDEF012345-01"
+        func name(_ number: String, date: String = "2026-12-10") -> String {
+            pdfFileName(issueDate: date, invoiceNumber: number, ksefNumber: n)
+        }
+        XCTAssertEqual(name("FV/2026/12/0001"), "Faktura 2026-12-10 FV-2026-12-0001.pdf")
+        XCTAssertEqual(name("A:B\\C.."), "Faktura 2026-12-10 A-B-C.pdf")
+        XCTAssertEqual(name("FV\u{202E}1"), "Faktura 2026-12-10 FV1.pdf")
+        XCTAssertEqual(name(""), "Faktura 2026-12-10 \(n).pdf")
+        XCTAssertEqual(name("///"), "Faktura 2026-12-10 \(n).pdf")
+        XCTAssertEqual(name(String(repeating: "a", count: 200)), "Faktura 2026-12-10 " + String(repeating: "a", count: 59) + ".pdf")
+        XCTAssertEqual(name("Faktura nr 1 / 2026"), "Faktura 2026-12-10 Faktura nr 1 - 2026.pdf")
+        XCTAssertEqual(name("ąę/1"), "Faktura 2026-12-10 ąę-1.pdf")
+        XCTAssertEqual(name("FV/1", date: "2026/12/10"), "Faktura FV-1.pdf")
+    }
+}
