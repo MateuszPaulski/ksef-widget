@@ -11,9 +11,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, Sendable {
 
     @MainActor private static var onOpenInvoices: (([InvoiceRef]) -> Void)?
 
+    /// Set at every launch, configured or not: it touches no notification-centre API, and a click after a first setup needs it.
+    @MainActor static func setOpenInvoicesHandler(_ handler: @escaping ([InvoiceRef]) -> Void) {
+        onOpenInvoices = handler
+    }
+
     /// Called once at launch, before the app finishes launching, so a click that starts the app is delivered.
-    @MainActor static func installDelegate(onOpenInvoices: @escaping ([InvoiceRef]) -> Void) {
-        self.onOpenInvoices = onOpenInvoices
+    @MainActor static func installDelegate() {
         UNUserNotificationCenter.current().delegate = shared
     }
 

@@ -233,3 +233,27 @@ public func invoiceRef(forViewUrl url: URL, settings: Settings) -> InvoiceRef? {
     }
     return match.map { InvoiceRef(side: .purchase, ksefNumber: $0.ksefNumber, knownViewUrl: url) }
 }
+
+/// A notification click can arrive before the window presenter exists (a click that launches the app): the last one is kept
+/// and handed out by `ready()`; a click is dropped only when a later one replaces it.
+public struct PendingInvoiceRefs: Sendable {
+    private var pending: [InvoiceRef]?
+    private var isReady = false
+
+    public init() {}
+
+    /// The refs to show now, or nil when they were kept for `ready()`.
+    public mutating func receive(_ refs: [InvoiceRef]) -> [InvoiceRef]? {
+        guard isReady else {
+            pending = refs
+            return nil
+        }
+        return refs
+    }
+
+    public mutating func ready() -> [InvoiceRef]? {
+        isReady = true
+        defer { pending = nil }
+        return pending
+    }
+}

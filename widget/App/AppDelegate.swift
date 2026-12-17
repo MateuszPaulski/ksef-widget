@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var statusMenu: StatusMenu?
     private var windows: WindowPresenter?
+    private var pendingClicks = PendingInvoiceRefs()
     private var scheduler: NSBackgroundActivityScheduler?
     private var iconTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
@@ -15,8 +16,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // An unconfigured launch never reaches the notification centre.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        Notifier.setOpenInvoicesHandler { [weak self] refs in self?.openFromNotification(refs) }
         guard model.settingsState.isConfigured else { return }
-        Notifier.installDelegate { [weak self] refs in self?.windows?.showInvoice(refs, at: 0) }
+        Notifier.installDelegate()
+    }
+
+    private func openFromNotification(_ refs: [InvoiceRef]) {
+        guard let shown = pendingClicks.receive(refs) else {
+            logger.notice("notification click before the window exists: kept")
+            return
+        }
+        windows?.showInvoice(shown, at: 0)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -44,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         )
         self.windows = windows
+        if let kept = pendingClicks.ready() { windows.showInvoice(kept, at: 0) }
         statusMenu = StatusMenu(
             content: { [unowned self] in menuContent() },
             builder: MenuItemBuilder(
