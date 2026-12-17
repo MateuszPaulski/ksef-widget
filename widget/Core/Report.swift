@@ -24,7 +24,7 @@ public struct RunSummary: Sendable {
     public internal(set) var salesProblem: String? = nil
     /// KSeF numbers of the sales invoices skipped in this run; the caller passes them back as `salesFailedBefore`.
     public internal(set) var salesSkipped: [String] = []
-    /// Why the year summary step stopped on an error; a rate limit and a quit are not problems.
+    /// Why the year summary step stopped on an error; a rate limit, a quit and an access token about to expire are not problems.
     public internal(set) var ledgerProblem: String? = nil
     /// The year summary step brought both sides up to date in this run.
     public internal(set) var ledgerCompleted = false
