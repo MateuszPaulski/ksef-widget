@@ -45,4 +45,11 @@ This amends ADR-0013's line format and its append-only rule (the one-time rename
 
 **Rollback.** A rollback to the installed build reads the v2 lines and ignores `formatVersion`. It rewrites `ledger-state.json` without `since`, so the previous year is hidden until the next rebuild.
 
+**Amendment (2026-12-17, from a rollback probe and the reviews).** No rebuild followed such a rollback on its own: the returning build pinned `since` to the current year and kept the old-shape lines the installed build had appended. The rebuild rule is therefore wider than the upgrade above. The ledger files are moved aside (`ledger-state.json` first, then `ledger.jsonl`) and rebuilt from the previous year when ledger files exist and any of these holds:
+- the identity is version 1;
+- there is no `identity.json`;
+- the identity is version 2 and `ledger-state.json` has no `since`, which only a build without `since` writes.
+
+A later backup gets the next free suffix (`ledger-v1-2.jsonl`). The cost is that of the upgrade. A refusal of a newer folder still appends the run's failure section to that folder's report, as every refused folder does.
+
 **Counterparty shapes.** They are stored verbatim, so a different shape on PROD needs no migration.

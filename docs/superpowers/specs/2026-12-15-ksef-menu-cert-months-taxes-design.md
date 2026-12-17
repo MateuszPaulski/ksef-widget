@@ -576,6 +576,22 @@ ADR-0013's file stays untouched. Only its index row's status names the records t
 
 No ADR for UI or for the exclusion list: a private, optional file affecting only an estimate.
 
+### 7.15 Amendments from the PR B reviews (2026-12-17)
+
+These win over the text above where they differ.
+
+- **Announce mark.** It counts complete raw lines of `index.jsonl`, duplicates included, a cut torn tail excluded.
+- **Rebuild rule.** As amended in ADR-0018: also a folder without `identity.json` but with ledger files, and a version-2 folder whose `ledger-state.json` lost `since`. An interrupted upgrade (version 1, no ledger files, a `ledger-v1*` backup) still starts from the previous year. `ledger-state.json` is moved aside before `ledger.jsonl`.
+- **Appends** start on their own line when the file does not end with a newline.
+- **Run order.** Purchases, announcement, ledger, snapshot (the widget is reloaded right then), sales XML.
+- **Sales XML.** The skip rule, the quiet stop on a rate limit and the cap of 30 with an unreadable sales index are in ADR-0019's amendment. Download counts ignore index lines dated in the future.
+- **Top lists.** After the five largest parties one more row, `Pozostali dostawcy` or `Pozostali klienci`, holds every other invoice of the year, so each purchase can be left out of the estimate. No party is dropped for a zero total. Ties end with the party's identifier.
+- **Party labels.** A name with nothing visible falls back to the identifier label, which is then shown once.
+- **Invoice rows.** The amount is its own column. A row links to KSeF only when its issue date and hash have the expected shape. A currency that is not three capital letters is shown through `displayText`.
+- **Sums.** An overflowing sum makes the summary unavailable (`Uszkodzony plik ledger.jsonl`), never a crash.
+- **Exclusions.** A failed write shows `Nie udało się zapisać zmiany „Pomiń w szacunku”: <reason>` in the window.
+- **Accepted limits.** The invoice folder is trusted against other local software (symlinks inside it are followed). A `since` edited by hand costs metadata queries. The sales problem is not persisted.
+
 ## 8. Risks
 
 - **P1:** the at-least-once rule can repeat an announcement after a crash at the exact wrong moment. The 8-second quit bound can cut a long rate-limit wait; the mark covers it.
