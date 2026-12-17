@@ -58,9 +58,10 @@ public func menuStatus(state: SettingsState, gateRunning: Bool, snapshot: Snapsh
 
 public let keychainNeedsConfirmation = "Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF."
 
-/// Scheduled and wake runs are unattended: nobody is at the Mac to answer a Keychain prompt.
+/// Scheduled and wake runs are unattended: nobody is at the Mac to answer a Keychain prompt. So is the launch run, which
+/// follows the launch read: when the owner declined it, asking again would be a second prompt.
 public func isAttended(trigger: String) -> Bool {
-    ["manual", "verified", "launch"].contains(trigger)
+    ["manual", "verified"].contains(trigger)
 }
 
 /// The key password lives in memory only while the app runs. `generation` changes on `forget()`, so a read that
@@ -96,6 +97,21 @@ public func keyPasswordForRun(
     let password = try await read()
     cache.store(password, readAt: generation)
     return password
+}
+
+/// After a save that included credentials. The Keychain is the source of truth: a saved password is the typed one, and
+/// after a failed save the item may be unchanged, so it is read again (the owner is at the settings window). A failed
+/// read leaves the cache empty.
+@MainActor
+public func refreshPasswordCache(
+    _ cache: PasswordCache, saved: Bool, typed: String, read: @Sendable () async throws -> String
+) async {
+    cache.forget()
+    if saved {
+        cache.store(typed, readAt: cache.generation)
+    } else {
+        _ = try? await keyPasswordForRun(trigger: "manual", cache: cache, read: read)
+    }
 }
 
 public func versionLine(_ info: [String: Any]?) -> String {

@@ -162,10 +162,7 @@ final class SettingsWindowController {
             var message = SettingsMessage.busy
             _ = await app.gate.runIfIdle {
                 message = await performSave(draft, model: model)
-                if includesCredentials {
-                    app.forgetPassword()
-                    if !message.isError { app.cache(password: draft.password) }
-                }
+                if includesCredentials { await app.refreshPasswordCache(saved: !message.isError, typed: draft.password) }
             }
             if !message.isError { await refreshNotificationAuthorization(model) }
             model.form.message = message

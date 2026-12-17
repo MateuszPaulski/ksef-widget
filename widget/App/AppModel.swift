@@ -46,13 +46,8 @@ final class AppModel {
         )
     }
 
-    /// After a credential change the Keychain, not memory, is the source of truth.
-    func forgetPassword() {
-        passwords.forget()
-    }
-
-    func cache(password: String) {
-        passwords.store(password, readAt: passwords.generation)
+    func refreshPasswordCache(saved: Bool, typed: String) async {
+        await KsefCore.refreshPasswordCache(passwords, saved: saved, typed: typed, read: Self.readKeychain)
     }
 
     // SecItemCopyMatching blocks, and may wait for the owner at a Keychain prompt.

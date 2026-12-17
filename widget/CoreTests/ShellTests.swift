@@ -116,8 +116,9 @@ final class ShellTests: XCTestCase {
 
     @MainActor
     func testUnattendedRunsNeverReadTheKeychain() async {
-        for trigger in ["manual", "verified", "launch"] { XCTAssertTrue(isAttended(trigger: trigger), trigger) }
-        for trigger in ["schedule", "wake"] { XCTAssertFalse(isAttended(trigger: trigger), trigger) }
+        for trigger in ["manual", "verified"] { XCTAssertTrue(isAttended(trigger: trigger), trigger) }
+        // The launch read has already run (and may have been declined) when the launch tick fires: asking again would be a second prompt.
+        for trigger in ["launch", "schedule", "wake"] { XCTAssertFalse(isAttended(trigger: trigger), trigger) }
 
         let reads = Locked(0)
         let read: @Sendable () async throws -> String = {
@@ -125,7 +126,7 @@ final class ShellTests: XCTestCase {
             return "secret"
         }
         let cache = PasswordCache()
-        for trigger in ["schedule", "wake"] {
+        for trigger in ["launch", "schedule", "wake"] {
             do {
                 _ = try await keyPasswordForRun(trigger: trigger, cache: cache, read: read)
                 XCTFail("\(trigger) must not read the Keychain")
@@ -147,6 +148,46 @@ final class ShellTests: XCTestCase {
             XCTAssertEqual(cached, "secret", trigger)
         }
         XCTAssertEqual(reads.value, 1)
+    }
+
+    @MainActor
+    func testAFailedSaveRefillsTheCacheFromTheKeychain() async {
+        let reads = Locked(0)
+        let cache = PasswordCache()
+        cache.store("stale", readAt: cache.generation)
+
+        await refreshPasswordCache(cache, saved: false, typed: "typed") {
+            reads.update { $0 += 1 }
+            return "from the keychain"
+        }
+
+        XCTAssertEqual(cache.value(), "from the keychain")
+        XCTAssertEqual(reads.value, 1)
+    }
+
+    @MainActor
+    func testAFailedSaveWithAFailingKeychainLeavesTheCacheEmpty() async {
+        let cache = PasswordCache()
+        cache.store("stale", readAt: cache.generation)
+
+        await refreshPasswordCache(cache, saved: false, typed: "typed") { throw KsefError("declined") }
+
+        XCTAssertNil(cache.value())
+    }
+
+    @MainActor
+    func testASuccessfulSaveCachesTheTypedPasswordWithoutReading() async {
+        let reads = Locked(0)
+        let cache = PasswordCache()
+        cache.store("old", readAt: cache.generation)
+
+        await refreshPasswordCache(cache, saved: true, typed: "typed") {
+            reads.update { $0 += 1 }
+            return "from the keychain"
+        }
+
+        XCTAssertEqual(cache.value(), "typed")
+        XCTAssertEqual(reads.value, 0)
     }
 
     @MainActor
