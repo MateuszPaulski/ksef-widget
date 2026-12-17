@@ -153,12 +153,13 @@ struct SettingsView: View {
             }
             Divider()
             HStack(spacing: 10) {
-                Button("Zapisz", action: actions.save)
-                    .keyboardShortcut(.defaultAction)
                 Button("Sprawdź połączenie", action: actions.check)
                     .disabled(!form.hasStoredCredentials)
                 Button("Wyślij testowe powiadomienie", action: actions.testNotification)
                 if busy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Zapisz", action: actions.save)
+                    .keyboardShortcut(.defaultAction)
             }
             .disabled(busy)
             if let message = form.message {
