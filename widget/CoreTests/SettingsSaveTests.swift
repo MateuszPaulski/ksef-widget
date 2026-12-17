@@ -25,13 +25,14 @@ final class SettingsSaveTests: XCTestCase {
 
     private func draft(
         nip: String = "5265877635", environment: KsefEnvironment = .prod, startDate: String = "2026-02-01",
-        withFiles: Bool = true, password: String? = nil, using credentials: TestCredentialFiles? = nil
+        withFiles: Bool = true, password: String? = nil, using credentials: TestCredentialFiles? = nil,
+        vatPeriod: VatPeriod = .monthly, ryczaltRate: String = ""
     ) -> SettingsDraft {
         let credentials = credentials ?? files!
         return SettingsDraft(
             nip: nip, environment: environment, startDate: startDate, dataDir: dataDir,
             certificate: withFiles ? credentials.certificateURL : nil, key: withFiles ? credentials.keyURL : nil,
-            password: password ?? (withFiles ? credentials.password : "")
+            password: password ?? (withFiles ? credentials.password : ""), vatPeriod: vatPeriod, ryczaltRate: ryczaltRate
         )
     }
 
@@ -67,7 +68,9 @@ final class SettingsSaveTests: XCTestCase {
 
         let saved = try save(draft(), secrets: secrets)
 
-        XCTAssertEqual(saved, Settings(nip: "5265877635", environment: .prod, startDate: "2026-02-01", dataDir: dataDir, verified: false))
+        XCTAssertEqual(
+            saved, Settings(nip: "5265877635", environment: .prod, startDate: "2026-02-01", dataDir: dataDir, verified: false, vatPeriod: .monthly)
+        )
         XCTAssertEqual(try SettingsFile.load(paths.settings), saved)
         XCTAssertEqual(secrets.saved, [files.password])
         XCTAssertTrue(exists(paths.certificate) && exists(paths.key))
@@ -188,6 +191,24 @@ final class SettingsSaveTests: XCTestCase {
         XCTAssertEqual(saved, expected)
         XCTAssertTrue(saved.verified)
         XCTAssertEqual(try SettingsFile.load(paths.settings), expected)
+    }
+
+    func testCarriesTheEstimateSettingsAndKeepsVerified() throws {
+        let secrets = FakeSecretStore()
+        var verified = try save(draft(), secrets: secrets)
+        verified.verified = true
+        try SettingsFile.save(verified, to: paths.settings)
+
+        let saved = try save(draft(withFiles: false, vatPeriod: .quarterly, ryczaltRate: "8,5"), previous: verified, secrets: secrets)
+
+        XCTAssertTrue(saved.verified)
+        XCTAssertEqual(saved.vatPeriod, .quarterly)
+        XCTAssertEqual(saved.ryczaltRatePermille, 85)
+        XCTAssertEqual(try SettingsFile.load(paths.settings), saved)
+
+        let before = try Data(contentsOf: paths.settings)
+        XCTAssertNotNil(message { _ = try save(draft(withFiles: false, ryczaltRate: "abc"), previous: saved, secrets: secrets) })
+        XCTAssertEqual(try Data(contentsOf: paths.settings), before)
     }
 
     func testChangingNipEnvironmentOrCredentialsResetsVerified() throws {

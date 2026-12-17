@@ -97,7 +97,8 @@ final class SettingsWindowController {
         return SettingsForm(
             nip: settings?.nip ?? "", environment: settings?.environment ?? .prod,
             startDate: startDate(fromText: settings?.startDate ?? defaultStartDateText(now: Date())) ?? Date(),
-            dataDir: settings?.dataDir ?? app.paths.defaultDataDir.path, certificateName: nil, keyName: nil, password: "",
+            dataDir: settings?.dataDir ?? app.paths.defaultDataDir.path, vatPeriod: settings?.vatPeriod ?? .monthly,
+            ryczaltRate: settings?.ryczaltRatePermille.map(ryczaltRateText) ?? "", certificateName: nil, keyName: nil, password: "",
             hasStoredCredentials: storedCredentialsExist(), startAtLogin: loginStatus == .enabled,
             loginNeedsApproval: loginStatus == .requiresApproval,
             notificationsAllowed: settings == nil ? nil : app.notificationsAllowed, credentialLine: credentialLine(of: app.paths.certificate),
@@ -154,7 +155,8 @@ final class SettingsWindowController {
         let form = model.form
         let draft = SettingsDraft(
             nip: form.nip.trimmingCharacters(in: .whitespaces), environment: form.environment, startDate: startDateText(form.startDate),
-            dataDir: form.dataDir, certificate: certificate, key: key, password: form.password
+            dataDir: form.dataDir, certificate: certificate, key: key, password: form.password,
+            vatPeriod: form.vatPeriod, ryczaltRate: form.ryczaltRate
         )
         let includesCredentials = draft.includesCredentials
         model.busy = true

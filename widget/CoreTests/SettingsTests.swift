@@ -8,9 +8,9 @@ final class SettingsTests: XCTestCase {
 
     private func settings(
         nip: String = "5265877635", environment: KsefEnvironment = .prod, startDate: String = "2026-02-01",
-        dataDir: String = "/tmp/x", verified: Bool = true
+        dataDir: String = "/tmp/x", verified: Bool = true, vatPeriod: VatPeriod? = nil
     ) -> Settings {
-        Settings(nip: nip, environment: environment, startDate: startDate, dataDir: dataDir, verified: verified)
+        Settings(nip: nip, environment: environment, startDate: startDate, dataDir: dataDir, verified: verified, vatPeriod: vatPeriod)
     }
 
     private func validationMessage(_ settings: Settings) -> String? {
@@ -97,6 +97,66 @@ final class SettingsTests: XCTestCase {
         XCTAssertThrowsError(try SettingsFile.load(file)) {
             XCTAssertEqual(errorMessage($0), "Uszkodzony plik ustawień: \(nipMessage)")
         }
+    }
+
+    private let rateMessage = "Stawka ryczałtu: wpisz liczbę od 0,1 do 100, np. 12 lub 8,5."
+
+    func testTheFrozenSettingsShapeLoadsWithoutTheNewKeys() throws {
+        let file = try temporaryDirectory().appendingPathComponent("settings.json")
+        try ShapesFixture.load().settings.write(to: file, atomically: true, encoding: .utf8)
+
+        let loaded = try XCTUnwrap(SettingsFile.load(file))
+
+        XCTAssertNil(loaded.vatPeriod)
+        XCTAssertNil(loaded.ryczaltRatePermille)
+        XCTAssertTrue(loaded.verified)
+    }
+
+    func testSavesTheEstimateKeysOnlyWhenSet() throws {
+        let file = try temporaryDirectory().appendingPathComponent("settings.json")
+
+        try SettingsFile.save(settings(), to: file)
+        let plain = try text(file)
+        XCTAssertFalse(plain.contains("vatPeriod") || plain.contains("ryczaltRatePermille"))
+
+        var estimating = settings()
+        estimating.vatPeriod = .quarterly
+        estimating.ryczaltRatePermille = 85
+        try SettingsFile.save(estimating, to: file)
+
+        XCTAssertTrue(try text(file).hasSuffix("\"verified\": true,\n  \"vatPeriod\": \"quarterly\",\n  \"ryczaltRatePermille\": 85\n}\n"))
+        XCTAssertEqual(try SettingsFile.load(file), estimating)
+        let monthly = settings(vatPeriod: .monthly)
+        try SettingsFile.save(monthly, to: file)
+        XCTAssertTrue(try text(file).hasSuffix("\"verified\": true,\n  \"vatPeriod\": \"monthly\"\n}\n"))
+        XCTAssertEqual(try SettingsFile.load(file), monthly)
+    }
+
+    func testRejectsAnInvalidEstimateSetting() throws {
+        let file = try temporaryDirectory().appendingPathComponent("settings.json")
+        let valid = #"{"nip":"5265877635","environment":"prod","startDate":"2026-02-01","dataDir":"/tmp/x","verified":true"#
+        for (extra, ending) in [(#","ryczaltRatePermille":0"#, rateMessage), (#","ryczaltRatePermille":1001"#, rateMessage), (#","vatPeriod":"yearly""#, nil)] {
+            try (valid + extra + "}").write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertThrowsError(try SettingsFile.load(file), extra) {
+                let message = errorMessage($0)
+                XCTAssertTrue(message.hasPrefix("Uszkodzony plik ustawień"), message)
+                if let ending { XCTAssertTrue(message.hasSuffix(ending), message) }
+            }
+        }
+        try (valid + #","ryczaltRatePermille":1000,"vatPeriod":"quarterly","futureKey":1}"#).write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try SettingsFile.load(file)?.ryczaltRatePermille, 1000)
+    }
+
+    func testParsesTheRateField() throws {
+        for blank in ["", "  "] { XCTAssertNil(try ryczaltRatePermille(fromText: blank), blank) }
+        let accepted: [(String, Int)] = [
+            ("12", 120), ("8,5", 85), ("8.5", 85), ("12 %", 120), ("12%", 120), (" 0,1 ", 1), ("100", 1000), ("100,0", 1000),
+        ]
+        for (text, permille) in accepted { XCTAssertEqual(try ryczaltRatePermille(fromText: text), permille, text) }
+        for text in ["0", "100,1", "8,55", "abc", "-5", "１２", "12,", "%", ",5", "1,2,3"] {
+            XCTAssertThrowsError(try ryczaltRatePermille(fromText: text), text) { XCTAssertEqual(errorMessage($0), rateMessage) }
+        }
+        XCTAssertEqual([120, 85, 1].map(ryczaltRateText), ["12", "8,5", "0,1"])
     }
 
     func testMissingFileIsNil() throws {
