@@ -39,7 +39,7 @@ A KSeF certificate has no permission scope (ADR-0002): whoever holds the key fil
 scripts/build-app.sh --install
 ```
 
-This always builds `KSeF.app` clean, ad hoc (no Apple account needed), verifies the signature and checks that the app and its widget extension have the hardened runtime and no `get-task-allow` entitlement (it stops otherwise), copies it to `~/Applications`, unregisters the build copy so only one copy is known to macOS, and opens it; it also removes `~/Applications/KsefWidget.app`, the earlier widget-only copy that shares the bundle identifier. Without `--install` it only builds, verifies and prints the signature's designated requirement (`cdhash` means ad hoc). The build copy stays in `widget/build/Build/Products/Release/KSeF.app`.
+This always builds `KSeF.app` clean, ad hoc (no Apple account needed), verifies the signature and checks that the app and its widget extension have the hardened runtime and no `get-task-allow` entitlement, and that their entitlements are exactly the expected ones (none on the app, the content of `widget/Extension/Extension.entitlements` on the extension, compared as normalised plists, so the check holds for any signature; it stops otherwise), keeps the installed copy as `~/Applications/KSeF-previous.zip` (`keep_previous()` in `scripts/install-app.zsh`, right before the old copy is removed), copies the new one to `~/Applications`, unregisters the build copy so only one copy is known to macOS, and opens it; it also removes `~/Applications/KsefWidget.app`, the earlier widget-only copy that shares the bundle identifier. Without `--install` it only builds, verifies and prints the signature's designated requirement (`cdhash` means ad hoc). The build copy stays in `widget/build/Build/Products/Release/KSeF.app`.
 
 With a Developer ID certificate the script can re-sign the app, so macOS recognises it across rebuilds:
 
@@ -50,6 +50,18 @@ scripts/build-app.sh --install "<signing identity: full name or SHA-1>"
 The identity is never stored anywhere; `security find-identity -v -p codesigning` lists the ones on the Mac. Never sign this personal app with an employer's or a client's signing identity. What changes (ADR-0012): ad hoc, after every rebuild expect one Keychain prompt for the key password (type the login password, choose **Always Allow**) and one Documents-folder prompt at the next launch; with a Developer ID signature macOS keeps both answers. Everything works either way.
 
 The first launch after every ad-hoc rebuild asks once for Keychain access to the key password; allow it.
+
+The menu's last disabled line and the settings window's footer show `Wersja 1.0 (<build>)` (`versionLine()`, `ShellTests.testVersionLine`). `<build>` is `git describe --always --dirty` of the checkout the build came from (`-dirty` means uncommitted changes) and `dev` for a build that did not come from `scripts/build-app.sh`. The script passes it as `KSEF_BUILD`, which `widget/App/Info.plist` stores under the key `KSeFBuild`; it also passes the commit count as the build number (`CFBundleVersion`), which must stay numeric, so the string cannot go there. The stamp and the entitlements check are exercised only by the script's own build (and a stand-in run of the check), not by a unit test.
+
+Going back to the previous version: quit KSeF, then
+
+```sh
+rm -rf ~/Applications/KSeF.app
+ditto -x -k ~/Applications/KSeF-previous.zip ~/Applications
+open ~/Applications/KSeF.app
+```
+
+The zip holds only the copy that was installed before the latest `--install`, so installing twice replaces it with the first install's result. The restored copy keeps its own ad-hoc signature, so expect the Keychain prompt once more.
 
 ## Set up
 
@@ -77,16 +89,33 @@ Then:
 
 Where things live (the widget can read only the snapshot, the last item):
 
-- `~/Library/Application Support/local.ksef-daily-fetch.KsefWidget/`, folder mode 0700: `settings.json`, `announced.json` (the announce mark: `{"dataDir", "indexLines"}`, how many entries of that folder's `index.jsonl` have been announced; see Running), `ksef-auth.crt` and `ksef-auth.key` (still encrypted), mode 0600.
+- `~/Library/Application Support/local.ksef-daily-fetch.KsefWidget/`, folder mode 0700: `settings.json`, `announced.json` (the announce mark: `{"dataDir", "indexLines"}`, how many entries of that folder's `index.jsonl` have been announced; see Running), `credential-reminder.json` (`{"fingerprint", "threshold"}`: the last expiry reminder that was shown, see Credential expiry), `ksef-auth.crt` and `ksef-auth.key` (still encrypted), mode 0600.
 - Login Keychain: one item, service `local.ksef-daily-fetch.KsefWidget`, account `key-password`, label `KSeF — hasło klucza prywatnego`.
 - The invoice folder: `state.json` (checkpoint), `index.jsonl` (one line per saved invoice, also the dedup set), `invoices/YYYY/MM/<ksefNumber>.xml` and `reports/YYYY-MM-DD.md`, plus the year summary's two files: `ledger.jsonl` (append-only, one line per purchase or sales invoice of the year with its KSeF number, side, issue date, type, currency and net, gross and VAT amounts) and `ledger-state.json` (the checkpoint of each side, the time of the last complete refresh and the `skipped` invoices, see Desktop widget). The app adds `identity.json` (`{"nip", "environment"}`): a folder belongs to one NIP and environment, and a run or a check against another is refused with `Folder faktur zawiera dane innego podatnika lub środowiska`; a folder without the file (new, or written by an earlier version) is adopted.
-- `~/Library/Application Support/ksef-daily-fetch/widget.json`: the widget snapshot, rewritten by every run except one stopped by a quit during the download (a quit during the year summary of an otherwise completed run still rewrites it).
+- `~/Library/Application Support/ksef-daily-fetch/widget.json` (folder mode 0700, file mode 0600; `WidgetSnapshotTests.testTheSnapshotIsPrivate`, `testAnExistingSnapshotFolderBecomesPrivate`): the widget snapshot, rewritten by every run except one stopped by a quit during the download (a quit during the year summary of an otherwise completed run still rewrites it). Besides the invoices it carries the seller's NIP and, from 30 days before the certificate expires, a credential notice. Seller names go through `displayText()` before they are written, so a name cannot hide text or change the order of what stands beside it: control characters, U+2028 and U+2029 become spaces, bidirectional marks are removed, the result is trimmed and cut to 200 characters (`DisplayTextTests.testDisplayTextRules`, `WidgetSnapshotTests.testWritesTheCredentialNoticeAndSellerNipLast`). The widget, which never loads `KsefCore`, reads the same fields, and the contract between the writer and the widget's decoder is tested in `ContractTests.testTheWidgetDecodesWhatTheWriterWrites` and `testTheWidgetStillDecodesTheFrozenSnapshot`.
 
 ## Running
 
 The app fetches when the last run is an hour or more old. A background tick every 15 minutes checks that, and so does every launch and every wake from sleep, so a Mac that slept through an hour catches up when it wakes; relaunching within the hour of the last run does not fetch again. Only one run happens at a time. The menu-bar icon shows the status line and offers **Pobierz teraz** (a manual fetch, regardless of the hour), **Ustawienia…**, **Otwórz folder faktur** and **Zakończ**.
 
-Notification rules: nothing for a quiet complete run, one per run for new invoices (`KSeF: 2 nowe faktury`), partial or failed; a failed run with the same failure as the previous failed run on the same Europe/Warsaw day (a KSeF API error counts by its HTTP status alone, any other error by its message) does not notify again, so a lasting failure notifies once a day, not every hour. The notification and the report section for new invoices are written as soon as the download ends, before the year summary is updated, so they never wait for it. A problem that stops a run before it starts (damaged settings, unreadable credential files, missing Keychain item) is reported the same way and also writes a failed snapshot.
+The menu shows what the widget shows (`MenuModel.make()`, `MenuModelTests`), top to bottom:
+
+1. The status line (`menuStatus()`, `ShellTests.testMenuStatus`).
+2. The health lines below, one per current issue.
+3. The year summary line, as in the widget (an orange line gets the warning symbol).
+4. The newest saved invoices, up to 8, each titled `<sprzedawca> · NIP <nip> — <kwota> — <DD.MM>` (`menuInvoiceTitle()`, `MenuModelTests.testRowTitles`, `testAllEightRows`). The seller is cut to 40 characters and wrapped in a Unicode isolate, so a hostile name cannot reorder the amount, the date or the NIP (`MenuModelTests.testHostileSellerCannotReorderOrBreakTheTitle`); the NIP part is left out when the seller is already shown as `NIP …`. A row opens the invoice's KSeF page through the same path as a click in the widget, and is disabled when its link is not an allowed KSeF address (`MenuModelTests.testDisallowedLinkHasNoUrl`). With no invoices the menu says `Brak zapisanych faktur.` (`MenuModelTests.testSummaryAndEmptyText`).
+5. **Pobierz teraz**, **Ustawienia…**, **Otwórz folder faktur**.
+6. `Wersja 1.0 (<build>)` (disabled) and **Zakończ**.
+
+One health model (`health()` in `widget/Shared/Health.swift`, `HealthTests.testOrderAndTextsWithAllFacts`) decides the issues, in this order: unreadable snapshot (`Nie można odczytać danych widżetu: …`), stale data (`Dane nieaktualne — ostatnia aktualizacja DD.MM HH:mm`, three hours or more), run stuck (`Pobieranie trwa od HH:mm — jeśli widać okno Pęku kluczy, potwierdź je.`, the gate held for more than 15 minutes; `HealthTests.testRunStuck`), failed run (`Błąd pobierania: …`), expired credential, partial run (`Pobrano częściowo — reszta przy następnym uruchomieniu.`), credential expiring, notifications off (`Powiadomienia są wyłączone — włącz je w Ustawieniach systemowych`), notification alert style `none` (`Powiadomienia KSeF nie pojawiają się na ekranie — …`), and the login item off or waiting for approval (`KSeF nie uruchomi się po zalogowaniu — …`, `Zatwierdź KSeF w Ustawieniach systemowych › …`). The menu lists all of them except the failed and partial lines while the status line already states the run's outcome (`MenuModelTests.testIssuesFollowTheHealthModel`). The widget shows only the first one that it can know of from the snapshot (`HealthTests.testWidgetUsesTheSnapshotOnly`). The menu's credential lines open **Ustawienia…**.
+
+The icon is the warning triangle when any issue is an error (a warning does not count: `iconWarns()`, `HealthTests.testIconWarnsOnErrorsOnly`); a run stuck or an expired credential therefore turns it on its own. The shell re-checks the icon every 60 seconds and on every menu open, so it changes without a run or an event (`AppDelegate.startIconTimer()`; the timer is shell code that the tests only compile, so the owner checks it).
+
+Notification rules: nothing for a quiet complete run, one per run for new invoices (`KSeF: 2 nowe faktury`), partial or failed; a failed run with the same failure as the previous failed run on the same Europe/Warsaw day (a KSeF API error counts by its HTTP status alone, any other error by its message) does not notify again, so a lasting failure notifies once a day, not every hour. The notification and the report section for new invoices are written as soon as the download ends, before the year summary is updated, so they never wait for it. A problem that stops a run before it starts (damaged settings, unreadable credential files, missing Keychain item) is reported the same way and also writes a failed snapshot (`reportSetupFailure()`). That snapshot has no invoices, so until the next run that reaches KSeF the widget and the menu show no rows.
+
+Scheduled and wake runs never read the Keychain, so a rebuilt ad-hoc app cannot leave a hidden prompt waiting for nobody. The key password is kept in memory after launch, **Pobierz teraz**, **Zapisz** or **Sprawdź połączenie** (which may ask the owner); when it is not in memory, an unattended run fails as a setup failure with `Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF.`, which is notified once a day like any lasting failure (`keyPasswordForRun()`, `isAttended()`, `ShellTests.testUnattendedRunsNeverReadTheKeychain`). A password read that started before a credential change is dropped, not cached (`PasswordCache`, `ShellTests.testAReadStartedBeforeAForgetIsNotCached`). Invoices that an earlier interrupted run saved are announced by the next run that reaches the invoice folder, attended or not.
+
+A wrong key or key password does not hide invoices that were saved but not announced: `run()` reads them before it loads the credentials, announces them (`… Zapisano wcześniej: N.`) and then fails with the credential error (`RunTests.testUnannouncedInvoicesAreAnnouncedWhenTheKeyPasswordIsWrong`).
 
 Every invoice saved to the index is announced at least once. A run announces the index entries that an earlier run saved but did not announce, together with its own new invoices, and then records the number of announced entries in `announced.json` in the app folder, so an app that quits, crashes or is reinstalled in the middle of a run announces what was saved at the next run (`run()`, `RunTests.testInvoicesSavedButNotAnnouncedAreAnnouncedByTheNextRun`). The first run after installing this version announces nothing old: a missing mark, a mark for another invoice folder or one beyond the index is a baseline, logged as `announce mark reset to <n>` and written at once, before the download (`run()`, `RunTests.testAFirstRunWithoutAMarkAnnouncesNothingOld`, `RunTests.testAMarkForAnotherFolderOrBeyondTheIndexIsABaseline`, `RunTests.testTheBaselineMarkIsWrittenBeforeTheDownloadSoACrashStillAnnouncesWhatWasSaved`). The mark advances only when the report or the notification was written, so a run that could write neither tries again next time (`run()`, `RunTests.testTheMarkStaysWhenNothingCouldBeAnnounced`). After a crash at an unlucky moment, between the announcement and the mark, both the notification and the report section can repeat; an invoice is never left unannounced (`run()`, `RunTests.testInvoicesSavedButNotAnnouncedAreAnnouncedByTheNextRun`).
 
@@ -106,13 +135,14 @@ Logs go to the unified log; run lines look like `run finished trigger=… status
 
 ## Desktop widget
 
-A medium or large widget on the desktop lists the newest saved invoices (seller, gross amount, issue date) under `KSeF · zaktualizowano HH:mm`, with `N nowe dziś` for the invoices saved today, and the year summary as a line at the bottom. It reads only `~/Library/Application Support/ksef-daily-fetch/widget.json`, which the app rewrites after a run (except one stopped by a quit during the download, see "Where things live"); it never talks to KSeF, has no network access and can read nothing else. One banner can appear above the list:
+A medium or large widget on the desktop lists the newest saved invoices (seller, gross amount, issue date) under `KSeF · zaktualizowano HH:mm`, with `N nowe dziś` for the invoices saved today, and the year summary as a line at the bottom. It reads only `~/Library/Application Support/ksef-daily-fetch/widget.json`, which the app rewrites after a run (except one stopped by a quit during the download, see "Where things live"); it never talks to KSeF, has no network access and can read nothing else. One banner can appear above the list. It is the first issue of the same health model as the menu's (see Running), limited to what the snapshot can show:
 
 - `Brak danych`: no snapshot yet (nothing has been fetched since the widget was set up).
 - `Nie można odczytać danych widżetu`: the snapshot cannot be read or decoded.
 - `Dane nieaktualne — ostatnia aktualizacja`: the snapshot is three hours old or older, for example the Mac was off or the app is not running.
 - `Błąd pobierania`: the last run failed.
 - `Pobrano częściowo`: the last run was partial.
+- `Certyfikat KSeF wygasa … — wybierz nowy w Ustawieniach.` (orange) or `Certyfikat KSeF wygasł … — wybierz nowy w Ustawieniach.`: the snapshot carries a credential notice (see Credential expiry); an unreadable snapshot, stale data, a failed run or a partial run takes precedence.
 
 The year summary line is one of four, in the widget's secondary colour (orange when it is a warning):
 
@@ -129,7 +159,7 @@ The first two lines can end with ` · pominięte: N` (orange): N invoices of the
 
 The lines look like `ledger Subject1 skipped "<KSeF number>": …` (`Subject2` is a purchase invoice, `Subject1` a sales invoice).
 
-With the summary the medium widget shows two invoice rows instead of three (one under a banner); the large widget keeps eight. After a setup failure (no settings, unreadable credential files, missing Keychain item) there is no summary line until the next run.
+With the summary the medium widget shows two invoice rows instead of three (one under a banner); the large widget keeps eight. After a setup failure (no settings, unreadable credential files, missing Keychain item) there are no invoice rows and no summary line until the next run.
 
 The widget is part of `KSeF.app`, so installing the app installs it. Right-click the desktop, choose **Edit Widgets…**, search for "KSeF" and add the medium or large size (menu names may differ slightly). After every run the app asks the widget to refresh; otherwise macOS refreshes it about every 30 minutes. Clicking an invoice opens its KSeF page in the browser through the app, which keeps running.
 
@@ -140,6 +170,18 @@ Troubleshooting:
 - Clicks do nothing: `/usr/bin/log show --last 5m --predicate 'subsystem == "local.ksef-daily-fetch.app"'` should show `opened host=…`.
 
 Update after a code change: `scripts/build-app.sh --install` again.
+
+## Credential expiry
+
+A KSeF certificate has an end date, and an app with an expired one stops fetching. The app reads the date from the saved `.crt` (`Certificate.notAfter`, `CertificateTests.testNotAfterOfTheFrozenCertificates`), never from the key or the password, and counts calendar days in Warsaw time (`credentialValidity()`, `CredentialValidityTests.testDaysLeftCountsWarsawCalendarDays`).
+
+- **Settings window:** `Ważny do DD.MM.RRRR HH:mm` (Warsaw time); from 30 days before, orange with `— wygasa za N dni` (`dziś`, `jutro`) and the renewal advice; after the date, red `Wygasł … — pobieranie nie działa.` (`credentialSettingsLine()`, `CredentialValidityTests.testSettingsLines`, `SettingsRenderTests.testRenderCredentialWarning`, `testRenderCredentialExpired`).
+- **Menu and icon:** from 30 days before, a line `Certyfikat KSeF wygasa za N dni (DD.MM.RRRR HH:mm)`, after the date `Certyfikat KSeF wygasł …` (an error, so the icon changes); the line opens **Ustawienia…** (`credentialMenuLine()`, `CredentialValidityTests.testMenuLines`, `HealthTests.testCredentialExpiredIsAnError`).
+- **Widget:** the same state as a banner, through the snapshot's `credentialNotice`, written by every run from 30 days before the date, including after it (`credentialSnapshotNotice()`, `RunTests.testACredentialCloseToExpiryPutsTheNoticeInTheSnapshot`, `testAFreshCredentialWritesNoNotice`).
+- **Notification:** `KSeF: certyfikat wkrótce wygaśnie` once at each threshold: 30, 7 and 1 days before, at most one per check, the smallest threshold that has been reached (`remindCredentialExpiry()`, `CredentialValidityTests.testRemindsOncePerThreshold`, `testAFirstLookAtFiveDaysSendsOneReminder`). It is checked after every run and every setup failure, never in a connection check. The record is `credential-reminder.json` in the app folder, written only after the notification was shown, so a posted reminder is not repeated after a restart and a failed one is retried at the next run (`testAFailedNotificationIsRetriedAtTheNextRun`); another certificate starts over (`testANewCertificateStartsOver`), an unreadable record counts as empty (`testAnUnreadableStateCountsAsEmpty`).
+- **After the date:** a login that KSeF rejects after the end date fails with `Certyfikat KSeF wygasł DD.MM.RRRR HH:mm. Wygeneruj nowy w Aplikacji Podatnika KSeF i wybierz go w Ustawieniach.` instead of KSeF's own code; the original error is logged as `login failed with an expired certificate: …`. A login that KSeF still accepts after the date continues (`RunTests.testALoginRejectedAfterExpiryNamesTheExpiredCertificate`, `testAnExpiredCertificateKsefStillAcceptsKeepsFetching`, `testADryRunNamesAnExpiredCertificate`).
+
+Renewal: in Aplikacja Podatnika KSeF request a new **Authentication** certificate, then in the app open **Ustawienia…**, choose the new `.crt` and `.key`, type the new password, press **Zapisz**, then **Sprawdź połączenie**.
 
 ## Leftovers of the old setup
 
@@ -177,10 +219,22 @@ Install by building again after merging: `scripts/build-app.sh --install`. Only 
 3. On 1 January the first run adds the invoices stored late on 31 December to `ledger.jsonl` (issue date up to 2026-12-31, stored after the last run of 2026).
 4. After the ad-hoc install the first launch asks once for Keychain access to the key password; allow it. The widget still loads.
 
+## After updating to the menu and credential reminder
+
+Install by building again after merging: `scripts/build-app.sh --install`. Only the owner can verify these; the tests run offline against a fake KSeF, fake notifications and temporary folders, never against production or the real app.
+
+1. The menu shows the summary line, the health lines and up to 8 invoices with their NIPs; clicking an invoice opens its KSeF page.
+2. The settings window shows `Ważny do <date>`, and the 30-day notification arrives once when it is due; compare the date with the one in Aplikacja Podatnika KSeF.
+3. The widget still reads its 0600 snapshot: the invoices appear after the next run, or `SnapshotProbe` prints `OK` (build it as described under Desktop widget). Whether the sandboxed widget may read a 0600 file was not confirmed offline.
+4. After a rebuild, a scheduled run does not raise a Keychain prompt: it either runs, or fails with `Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF.`; **Pobierz teraz** then asks once.
+5. `Wersja 1.0 (<build>)` matches the commit that was installed, and `~/Applications/KSeF-previous.zip` exists after the install.
+
 ## Troubleshooting
 
 - `podsumowanie niedostępne: Uszkodzony plik ledger.jsonl, linia N`: that line of `ledger.jsonl` is damaged (for example a torn last line). Quit the app, delete both `ledger.jsonl` and `ledger-state.json` in the invoice folder, and start the app: the year is read again from 1 January (up to 11 metadata queries). Deleting only the damaged line would not help, because the checkpoint has already passed it and the invoice would never come back. `Uszkodzony plik ledger-state.json` is handled the same way.
 - A corrupt line in `index.jsonl` fails the run loudly (`Uszkodzony plik index.jsonl, linia N`). The XML stays on disk; delete or fix that line and the next run downloads the invoice again.
+- `Pęk kluczy wymaga potwierdzenia — wybierz „Pobierz teraz” w menu KSeF.`: an unattended run could not use the key password because the app does not hold it in memory (for example after a restart or a rebuild). Choose **Pobierz teraz** in the menu and allow the Keychain access; scheduled runs work from then on.
+- `Certyfikat KSeF wygasł …`: the certificate's end date has passed. Renew it (Credential expiry).
 - `Token dostępu wkrótce wygaśnie.`: the run ended early because the access token was about to expire; the next run continues.
 - A failed run appends a `BŁĄD` section to the day's report and notifies, except when it repeats the previous failed run's reason on the same Europe/Warsaw day.
 - `Uszkodzony plik ustawień`: `settings.json` was edited by hand or damaged; open **Ustawienia…**, correct the fields and press **Zapisz**.
@@ -204,7 +258,7 @@ xcodebuild -project widget/KsefWidget.xcodeproj -scheme KsefE2ETests -destinatio
 xcodebuild -project widget/KsefWidget.xcodeproj -scheme KsefE2ETests -destination 'platform=macOS,arch=arm64' -derivedDataPath widget/build test -only-testing:KsefE2ETests/SummaryProbeE2ETests
 ```
 
-Every pull request (when opened and on each update) is built and tested by `.github/workflows/ci.yml` on a hosted macOS runner: it generates the project, runs `KsefCoreTests`, `KsefWidgetTests` and `KsefAppTests`, compiles `KsefE2ETests` without running them, and runs `scripts/build-app.sh`. It does not run the KSeF TEST E2E tests and installs nothing.
+Every pull request (when opened and on each update) is built and tested by `.github/workflows/ci.yml` on a hosted macOS runner: it selects the newest non-beta Xcode 27, generates the project, runs `KsefCoreTests`, `KsefWidgetTests` and `KsefAppTests` with both render folders set (the PNGs are uploaded as the `renders` artifact), fails when any test was skipped except the opt-in Keychain test, compiles `KsefE2ETests` without running them, and runs `scripts/build-app.sh`. It does not run the KSeF TEST E2E tests and installs nothing.
 
 `FetchE2ETests` (both sides of one invoice, income and expense) takes 4–8 minutes, and `SummaryProbeE2ETests` (a correcting and a EUR invoice, printing the metadata KSeF returns for them) about 6; TEST allows 20 metadata queries per hour, so run each at most twice an hour, and not from 27 to 31 December, when the year ledger needs one more window per side.
 
