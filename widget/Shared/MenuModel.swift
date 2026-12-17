@@ -41,11 +41,11 @@ private func menuLineText(_ text: String) -> String { displayText(text, limit: 2
 
 /// The seller sits in a bidi isolate, so nothing in it can reorder the amount, the date or the NIP beside it.
 func menuInvoiceTitle(seller: String, sellerNip: String?, amount: String, date: String) -> String {
-    let name = displayText(seller, limit: 40)
+    let name = sellerDisplayName(seller, nip: sellerNip, limit: 40)
     var nipPart = ""
     if let sellerNip {
         let nip = displayText(sellerNip, limit: 20)
         if !nip.isEmpty, name != "NIP \(nip)" { nipPart = " · NIP \(nip)" }
     }
-    return "\u{2068}\(name)\u{2069}\(nipPart) — \(amount) — \(date)"
+    return "\u{2068}\(name)\u{2069}\(nipPart) — \(displayText(amount, limit: 30)) — \(date)"
 }

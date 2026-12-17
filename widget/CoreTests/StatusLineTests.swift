@@ -36,6 +36,12 @@ final class StatusLineTests: XCTestCase {
         XCTAssertEqual(line.dropFirst("Ostatnio 26.11 14:00 — błąd: ".count).count, 80)
     }
 
+    func testAHostileReasonIsDisplaySafe() {
+        XCTAssertEqual(idle(.failed, reason: "\u{202E}Błąd\nKSeF\u{2066}!"), "Ostatnio 26.11 14:00 — błąd: Błąd KSeF!")
+        XCTAssertEqual(idle(.failed, reason: "\u{200E}\n"), "Ostatnio 26.11 14:00 — błąd")
+        XCTAssertEqual(idle(.failed, reason: "\u{202E}" + String(repeating: "ł", count: 81)), "Ostatnio 26.11 14:00 — błąd: \(String(repeating: "ł", count: 79))…")
+    }
+
     func testAFailureWithoutAReason() {
         XCTAssertEqual(idle(.failed), "Ostatnio 26.11 14:00 — błąd")
     }

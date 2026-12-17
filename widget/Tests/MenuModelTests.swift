@@ -50,6 +50,39 @@ final class MenuModelTests: XCTestCase {
         XCTAssertEqual(hostileNip, "\u{2068}Acme\u{2069} · NIP 1 2 — 1,00 PLN — 26.11")
     }
 
+    func testAnInvisibleSellerFallsBackToTheNIP() {
+        XCTAssertEqual(
+            menuInvoiceTitle(seller: "\u{200E}", sellerNip: "1111111111", amount: "1,00 PLN", date: "26.11"),
+            "\u{2068}NIP 1111111111\u{2069} — 1,00 PLN — 26.11"
+        )
+        XCTAssertEqual(
+            menuInvoiceTitle(seller: "\u{200E}", sellerNip: nil, amount: "1,00 PLN", date: "26.11"),
+            "\u{2068}Sprzedawca bez nazwy\u{2069} — 1,00 PLN — 26.11"
+        )
+    }
+
+    func testAHostileAmountIsDisplaySafe() {
+        let title = menuInvoiceTitle(seller: "Acme", sellerNip: nil, amount: "1,00 \u{202E}PLN\n" + String(repeating: "Z", count: 100), date: "26.11")
+
+        XCTAssertEqual(title, "\u{2068}Acme\u{2069} — 1,00 PLN " + String(repeating: "Z", count: 20) + "… — 26.11")
+    }
+
+    func testAnInvisibleSellerInASnapshotRowFallsBackToTheNIP() {
+        let good = Fixtures.snapshot()
+        let first = good.invoices[0]
+        let invisible = Snapshot.Invoice(
+            ksefNumber: first.ksefNumber, seller: "\u{200E}", sellerNip: "1111111111", amount: first.amount,
+            issueDate: first.issueDate, viewUrl: first.viewUrl
+        )
+        let snapshot = Snapshot(
+            updatedAt: good.updatedAt, status: good.status, reason: good.reason, today: good.today,
+            savedToday: good.savedToday, invoices: [invisible]
+        )
+
+        XCTAssertEqual(make(snapshot).rows[0].title, "\u{2068}NIP 1111111111\u{2069} — 1230,00 PLN — 26.11")
+        XCTAssertEqual(WidgetModel.make(.success(snapshot), now: now).rows[0].seller, "NIP 1111111111")
+    }
+
     func testDisallowedLinkHasNoUrl() {
         let good = Fixtures.snapshot()
         let first = good.invoices[0]

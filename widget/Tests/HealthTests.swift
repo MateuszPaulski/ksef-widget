@@ -83,6 +83,15 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(health(.success(snapshot), facts: facts(), now: Fixtures.now), [])
     }
 
+    func testTheBannerShowsADisplaySafeFailureReason() {
+        let hostile = Fixtures.snapshot(status: .failed, reason: "A\u{202E}\nB\u{2066}" + String(repeating: "x", count: 300))
+        let text = health(.success(hostile), facts: nil, now: Fixtures.now).first?.text
+
+        XCTAssertEqual(text, "Błąd pobierania: A B" + String(repeating: "x", count: 199 - 3) + "…")
+        XCTAssertFalse(text?.contains("\u{202E}") ?? true)
+        XCTAssertFalse(text?.contains("\n") ?? true)
+    }
+
     func testRunStuck() {
         let snapshot = Fixtures.snapshot()
         let at14 = facts(runStartedAt: Fixtures.now.addingTimeInterval(-14 * 60))

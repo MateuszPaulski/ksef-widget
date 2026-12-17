@@ -29,7 +29,7 @@ struct WidgetSnapshot: Equatable {
 func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> WidgetInvoice {
     WidgetInvoice(
         ksefNumber: entry.ksefNumber,
-        seller: displayText(sellerLabel(Seller(nip: entry.sellerNip, name: entry.sellerName)), limit: 200),
+        seller: sellerDisplayName(entry.sellerName ?? "", nip: entry.sellerNip, limit: 200),
         sellerNip: entry.sellerNip,
         invoiceNumber: entry.invoiceNumber,
         amount: formatAmount(entry.grossAmount, entry.currency),

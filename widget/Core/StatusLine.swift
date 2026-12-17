@@ -37,8 +37,8 @@ private func outcome(_ status: SnapshotStatus) -> String {
     case .complete: return "zakończone"
     case .partial: return "pobrano częściowo"
     case .failed:
-        guard let reason = status.reason else { return "błąd" }
-        return "błąd: " + (reason.count > maxReasonCharacters ? String(reason.prefix(maxReasonCharacters - 1)) + "…" : reason)
+        guard let reason = status.reason.map({ displayText($0, limit: maxReasonCharacters) }), !reason.isEmpty else { return "błąd" }
+        return "błąd: " + reason
     }
 }
 

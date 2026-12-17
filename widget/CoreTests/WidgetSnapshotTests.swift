@@ -37,6 +37,13 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(widgetInvoice(entry(1, "2026-11-26T13:00:39.000Z", named: false), .prod).seller, "NIP 1111111111")
     }
 
+    func testWidgetInvoiceFallsBackToTheNIPWhenNothingVisibleIsLeftOfTheName() {
+        for name in ["\u{200E}", " \u{202E}\u{200B} ", "\n"] {
+            XCTAssertEqual(widgetInvoice(entry(1, "2026-11-26T13:00:39.000Z", sellerName: name), .prod).seller, "NIP 1111111111", name)
+        }
+        XCTAssertEqual(widgetInvoice(entry(1, "2026-11-26T13:00:39.000Z", sellerName: "\u{202E}Acme\n"), .prod).seller, "Acme")
+    }
+
     func testKeepsTheNewest8NewestFirst() {
         let snapshot = buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now)
         XCTAssertEqual(snapshot.invoices.map(\.ksefNumber), ["K10", "K9", "K8", "K7", "K6", "K5", "K4", "K3"])

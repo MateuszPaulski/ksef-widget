@@ -86,7 +86,7 @@ struct WidgetModel: Equatable {
         let day = invoice.issueDate.split(separator: "-")
         return Row(
             id: invoice.ksefNumber,
-            seller: displayText(invoice.seller, limit: 200),
+            seller: sellerDisplayName(invoice.seller, nip: invoice.sellerNip, limit: 200),
             amount: invoice.amount,
             date: day.count == 3 ? "\(day[2]).\(day[1])" : invoice.issueDate,
             url: URL(string: invoice.viewUrl).flatMap { KsefLink.isAllowed($0) ? $0 : nil }
