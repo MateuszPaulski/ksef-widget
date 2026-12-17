@@ -26,6 +26,8 @@ public struct RunSummary: Sendable {
     public internal(set) var salesSkipped: [String] = []
     /// Why the year summary step stopped on an error; a rate limit and a quit are not problems.
     public internal(set) var ledgerProblem: String? = nil
+    /// The year summary step brought both sides up to date in this run.
+    public internal(set) var ledgerCompleted = false
 }
 
 func formatAmount(_ amount: Double, _ currency: String) -> String {

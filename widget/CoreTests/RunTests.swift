@@ -1109,6 +1109,34 @@ final class RunTests: XCTestCase {
         XCTAssertNil(second.ledgerProblem, "a clean ledger step clears it")
     }
 
+    func testALedgerWarningSurvivesARateLimitedRunAndGoesWhenTheStepCompletes() async throws {
+        let mode = Locked("error")
+        let r = rig(invoices: [fakeInvoice(1)], metadataAnswer: { subject in
+            guard subject == "Subject1" else { return nil }
+            switch mode.value {
+            case "error": return FakeDownloadAnswer(status: 500, body: "boom")
+            case "limited": return FakeDownloadAnswer(status: 429, headers: ["Retry-After": "900"])
+            default: return nil
+            }
+        })
+
+        let first = await KsefCore.run(r.options)
+        let shown = nextLedgerProblem(previous: nil, after: first)
+        XCTAssertNotNil(shown)
+        XCTAssertFalse(first.ledgerCompleted)
+
+        mode.value = "limited"
+        let second = await KsefCore.run(r.options)
+        XCTAssertNil(second.ledgerProblem)
+        XCTAssertFalse(second.ledgerCompleted)
+        XCTAssertEqual(nextLedgerProblem(previous: shown, after: second), shown, "a rate-limited step has not caught the ledger up")
+
+        mode.value = "clean"
+        let third = await KsefCore.run(r.options)
+        XCTAssertTrue(third.ledgerCompleted)
+        XCTAssertNil(nextLedgerProblem(previous: shown, after: third))
+    }
+
     func testARebuildWhoseRenameFailsIsReportedAndKeepsTheAnnouncement() async throws {
         let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-ledger-problem.json"))
         try prepareFolderWithoutIdentity(r, files: [

@@ -290,7 +290,7 @@ func updateLedger(
             return false
         } catch {
             log("ledger \(subject.rawValue) stopped: \(errorMessage(error))")
-            if !(error is RateLimitError) { onProblem(errorMessage(error)) }
+            onProblem(errorMessage(error))
             return false
         }
     }

@@ -99,15 +99,21 @@ final class SummaryLoadingTests: XCTestCase {
     }
 
     func testTheLedgerProblemFollowsOnlyARunThatReachedTheLedgerStep() {
-        func summary(_ status: RunStatus, problem: String?, dryRun: Bool = false) -> RunSummary {
+        func summary(_ status: RunStatus, problem: String?, completed: Bool = false, dryRun: Bool = false) -> RunSummary {
             var summary = RunSummary(
                 startedAt: Date(), status: status, reason: nil, failureKey: nil, saved: [], checked: dryRun ? DryRunCounts(listed: 0, notSaved: 0) : nil
             )
             summary.ledgerProblem = problem
+            summary.ledgerCompleted = completed
             return summary
         }
         XCTAssertEqual(nextLedgerProblem(previous: nil, after: summary(.complete, problem: "X")), "X")
-        XCTAssertNil(nextLedgerProblem(previous: "X", after: summary(.complete, problem: nil)), "a clean or rate-limited step clears it")
+        XCTAssertEqual(nextLedgerProblem(previous: "X", after: summary(.complete, problem: "Y")), "Y", "a new problem replaces it")
+        XCTAssertNil(nextLedgerProblem(previous: "X", after: summary(.complete, problem: nil, completed: true)), "a completed step clears it")
+        XCTAssertEqual(
+            nextLedgerProblem(previous: "X", after: summary(.complete, problem: nil)), "X", "a rate-limited or stopped step keeps it"
+        )
+        XCTAssertNil(nextLedgerProblem(previous: nil, after: summary(.complete, problem: nil)))
         XCTAssertEqual(nextLedgerProblem(previous: "X", after: summary(.partial, problem: nil)), "X")
         XCTAssertEqual(nextLedgerProblem(previous: "X", after: summary(.failed, problem: nil)), "X")
         XCTAssertEqual(nextLedgerProblem(previous: "X", after: summary(.complete, problem: nil, dryRun: true)), "X", "a dry run never reaches the ledger")

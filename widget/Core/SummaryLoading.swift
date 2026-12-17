@@ -58,9 +58,11 @@ public func nextSalesProblem(previous: String?, after summary: RunSummary?) -> S
 }
 
 /// The ledger step runs in every complete run that is not a dry run; any other run says nothing about it.
+/// A new problem replaces the old one; only a step that completed clears it, so a rate-limited or stopped step keeps it.
 public func nextLedgerProblem(previous: String?, after summary: RunSummary?) -> String? {
     guard let summary, summary.status == .complete, summary.checked == nil else { return previous }
-    return summary.ledgerProblem
+    if let problem = summary.ledgerProblem { return problem }
+    return summary.ledgerCompleted ? nil : previous
 }
 
 /// The sales invoices that failed in this session: the union of every run's skipped numbers, kept in memory only.

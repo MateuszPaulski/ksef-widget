@@ -247,6 +247,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     summary.salesProblem = salesProblem
     summary.salesSkipped = salesSkipped
     summary.ledgerProblem = ledgerProblem
+    summary.ledgerCompleted = ledgerCompleted
     log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }
