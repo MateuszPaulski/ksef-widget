@@ -57,9 +57,21 @@ public struct SummaryContent: Equatable, Sendable {
     public let years: [YearContent]
 }
 
+/// Pinned in the design (7.14.3).
+public let summaryDisclaimer =
+    "To szacunek, nie rozliczenie podatkowe. Liczony tylko z faktur w KSeF, według miesiąca wystawienia faktury — VAT i przychód "
+    + "mogą należeć do innego miesiąca (np. gdy fakturę wystawiasz po wykonaniu usługi), a VAT naliczony można odliczyć także "
+    + "później. Nie uwzględnia sprzedaży zaewidencjonowanej tylko na kasie fiskalnej, zakupów spoza KSeF (np. z zagranicy), "
+    + "ograniczeń w odliczaniu VAT (np. 50% przy samochodach), składek ZUS i zdrowotnej ani innych odliczeń. VAT obejmuje "
+    + "faktury w walutach obcych (KSeF podaje VAT w złotych); ryczałt liczony jest tylko z faktur w złotych. Ryczałt liczony "
+    + "za ten sam okres co VAT i według jednej stawki — przy kilku stawkach to przybliżenie. Sprawdź kwoty w swojej ewidencji "
+    + "lub u księgowej."
+
 private let monthNames = [
     "Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec", "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień",
 ]
+private let advanceInvoiceTypes: Set<String> = ["Zal", "Roz", "KorZal", "KorRoz"]
+private let romanQuarters = ["I", "II", "III", "IV"]
 private let topPartyCount = 5
 private let nameLimit = 120
 private let invoiceNumberLimit = 60
@@ -78,6 +90,7 @@ private struct PricedEntry {
     let entry: LedgerEntry
     let net: Int64
     let vat: Int64
+    var year: Int { Int(entry.issueDate.prefix(4)) ?? 0 }
     var month: Int { Int(entry.issueDate.dropFirst(5).prefix(2)) ?? 0 }
 }
 
@@ -86,12 +99,14 @@ private struct MonthSums {
     var incomes = Totals()
     var inputVat: Int64 = 0
     var outputVat: Int64 = 0
+    var excludedPurchases = 0
 
-    mutating func add(_ priced: PricedEntry) {
+    mutating func add(_ priced: PricedEntry, excluded: Set<String>) {
         switch priced.entry.subjectType {
         case .buyer:
             expenses.addGrosze(priced.net, priced.entry.currency)
             inputVat += priced.vat
+            if excluded.contains(priced.entry.ksefNumber) { excludedPurchases += 1 }
         case .seller:
             incomes.addGrosze(priced.net, priced.entry.currency)
             outputVat += priced.vat
@@ -103,11 +118,13 @@ private struct MonthSums {
         for (currency, sum) in other.incomes.sums { incomes.addGrosze(sum, currency) }
         inputVat += other.inputVat
         outputVat += other.outputVat
+        excludedPurchases += other.excludedPurchases
     }
 
     func row(_ label: String) -> MonthRow {
         MonthRow(
-            label: label, expenses: cells(expenses), incomes: cells(incomes), inputVat: formatGrosze(inputVat, "PLN"),
+            label: label, expenses: cells(expenses), incomes: cells(incomes),
+            inputVat: formatGrosze(inputVat, "PLN") + (excludedPurchases > 0 ? "*" : ""),
             outputVat: formatGrosze(outputVat, "PLN"), difference: formatGrosze(outputVat - inputVat, "PLN")
         )
     }
@@ -164,7 +181,7 @@ private func invoiceRow(_ priced: PricedEntry, settings: Settings, excluded: Set
     return InvoiceRow(
         id: entry.ksefNumber, text: text, url: url,
         excludable: entry.subjectType == .buyer && entry.ksefNumber.wholeMatch(of: ksefNumberPattern) != nil,
-        excluded: excluded.contains(entry.ksefNumber)
+        excluded: entry.subjectType == .buyer && excluded.contains(entry.ksefNumber)
     )
 }
 
@@ -204,7 +221,7 @@ private func yearContent(
 ) -> YearContent {
     let ofYear = entries.filter { $0.entry.issueDate.hasPrefix("\(year)-") }
     var byMonth = [MonthSums](repeating: MonthSums(), count: 12)
-    for priced in ofYear where (1...12).contains(priced.month) { byMonth[priced.month - 1].add(priced) }
+    for priced in ofYear where (1...12).contains(priced.month) { byMonth[priced.month - 1].add(priced, excluded: excluded) }
     var total = MonthSums()
     for sums in byMonth { total.add(sums) }
     return YearContent(
@@ -213,8 +230,91 @@ private func yearContent(
         total: total.row("Razem"),
         suppliers: topParties(ofYear.filter { $0.entry.subjectType == .buyer }, settings: settings, excluded: excluded),
         clients: topParties(ofYear.filter { $0.entry.subjectType == .seller }, settings: settings, excluded: excluded),
-        captionNote: nil
+        captionNote: total.excludedPurchases > 0 ? "* zawiera faktury pominięte w szacunku." : nil
     )
+}
+
+private struct Period {
+    let year: Int
+    let months: ClosedRange<Int>
+    let title: String
+    let id: String
+}
+
+/// The period holding `month` and the one before it, which may lie in the previous year.
+private func periods(year: Int, month: Int, kind: VatPeriod) -> (current: Period, previous: Period) {
+    func monthly(_ year: Int, _ month: Int) -> Period {
+        Period(year: year, months: month...month, title: "\(monthNames[month - 1]) \(year)", id: "\(year)-\(String(format: "%02d", month))")
+    }
+    func quarterly(_ year: Int, _ quarter: Int) -> Period {
+        Period(year: year, months: (3 * quarter + 1)...(3 * quarter + 3), title: "\(romanQuarters[quarter]) kwartał \(year)", id: "\(year)-Q\(quarter + 1)")
+    }
+    switch kind {
+    case .monthly:
+        return (monthly(year, month), month == 1 ? monthly(year - 1, 12) : monthly(year, month - 1))
+    case .quarterly:
+        let quarter = (month - 1) / 3
+        return (quarterly(year, quarter), quarter == 0 ? quarterly(year - 1, 3) : quarterly(year, quarter - 1))
+    }
+}
+
+private func foreignInvoicesNote(count: Int, sums: [(String, Int64)]) -> String {
+    "Pominięte w ryczałcie: \(count) \(invoicesLabel(count)) w innych walutach (\(sums.map { formatGrosze($0.1, $0.0) }.joined(separator: " + ")))"
+}
+
+private func estimateCard(
+    _ period: Period, ongoing: Bool, since: Int, entries: [PricedEntry], settings: Settings, excluded: Set<String>
+) -> EstimateCard {
+    let title = period.title + (ongoing ? " (okres trwa)" : "")
+    guard period.year >= since else {
+        return EstimateCard(
+            id: period.id, title: title, lines: ["Brak danych za ten okres: podsumowanie obejmuje faktury od 1 stycznia \(since)."], notes: []
+        )
+    }
+    var outputVat: Int64 = 0
+    var inputVat: Int64 = 0
+    var sales = Totals()
+    var foreignSales = 0
+    var advance = 0
+    var excludedCount = 0
+    var excludedVat: Int64 = 0
+    for priced in entries where priced.year == period.year && period.months.contains(priced.month) {
+        let entry = priced.entry
+        if advanceInvoiceTypes.contains(entry.invoiceType) { advance += 1 }
+        switch entry.subjectType {
+        case .seller:
+            outputVat += priced.vat
+            sales.addGrosze(priced.net, entry.currency)
+            if entry.currency != "PLN" { foreignSales += 1 }
+        case .buyer where excluded.contains(entry.ksefNumber):
+            excludedCount += 1
+            excludedVat += priced.vat
+        case .buyer:
+            inputVat += priced.vat
+        }
+    }
+    let balance = outputVat - inputVat
+    let result = balance >= 0 ? "do zapłaty \(formatGrosze(balance, "PLN"))" : "nadwyżka naliczonego \(formatGrosze(-balance, "PLN"))"
+    var lines = ["VAT należny \(formatGrosze(outputVat, "PLN")) − VAT naliczony \(formatGrosze(inputVat, "PLN")) = \(result)"]
+    var notes: [String] = []
+    if let permille = settings.ryczaltRatePermille {
+        let revenue = sales.pln
+        let tax = revenue > 0 ? (revenue * Int64(permille) + 500) / 1000 : 0
+        let rate = ryczaltRateText(permille)
+        lines.append("Ryczałt \(rate)%: przychód netto \(formatGrosze(revenue, "PLN")) × \(rate)% = \(formatGrosze(tax, "PLN"))")
+        if foreignSales > 0, !sales.others.isEmpty { notes.append(foreignInvoicesNote(count: foreignSales, sums: sales.others)) }
+    } else {
+        lines.append("Ryczałt: ustaw stawkę w Ustawieniach, aby zobaczyć szacunek.")
+    }
+    if advance > 0 {
+        notes.append("W tym okresie są faktury zaliczkowe lub rozliczeniowe (\(advance)) — kwoty mogą być policzone podwójnie.")
+    }
+    if excludedCount > 0 {
+        notes.append(
+            "Pominięte przez Ciebie: \(excludedCount) \(invoicesLabel(excludedCount)) zakupu — VAT naliczony \(formatGrosze(excludedVat, "PLN")) nie jest wliczony."
+        )
+    }
+    return EstimateCard(id: period.id, title: title, lines: lines, notes: notes)
 }
 
 /// Read-only: opens the ledger without truncating it and never writes to the invoice folder.
@@ -259,12 +359,23 @@ public func loadSummary(settings: Settings, now: Date, exclusionsURL: URL?, sale
     let currentYear = Int(today.prefix(4))!
     let currentMonth = Int(today.dropFirst(5).prefix(2))!
     let since = ledger.since ?? currentYear
-    let excluded = Set<String>()
+    var excluded = Set<String>()
+    if let exclusionsURL {
+        let list = readEstimateExclusions(exclusionsURL)
+        excluded = list.excluded
+        if list.unreadable {
+            notices.append(SummaryNotice(text: "Nie można odczytać listy pominiętych faktur — szacunek liczy wszystkie.", tone: .warning))
+        }
+    }
     let years = (since <= currentYear - 1 ? [currentYear, currentYear - 1] : [currentYear]).map { year in
         // A future-dated invoice extends the table, so that the total stays the sum of the rows.
         let lastMonth = year == currentYear
             ? max(currentMonth, priced.filter { $0.entry.issueDate.hasPrefix("\(year)-") }.map(\.month).max() ?? 0) : 12
         return yearContent(year, entries: priced, lastMonthShown: min(lastMonth, 12), settings: settings, excluded: excluded)
     }
-    return SummaryContent(notices: notices, estimates: [], years: years)
+    let (current, previous) = periods(year: currentYear, month: currentMonth, kind: settings.vatPeriod ?? .monthly)
+    let estimates = [(current, true), (previous, false)].map {
+        estimateCard($0.0, ongoing: $0.1, since: since, entries: priced, settings: settings, excluded: excluded)
+    }
+    return SummaryContent(notices: notices, estimates: estimates, years: years)
 }

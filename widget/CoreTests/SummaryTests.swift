@@ -48,8 +48,13 @@ final class SummaryTests: XCTestCase {
         return dir
     }
 
-    private func load(_ dir: URL, now: Date = NOW, salesProblem: String? = nil) -> SummaryContent {
-        loadSummary(settings: settings(dir), now: now, exclusionsURL: nil, salesProblem: salesProblem)
+    private func load(
+        _ dir: URL, now: Date = NOW, salesProblem: String? = nil, exclusions: URL? = nil, period: VatPeriod = .monthly,
+        permille: Int? = 120
+    ) -> SummaryContent {
+        var settings = settings(dir)
+        (settings.vatPeriod, settings.ryczaltRatePermille) = (period, permille)
+        return loadSummary(settings: settings, now: now, exclusionsURL: exclusions, salesProblem: salesProblem)
     }
 
     private func snapshot(_ dir: URL) throws -> [String: Data] {
@@ -309,5 +314,235 @@ final class SummaryTests: XCTestCase {
 
         XCTAssertEqual(totals, ["PLN": 100_000, "EUR": 1])
         XCTAssertEqual(formatTotals(totals), "1000,00 PLN + 0,01 EUR")
+    }
+
+    // MARK: estimates
+
+    private let minus = "\u{2212}"
+    private let times = "\u{d7}"
+
+    private func vatLine(_ a: String, _ b: String, _ result: String) -> String { "VAT należny \(a) \(minus) VAT naliczony \(b) = \(result)" }
+
+    private func estimateEntries() -> [LedgerEntry] {
+        [
+            line(.seller, "2026-12-02", net: 10000, vat: 2300),
+            line(.seller, "2026-12-03", net: 1000, vat: 984.2, currency: "EUR"),
+            line(.buyer, "2026-12-04", nip("1111111111", "Alfa"), net: 1000, vat: 230),
+            line(.seller, "2026-11-05", net: 5000, vat: 1150),
+        ]
+    }
+
+    func testMonthlyCards() throws {
+        let cards = load(try folder(estimateEntries())).estimates
+
+        XCTAssertEqual(cards.map(\.title), ["Grudzień 2026 (okres trwa)", "Listopad 2026"])
+        XCTAssertEqual(cards[0].lines, [
+            vatLine("3284,20 PLN", "230,00 PLN", "do zapłaty 3054,20 PLN"),
+            "Ryczałt 12%: przychód netto 10\(nbsp)000,00 PLN \(times) 12% = 1200,00 PLN",
+        ])
+        XCTAssertEqual(cards[0].notes, ["Pominięte w ryczałcie: 1 faktura w innych walutach (1000,00 EUR)"])
+        XCTAssertEqual(cards[1].lines, [
+            vatLine("1150,00 PLN", "0,00 PLN", "do zapłaty 1150,00 PLN"),
+            "Ryczałt 12%: przychód netto 5000,00 PLN \(times) 12% = 600,00 PLN",
+        ])
+        XCTAssertEqual(cards[1].notes, [])
+    }
+
+    func testQuarterlyCards() throws {
+        let entries = [
+            line(.seller, "2026-10-02", net: 1000, vat: 230),
+            line(.seller, "2026-12-02", net: 2000, vat: 460),
+            line(.buyer, "2026-11-04", nip("1111111111"), net: 100, vat: 23),
+            line(.seller, "2026-07-02", net: 4000, vat: 920),
+            line(.seller, "2026-09-30", net: 500, vat: 115),
+            line(.seller, "2026-06-30", net: 9999, vat: 9999),
+        ]
+
+        let cards = load(try folder(entries), period: .quarterly).estimates
+
+        XCTAssertEqual(cards.map(\.title), ["IV kwartał 2026 (okres trwa)", "III kwartał 2026"])
+        XCTAssertEqual(cards[0].lines, [
+            vatLine("690,00 PLN", "23,00 PLN", "do zapłaty 667,00 PLN"),
+            "Ryczałt 12%: przychód netto 3000,00 PLN \(times) 12% = 360,00 PLN",
+        ])
+        XCTAssertEqual(cards[1].lines, [
+            vatLine("1035,00 PLN", "0,00 PLN", "do zapłaty 1035,00 PLN"),
+            "Ryczałt 12%: przychód netto 4500,00 PLN \(times) 12% = 540,00 PLN",
+        ])
+    }
+
+    func testASurplusAndAHalfRate() throws {
+        let surplus = load(try folder([line(.seller, "2026-12-02", net: 10, vat: 100), line(.buyer, "2026-12-03", nip("1111111111"), net: 10, vat: 200)]))
+        XCTAssertEqual(surplus.estimates[0].lines[0], vatLine("100,00 PLN", "200,00 PLN", "nadwyżka naliczonego 100,00 PLN"))
+
+        for (net, expected) in [(333.33, "28,33 PLN"), (1.00, "0,09 PLN"), (-50.0, "0,00 PLN")] {
+            let dir = try folder([line(.seller, "2026-12-02", net: net)])
+            XCTAssertEqual(
+                load(dir, permille: 85).estimates[0].lines[1],
+                "Ryczałt 8,5%: przychód netto \(formatAmount(net, "PLN")) \(times) 8,5% = \(expected)"
+            )
+        }
+    }
+
+    func testRyczaltRoundsHalfAwayFromZeroInWholeGrosze() throws {
+        // 0,10 PLN at 8,5% is 0,0085 PLN; 0,70 PLN at 12,5% is 0,0875 PLN.
+        XCTAssertEqual(load(try folder([line(.seller, "2026-12-02", net: 0.1)]), permille: 85).estimates[0].lines[1].suffix(10), "= 0,01 PLN")
+        XCTAssertEqual(load(try folder([line(.seller, "2026-12-02", net: 0.7)]), permille: 125).estimates[0].lines[1].suffix(10), "= 0,09 PLN")
+        XCTAssertEqual(load(try folder([line(.seller, "2026-12-02", net: 0.04)]), permille: 120).estimates[0].lines[1].suffix(10), "= 0,00 PLN")
+    }
+
+    func testNoRate() throws {
+        let cards = load(try folder(estimateEntries()), permille: nil).estimates
+
+        XCTAssertEqual(cards[0].lines[1], "Ryczałt: ustaw stawkę w Ustawieniach, aby zobaczyć szacunek.")
+        XCTAssertEqual(cards[0].notes, [])
+    }
+
+    func testAdvanceNote() throws {
+        let entries = [
+            line(.seller, "2026-12-02", net: 100, type: "Zal"), line(.buyer, "2026-12-03", nip("1111111111"), net: 100, type: "KorRoz"),
+            line(.seller, "2026-12-04", net: 100, type: "Kor"),
+        ]
+
+        let notes = load(try folder(entries)).estimates[0].notes
+
+        XCTAssertEqual(notes, ["W tym okresie są faktury zaliczkowe lub rozliczeniowe (2) — kwoty mogą być policzone podwójnie."])
+    }
+
+    func testForeignNoteJoinsCurrencies() throws {
+        let entries = [
+            line(.seller, "2026-12-02", net: 1000, currency: "EUR"), line(.seller, "2026-12-03", net: 99, currency: "USD"),
+            line(.buyer, "2026-12-04", nip("1111111111"), net: 5, currency: "CHF"),
+        ]
+
+        XCTAssertEqual(
+            load(try folder(entries)).estimates[0].notes, ["Pominięte w ryczałcie: 2 faktury w innych walutach (1000,00 EUR + 99,00 USD)"]
+        )
+    }
+
+    func testPreviousPeriodBeforeCoverage() throws {
+        let january = instant("2027-01-10T10:00:00Z")
+        let entries = [line(.seller, "2027-01-02", net: 100, vat: 23)]
+
+        let uncovered = load(try folder(entries, completeAt: "2027-01-10T09:00:00Z", since: 2027), now: january).estimates
+        XCTAssertEqual(uncovered.map(\.title), ["Styczeń 2027 (okres trwa)", "Grudzień 2026"])
+        XCTAssertEqual(uncovered[1].lines, ["Brak danych za ten okres: podsumowanie obejmuje faktury od 1 stycznia 2027."])
+        XCTAssertEqual(uncovered[1].notes, [])
+
+        let covered = load(try folder(entries, completeAt: "2027-01-10T09:00:00Z", since: 2026), now: january).estimates
+        XCTAssertEqual(covered[1].title, "Grudzień 2026")
+        XCTAssertEqual(covered[1].lines, [vatLine("0,00 PLN", "0,00 PLN", "do zapłaty 0,00 PLN"), "Ryczałt 12%: przychód netto 0,00 PLN \(times) 12% = 0,00 PLN"])
+    }
+
+    func testAPreviousQuarterBeforeCoverageIsNamedAsSuch() throws {
+        let entries = [line(.seller, "2027-01-02", net: 100)]
+
+        let cards = load(try folder(entries, completeAt: "2027-01-10T09:00:00Z", since: 2027), now: instant("2027-01-10T10:00:00Z"), period: .quarterly).estimates
+
+        XCTAssertEqual(cards.map(\.title), ["I kwartał 2027 (okres trwa)", "IV kwartał 2026"])
+        XCTAssertEqual(cards[1].lines.count, 1)
+    }
+
+    func testNoEstimatesWhilePendingOrUnavailable() throws {
+        XCTAssertEqual(load(try folder(estimateEntries(), completeAt: nil)).estimates, [])
+
+        let dir = try folder(estimateEntries())
+        try Data("{\"nip\":\"1111111111\",\"environment\":\"prod\"}\n".utf8).write(to: dir.appendingPathComponent("identity.json"))
+        XCTAssertEqual(load(dir).estimates, [])
+    }
+
+    // MARK: exclusions
+
+    private func exclusionsFile() throws -> URL { try temporaryDirectory().appendingPathComponent("estimate-exclusions.json") }
+
+    func testExclusionsChangeOnlyTheEstimate() throws {
+        let excludedLine = line(.buyer, "2026-12-05", nip("3333333333", "Gamma"), net: 400, vat: 100)
+        let entries = estimateEntries() + [excludedLine]
+        let dir = try folder(entries)
+        let file = try exclusionsFile()
+        let before = load(dir, exclusions: file)
+        let yearLine = yearSummary(dataDir: dir, ledgerCompleted: true, now: NOW)
+
+        try setEstimateExclusion(excludedLine.ksefNumber, excluded: true, url: file)
+        let after = load(dir, exclusions: file)
+
+        XCTAssertEqual(before.estimates[0].lines[0], vatLine("3284,20 PLN", "330,00 PLN", "do zapłaty 2954,20 PLN"))
+        XCTAssertEqual(after.estimates[0].lines[0], vatLine("3284,20 PLN", "230,00 PLN", "do zapłaty 3054,20 PLN"))
+        XCTAssertEqual(after.estimates[0].lines[1], before.estimates[0].lines[1])
+        XCTAssertEqual(
+            after.estimates[0].notes.last, "Pominięte przez Ciebie: 1 faktura zakupu — VAT naliczony 100,00 PLN nie jest wliczony."
+        )
+        XCTAssertEqual(after.estimates[1], before.estimates[1])
+        let year = try XCTUnwrap(after.years.first)
+        let december = year.months[11]
+        XCTAssertEqual(december.inputVat, "330,00 PLN*")
+        XCTAssertEqual(december.difference, formatAmount(2954.2, "PLN"))
+        XCTAssertEqual(year.months[10].inputVat, "0,00 PLN")
+        XCTAssertEqual(year.total.inputVat, "330,00 PLN*")
+        XCTAssertEqual(year.captionNote, "* zawiera faktury pominięte w szacunku.")
+        XCTAssertNil(try XCTUnwrap(before.years.first).captionNote)
+        XCTAssertEqual(year.suppliers, try XCTUnwrap(before.years.first).suppliers.map { party in
+            PartyRow(id: party.id, name: party.name, identifier: party.identifier, amount: party.amount, count: party.count,
+                     invoices: party.invoices.map { InvoiceRow(id: $0.id, text: $0.text, url: $0.url, excludable: $0.excludable, excluded: $0.id == excludedLine.ksefNumber) })
+        })
+        XCTAssertEqual(year.suppliers.flatMap(\.invoices).filter(\.excluded).map(\.id), [excludedLine.ksefNumber])
+        XCTAssertEqual(yearSummary(dataDir: dir, ledgerCompleted: true, now: NOW), yearLine)
+    }
+
+    func testExclusionsNeverTouchSalesOrTheRyczalt() throws {
+        let sale = line(.seller, "2026-12-05", net: 400, vat: 100)
+        let dir = try folder([sale])
+        let file = try exclusionsFile()
+        try Data("{\"excluded\":[\"\(sale.ksefNumber)\"]}\n".utf8).write(to: file)
+
+        let cards = load(dir, exclusions: file).estimates
+
+        XCTAssertEqual(cards[0].lines[0], vatLine("100,00 PLN", "0,00 PLN", "do zapłaty 100,00 PLN"))
+        XCTAssertEqual(cards[0].notes, [])
+        XCTAssertNil(load(dir, exclusions: file).years.first?.captionNote)
+        XCTAssertEqual(load(dir, exclusions: file).years.first?.clients.flatMap(\.invoices).map(\.excluded), [false])
+    }
+
+    func testExclusionsSurviveARebuild() throws {
+        let purchase = line(.buyer, "2026-12-05", nip("3333333333", "Gamma"), net: 400, vat: 100)
+        let dir = try temporaryDirectory()
+        let v1 = String(try ledgerLineText(purchase).split(separator: ",\"permanentStorageDate\"")[0]) + "}\n"
+        try Data(v1.utf8).write(to: dir.appendingPathComponent("ledger.jsonl"))
+        try Data("{\"nip\":\"5265877635\",\"environment\":\"prod\"}\n".utf8).write(to: dir.appendingPathComponent("identity.json"))
+        let file = try exclusionsFile()
+        try setEstimateExclusion(purchase.ksefNumber, excluded: true, url: file)
+
+        XCTAssertTrue(try upgradeLedgerFolder(dir, settings: settings(dir), since: 2025, log: { _ in }))
+        let rebuilt = try Ledger.open(dataDir: dir)
+        try rebuilt.add(purchase)
+        try rebuilt.writeCompleteAt(instant("2026-12-15T09:00:00Z"))
+
+        let content = load(dir, exclusions: file)
+
+        XCTAssertEqual(content.estimates[0].lines[0], vatLine("0,00 PLN", "0,00 PLN", "do zapłaty 0,00 PLN"))
+        XCTAssertEqual(content.years.first?.suppliers.first?.invoices.map(\.excluded), [true])
+        XCTAssertTrue(exists(dir.appendingPathComponent("ledger-v1.jsonl")))
+    }
+
+    private func ledgerLineText(_ entry: LedgerEntry) throws -> String {
+        let scratch = try temporaryDirectory()
+        try Ledger.open(dataDir: scratch).add(entry)
+        return try text(scratch.appendingPathComponent("ledger.jsonl"))
+    }
+
+    func testAnUnreadableExclusionListCountsEverything() throws {
+        let purchase = line(.buyer, "2026-12-05", nip("3333333333", "Gamma"), net: 400, vat: 100)
+        let dir = try folder([purchase])
+        let file = try exclusionsFile()
+        try Data("garbage".utf8).write(to: file)
+
+        let content = load(dir, exclusions: file)
+
+        XCTAssertEqual(
+            content.notices.last,
+            SummaryNotice(text: "Nie można odczytać listy pominiętych faktur — szacunek liczy wszystkie.", tone: .warning)
+        )
+        XCTAssertEqual(content.estimates[0].lines[0], vatLine("0,00 PLN", "100,00 PLN", "nadwyżka naliczonego 100,00 PLN"))
+        XCTAssertEqual(content.years.first?.suppliers.first?.invoices.map(\.excluded), [false])
     }
 }
