@@ -590,7 +590,7 @@ These win over the text above where they differ.
 - **Invoice rows.** The amount is its own column. A row links to KSeF only when its issue date and hash have the expected shape. A currency that is not three capital letters is shown through `displayText`.
 - **Sums.** An overflowing sum makes the summary unavailable (`Uszkodzony plik ledger.jsonl`), never a crash.
 - **Exclusions.** A failed write shows `Nie udało się zapisać zmiany „Pomiń w szacunku”: <reason>` in the window.
-- **Accepted limits.** The invoice folder is trusted against other local software (symlinks inside it are followed). A `since` edited by hand costs metadata queries. The sales problem is not persisted.
+- **Accepted limits.** The invoice folder is trusted against other local software (symlinks inside it are followed). A `since` edited by hand fetches nothing (the ledger resumes from its checkpoint) and only changes which years the summary claims to cover. The sales problem is not persisted.
 
 ## 8. Risks
 

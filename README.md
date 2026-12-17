@@ -273,7 +273,7 @@ Questions only the owner can answer, because they decide what the estimates mean
 ## Known limits
 
 - The invoice folder is trusted against other local software: a symlink inside it (for example `invoices/` or `sales/`) is followed, so another program that can write to the folder can redirect where invoices are stored or read from. The app does not defend against that.
-- `since` in `ledger-state.json` is not checked. Editing it by hand to an earlier year makes the next runs rebuild from 1 January of that year, which costs metadata queries (about 4 per side for each extra year, against 20 per hour), and a later year hides the earlier ones.
+- `since` in `ledger-state.json` is not checked. Editing it by hand rebuilds nothing and costs no metadata queries: the ledger resumes from each side's checkpoint whenever that is at or after the start it computes (1 January of the earlier of the previous year and `since`; `LedgerTests.testAnEarlierSinceDoesNotMoveACheckpointThatIsAlreadyPast`, `testAnExplicitRebuildYearSetsTheFloor`), so an earlier year fetches nothing and only changes which years the summary claims to cover, which makes it show a previous year that the ledger does not hold, and a later year hides the earlier ones (`Brak danych za ten okres: …`).
 
 ## Troubleshooting
 

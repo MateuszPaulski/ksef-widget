@@ -1,8 +1,9 @@
 import XCTest
 @testable import KsefCore
 
-// Query budget: one run costs 1 (purchase download) + 8 + 8 (ledger from 1 January of the previous year, 90-day windows)
-// = 17 in the second half of a year, up to 19 at its end; TEST allows 20 per hour, so this is the only E2E to run in that hour.
+// Query budget: one run costs 1 (purchase download) + the 90-day windows of both sides from 1 January of the previous year, and
+// that count grows with the date, one more window per side as the year goes on: 1 + 8 + 8 = 17 in mid-December, 19 from
+// 22 December. TEST allows 20 per hour, so this is the only E2E to run in that hour.
 private let queryLimitPerHour = 20
 
 /// Counts the metadata queries the run sends; everything else passes through.

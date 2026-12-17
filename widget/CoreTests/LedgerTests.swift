@@ -362,6 +362,16 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(resumedWindows.value.first?.from, "2025-03-01T00:00:00.000Z")
     }
 
+    func testAnEarlierSinceDoesNotMoveACheckpointThatIsAlreadyPast() async throws {
+        let ledger = try Ledger.open(dataDir: try temporaryDirectory())
+        try ledger.writeCheckpoint(.buyer, "2026-11-01T00:00:00.000Z")
+        let windows = Locked<[Window]>([])
+
+        _ = try await sync(.buyer, ledger, queries(windows), year: 2026, floorYear: 2023, now: instant("2026-12-15T08:00:00Z"))
+
+        XCTAssertEqual(windows.value.first?.from, "2026-11-01T00:00:00.000Z")
+    }
+
     func testAppendsEachInvoiceOnceAcrossReListedWindows() async throws {
         let dir = try temporaryDirectory()
         let invoice = metadata()
