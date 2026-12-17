@@ -36,12 +36,14 @@ check_hardened() {
 # Compares normalised plists, never identities, so it holds for any signature.
 check_entitlements() {
   local bundle=$1 expected=${2:-} actual wanted raw
-  raw=$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null)
+  raw=$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null) \
+    || { echo "error: codesign could not read the entitlements of $bundle" >&2; return 1; }
   if [[ -n $raw ]]; then
     actual=$(print -r -- "$raw" | plutil -convert xml1 -o - - 2>/dev/null) || actual=$raw
   fi
   if [[ -n $expected ]]; then
     wanted=$(plutil -convert xml1 -o - "$expected" 2>/dev/null)
+    [[ -n $wanted ]] || { echo "error: $expected is missing, unreadable or empty" >&2; return 1; }
   fi
   if [[ "$actual" != "$wanted" ]]; then
     echo "error: $bundle entitlements differ from ${expected:-none}" >&2
@@ -55,7 +57,7 @@ xcodegen generate --spec widget/project.yml --project widget || exit 1
 BUILD_LOG=$(mktemp -t ksef-build) || exit 1
 xcodebuild -project widget/KsefWidget.xcodeproj -scheme KsefWidget -configuration Release \
   -destination 'platform=macOS,arch=arm64' -derivedDataPath widget/build -quiet \
-  KSEF_BUILD="$(git -C $REPO describe --always --dirty)" CURRENT_PROJECT_VERSION="$(git -C $REPO rev-list --count HEAD)" \
+  KSEF_BUILD="$(git -C "$REPO" describe --always --dirty)" CURRENT_PROJECT_VERSION="$(git -C "$REPO" rev-list --count HEAD)" \
   clean build > $BUILD_LOG 2>&1
 BUILD_STATUS=$?
 cat $BUILD_LOG
