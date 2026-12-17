@@ -302,6 +302,21 @@ final class SummaryTests: XCTestCase {
         )
     }
 
+    func testAnOverflowingLedgerSumMakesTheSummaryUnavailableInsteadOfCrashing() throws {
+        let maximal = 9_999_999_999.99
+        let dir = try temporaryDirectory()
+        let ledger = try Ledger.open(dataDir: dir)
+        for _ in 0..<9_300 { try ledger.add(line(.seller, "2026-12-02", nip("1111111111"), net: maximal)) }
+        try ledger.setSince(2026)
+        try ledger.writeCompleteAt(instant("2026-12-15T09:00:00Z"))
+
+        let content = load(dir, permille: 1000)
+
+        XCTAssertEqual(content.notices, [SummaryNotice(text: "Podsumowanie niedostępne: Uszkodzony plik ledger.jsonl", tone: .error)])
+        XCTAssertEqual(content.estimates, [])
+        XCTAssertEqual(content.years, [])
+    }
+
     func testAnotherIdentityIsRefused() throws {
         let dir = try folder([line(.buyer, "2026-01-02", nip("1111111111"), net: 1)])
         try Data("{\"nip\":\"1111111111\",\"environment\":\"prod\"}\n".utf8).write(to: dir.appendingPathComponent("identity.json"))

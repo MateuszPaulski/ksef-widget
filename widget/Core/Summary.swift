@@ -80,7 +80,6 @@ private let invoiceNumberLimit = 60
 private let identifierLimit = 40
 private let messageLimit = 300
 nonisolated(unsafe) private let invoiceHashPattern = /[A-Za-z0-9+\/]{43}=/  // SHA-256, Base64
-private let unreadableLedger = "Uszkodzony plik ledger.jsonl"
 
 /// The noun after the count: 1 faktura, 2–4 faktury (not 12–14), else faktur.
 func invoicesLabel(_ n: Int) -> String {
@@ -104,31 +103,32 @@ private struct MonthSums {
     var outputVat: Int64 = 0
     var excludedPurchases = 0
 
-    mutating func add(_ priced: PricedEntry, excluded: Set<String>) {
+    mutating func add(_ priced: PricedEntry, excluded: Set<String>) throws {
         switch priced.entry.subjectType {
         case .buyer:
-            expenses.addGrosze(priced.net, priced.entry.currency)
-            inputVat += priced.vat
+            try expenses.addGrosze(priced.net, priced.entry.currency)
+            inputVat = try checked(inputVat.addingReportingOverflow(priced.vat))
             if excluded.contains(priced.entry.ksefNumber) { excludedPurchases += 1 }
         case .seller:
-            incomes.addGrosze(priced.net, priced.entry.currency)
-            outputVat += priced.vat
+            try incomes.addGrosze(priced.net, priced.entry.currency)
+            outputVat = try checked(outputVat.addingReportingOverflow(priced.vat))
         }
     }
 
-    mutating func add(_ other: MonthSums) {
-        for (currency, sum) in other.expenses.sums { expenses.addGrosze(sum, currency) }
-        for (currency, sum) in other.incomes.sums { incomes.addGrosze(sum, currency) }
-        inputVat += other.inputVat
-        outputVat += other.outputVat
+    mutating func add(_ other: MonthSums) throws {
+        for (currency, sum) in other.expenses.sums { try expenses.addGrosze(sum, currency) }
+        for (currency, sum) in other.incomes.sums { try incomes.addGrosze(sum, currency) }
+        inputVat = try checked(inputVat.addingReportingOverflow(other.inputVat))
+        outputVat = try checked(outputVat.addingReportingOverflow(other.outputVat))
         excludedPurchases += other.excludedPurchases
     }
 
-    func row(_ label: String) -> MonthRow {
+    func row(_ label: String) throws -> MonthRow {
         MonthRow(
             label: label, expenses: cells(expenses), incomes: cells(incomes),
             inputVat: formatGrosze(inputVat, "PLN") + (excludedPurchases > 0 ? "*" : ""),
-            outputVat: formatGrosze(outputVat, "PLN"), difference: formatGrosze(outputVat - inputVat, "PLN")
+            outputVat: formatGrosze(outputVat, "PLN"),
+            difference: formatGrosze(try checked(outputVat.subtractingReportingOverflow(inputVat)), "PLN")
         )
     }
 
@@ -189,7 +189,7 @@ private func invoiceRow(_ priced: PricedEntry, settings: Settings, excluded: Set
     )
 }
 
-private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: Set<String>, remainderName: String) -> [PartyRow] {
+private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: Set<String>, remainderName: String) throws -> [PartyRow] {
     var accumulators: [String: PartyAccumulator] = [:]
     for priced in entries {
         let entry = priced.entry
@@ -204,7 +204,7 @@ private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: 
             let name = displayText(entry.counterpartyName ?? "", limit: nameLimit)
             if !name.isEmpty { party.label = name }
         }
-        party.totals.addGrosze(priced.net, entry.currency)
+        try party.totals.addGrosze(priced.net, entry.currency)
         party.count += 1
         party.invoices.append((entry.issueDate + entry.ksefNumber, invoiceRow(priced, settings: settings, excluded: excluded)))
         accumulators[key] = party
@@ -224,7 +224,7 @@ private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: 
     let rest = ranked.dropFirst(topPartyCount)
     if !rest.isEmpty {
         var totals = Totals()
-        for item in rest { for (currency, sum) in item.party.totals.sums { totals.addGrosze(sum, currency) } }
+        for item in rest { for (currency, sum) in item.party.totals.sums { try totals.addGrosze(sum, currency) } }
         let count = rest.reduce(0) { $0 + $1.party.count }
         rows.append(PartyRow(
             id: "remainder", name: remainderName, identifier: nil, amount: formatTotals(totals),
@@ -236,15 +236,15 @@ private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: 
 
 private func yearContent(
     _ year: Int, entries: [PricedEntry], lastMonthShown: Int, settings: Settings, excluded: Set<String>
-) -> YearContent {
+) throws -> YearContent {
     let ofYear = entries.filter { $0.entry.issueDate.hasPrefix("\(year)-") }
     var byMonth = [MonthSums](repeating: MonthSums(), count: 12)
-    for priced in ofYear where (1...12).contains(priced.month) { byMonth[priced.month - 1].add(priced, excluded: excluded) }
+    for priced in ofYear where (1...12).contains(priced.month) { try byMonth[priced.month - 1].add(priced, excluded: excluded) }
     var total = MonthSums()
-    for sums in byMonth { total.add(sums) }
-    return YearContent(
+    for sums in byMonth { try total.add(sums) }
+    return try YearContent(
         year: year,
-        months: (0..<lastMonthShown).map { byMonth[$0].row(monthNames[$0]) },
+        months: (0..<lastMonthShown).map { try byMonth[$0].row(monthNames[$0]) },
         total: total.row("Razem"),
         suppliers: topParties(
             ofYear.filter { $0.entry.subjectType == .buyer }, settings: settings, excluded: excluded, remainderName: "Pozostali dostawcy"
@@ -286,7 +286,7 @@ private func foreignInvoicesNote(count: Int, sums: [(String, Int64)]) -> String 
 
 private func estimateCard(
     _ period: Period, ongoing: Bool, since: Int, entries: [PricedEntry], settings: Settings, excluded: Set<String>
-) -> EstimateCard {
+) throws -> EstimateCard {
     let title = period.title + (ongoing ? " (okres trwa)" : "")
     guard period.year >= since else {
         return EstimateCard(
@@ -305,23 +305,25 @@ private func estimateCard(
         if advanceInvoiceTypes.contains(entry.invoiceType) { advance += 1 }
         switch entry.subjectType {
         case .seller:
-            outputVat += priced.vat
-            sales.addGrosze(priced.net, entry.currency)
+            outputVat = try checked(outputVat.addingReportingOverflow(priced.vat))
+            try sales.addGrosze(priced.net, entry.currency)
             if entry.currency != "PLN" { foreignSales += 1 }
         case .buyer where excluded.contains(entry.ksefNumber):
             excludedCount += 1
-            excludedVat += priced.vat
+            excludedVat = try checked(excludedVat.addingReportingOverflow(priced.vat))
         case .buyer:
-            inputVat += priced.vat
+            inputVat = try checked(inputVat.addingReportingOverflow(priced.vat))
         }
     }
-    let balance = outputVat - inputVat
-    let result = balance >= 0 ? "do zapłaty \(formatGrosze(balance, "PLN"))" : "nadwyżka naliczonego \(formatGrosze(-balance, "PLN"))"
+    let balance = try checked(outputVat.subtractingReportingOverflow(inputVat))
+    let surplus = try checked(Int64.zero.subtractingReportingOverflow(balance))
+    let result = balance >= 0 ? "do zapłaty \(formatGrosze(balance, "PLN"))" : "nadwyżka naliczonego \(formatGrosze(surplus, "PLN"))"
     var lines = ["VAT należny \(formatGrosze(outputVat, "PLN")) − VAT naliczony \(formatGrosze(inputVat, "PLN")) = \(result)"]
     var notes: [String] = []
     if let permille = settings.ryczaltRatePermille {
         let revenue = sales.pln
-        let tax = revenue > 0 ? (revenue * Int64(permille) + 500) / 1000 : 0
+        let tax = revenue > 0
+            ? try checked(checked(revenue.multipliedReportingOverflow(by: Int64(permille))).addingReportingOverflow(500)) / 1000 : 0
         let rate = ryczaltRateText(permille)
         lines.append("Ryczałt \(rate)%: przychód netto \(formatGrosze(revenue, "PLN")) × \(rate)% = \(formatGrosze(tax, "PLN"))")
         if foreignSales > 0, !sales.others.isEmpty { notes.append(foreignInvoicesNote(count: foreignSales, sums: sales.others)) }
@@ -389,15 +391,19 @@ public func loadSummary(settings: Settings, now: Date, exclusionsURL: URL?, sale
             notices.append(SummaryNotice(text: "Nie można odczytać listy pominiętych faktur — szacunek liczy wszystkie.", tone: .warning))
         }
     }
-    let years = (since <= currentYear - 1 ? [currentYear, currentYear - 1] : [currentYear]).map { year in
-        // A future-dated invoice extends the table, so that the total stays the sum of the rows.
-        let lastMonth = year == currentYear
-            ? max(currentMonth, priced.filter { $0.entry.issueDate.hasPrefix("\(year)-") }.map(\.month).max() ?? 0) : 12
-        return yearContent(year, entries: priced, lastMonthShown: min(lastMonth, 12), settings: settings, excluded: excluded)
+    do {
+        let years = try (since <= currentYear - 1 ? [currentYear, currentYear - 1] : [currentYear]).map { year in
+            // A future-dated invoice extends the table, so that the total stays the sum of the rows.
+            let lastMonth = year == currentYear
+                ? max(currentMonth, priced.filter { $0.entry.issueDate.hasPrefix("\(year)-") }.map(\.month).max() ?? 0) : 12
+            return try yearContent(year, entries: priced, lastMonthShown: min(lastMonth, 12), settings: settings, excluded: excluded)
+        }
+        let (current, previous) = periods(year: currentYear, month: currentMonth, kind: settings.vatPeriod ?? .monthly)
+        let estimates = try [(current, true), (previous, false)].map {
+            try estimateCard($0.0, ongoing: $0.1, since: since, entries: priced, settings: settings, excluded: excluded)
+        }
+        return SummaryContent(notices: notices, estimates: estimates, years: years)
+    } catch {
+        return notice("Podsumowanie niedostępne: \(unreadableLedger)", .error)
     }
-    let (current, previous) = periods(year: currentYear, month: currentMonth, kind: settings.vatPeriod ?? .monthly)
-    let estimates = [(current, true), (previous, false)].map {
-        estimateCard($0.0, ongoing: $0.1, since: since, entries: priced, settings: settings, excluded: excluded)
-    }
-    return SummaryContent(notices: notices, estimates: estimates, years: years)
 }
