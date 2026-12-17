@@ -100,8 +100,13 @@ final class SettingsWindowController {
             dataDir: settings?.dataDir ?? app.paths.defaultDataDir.path, certificateName: nil, keyName: nil, password: "",
             hasStoredCredentials: storedCredentialsExist(), startAtLogin: loginStatus == .enabled,
             loginNeedsApproval: loginStatus == .requiresApproval,
-            notificationsAllowed: settings == nil ? nil : app.notificationsAllowed, message: message
+            notificationsAllowed: settings == nil ? nil : app.notificationsAllowed, credentialLine: credentialLine(of: app.paths.certificate),
+            message: message
         )
+    }
+
+    private func credentialLine(of certificate: URL) -> CredentialLine? {
+        credentialValidity(certificateURL: certificate, now: Date()).map(credentialSettingsLine)
     }
 
     private func storedCredentialsExist() -> Bool {
@@ -127,6 +132,7 @@ final class SettingsWindowController {
         if isCertificate {
             certificate = url
             model.form.certificateName = url.lastPathComponent
+            model.form.credentialLine = credentialLine(of: url)
         } else {
             key = url
             model.form.keyName = url.lastPathComponent
@@ -181,6 +187,7 @@ final class SettingsWindowController {
             model.form.keyName = nil
             model.form.password = ""
             model.form.hasStoredCredentials = true
+            model.form.credentialLine = credentialLine(of: paths.certificate)
             return SettingsMessage(text: saved.verified ? "Zapisano." : "Zapisano. Teraz naciśnij „Sprawdź połączenie”.", isError: false)
         } catch {
             return .failure(error)
