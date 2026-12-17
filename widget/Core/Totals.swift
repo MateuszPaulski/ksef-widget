@@ -41,12 +41,8 @@ struct Totals: Equatable, ExpressibleByDictionaryLiteral {
     var others: [(String, Int64)] { sums.filter { $0.key != "PLN" && $0.value != 0 }.sorted { $0.key < $1.key }.map { ($0.key, $0.value) } }
 }
 
-/// A currency from the ledger is shown as is only when it is three capitals; anything else is cut down like any other text.
-func currencyText(_ code: String) -> String {
-    if code.wholeMatch(of: currencyPattern) != nil { return code }
-    let shown = displayText(code, limit: 3)
-    return shown.isEmpty ? "?" : shown
-}
+/// A currency from the ledger is shown only when it is three capitals; any other text could pass for a real code once cleaned up.
+func currencyText(_ code: String) -> String { code.wholeMatch(of: currencyPattern) != nil ? code : "?" }
 
 func formatGrosze(_ grosze: Int64, _ currency: String) -> String { formatAmount(Double(grosze) / 100, currencyText(currency)) }
 

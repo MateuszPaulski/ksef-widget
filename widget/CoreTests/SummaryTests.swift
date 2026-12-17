@@ -425,7 +425,9 @@ final class SummaryTests: XCTestCase {
             line(.buyer, "2026-01-03", nip("2222222222", "B"), net: 20, currency: "gbp"),
             line(.buyer, "2026-01-04", nip("3333333333", "C"), net: 30, currency: "\u{200E}"),
             line(.buyer, "2026-01-05", nip("4444444444", "D"), net: 40, currency: "DOLARY **x**"),
-            line(.seller, "2026-01-06", nip("5555555555", "E"), net: 50, currency: "USD"),
+            line(.buyer, "2026-01-06", nip("6666666666", "F"), net: 60, currency: "\u{200E}PLN"),
+            line(.buyer, "2026-01-07", nip("7777777777", "G"), net: 70, currency: ""),
+            line(.seller, "2026-01-08", nip("5555555555", "E"), net: 50, currency: "USD"),
         ]
 
         let content = load(try folder(entries))
@@ -433,12 +435,19 @@ final class SummaryTests: XCTestCase {
 
         let shown = year.suppliers.flatMap { [$0.amount] + $0.invoices.map(\.amount) } + year.months[0].expenses
         XCTAssertFalse(shown.joined().contains("\u{202E}") || shown.joined().contains("\u{200E}"))
-        XCTAssertEqual(year.months[0].expenses, ["0,00 PLN", "+ 40,00 DO…", "+ 20,00 gbp", "+ 30,00 ?", "+ 10,00 EUR"])
-        XCTAssertEqual(
-            year.suppliers.map(\.amount), ["0,00 PLN + 10,00 EUR", "0,00 PLN + 20,00 gbp", "0,00 PLN + 30,00 ?", "0,00 PLN + 40,00 DO…"]
-        )
-        XCTAssertEqual(year.suppliers.flatMap { $0.invoices.map(\.amount) }, ["10,00 EUR", "20,00 gbp", "30,00 ?", "40,00 DO…"])
+        XCTAssertEqual(year.months[0].expenses, ["0,00 PLN", "+ 70,00 ?", "+ 40,00 ?", "+ 20,00 ?", "+ 30,00 ?", "+ 60,00 ?", "+ 10,00 ?"])
+        XCTAssertEqual(year.suppliers.count, 6)
+        XCTAssertTrue(year.suppliers.allSatisfy { $0.amount.hasPrefix("0,00 PLN + ") && $0.amount.hasSuffix(",00 ?") })
+        XCTAssertEqual(Set(year.suppliers.flatMap { $0.invoices.map(\.amount) }), ["10,00 ?", "20,00 ?", "30,00 ?", "40,00 ?", "60,00 ?", "70,00 ?"])
         XCTAssertEqual(year.months[0].incomes, ["0,00 PLN", "+ 50,00 USD"])
+    }
+
+    func testTheCurrencyTextIsTheCodeOnlyForThreeCapitals() {
+        XCTAssertEqual(["PLN", "EUR", "USD"].map(currencyText), ["PLN", "EUR", "USD"])
+        XCTAssertEqual(
+            ["\u{200E}PLN", "pln", "Pln", "PL", "PLNN", "DOLARY **x**", "", "\u{202E}EUR", "PL N", "PLN\n"].map(currencyText),
+            Array(repeating: "?", count: 10)
+        )
     }
 
     func testInvoicesLabel() {
