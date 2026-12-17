@@ -86,14 +86,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
         if store.salesTornLineDropped && !options.dryRun { reportNotes.append(tornLineNote(salesIndexName)) }
         // Before the rewind sets one: invoices an earlier run saved but did not announce are new unless that run left a recovery open.
         let openedRecoverUntilMillis = store.recoverUntil.flatMap(KsefTime.millis)
-        if !options.dryRun {
-            shrink = try store.rewindIfIndexShrank(start: "\(settings.startDate)T00:00:00Z")
-            if let shrink {
-                log("index has \(shrink.found) entries, state expects \(shrink.expected): checkpoint rewound")
-                reportNotes.append(indexShrinkNote(shrink))
-            }
-            recoverUntilMillis = store.recoverUntil.flatMap(KsefTime.millis)
-        }
+        // Before the rewind, which can throw: a failed run must still list and announce what an earlier run saved.
         if !options.dryRun, let markURL = options.announceMarkURL {
             let unannounced = unannouncedEntries(
                 store.entries, entryLines: store.entryLines, lineCount: store.indexLineCount, mark: readAnnounceMark(markURL),
@@ -108,6 +101,14 @@ public func run(_ options: RunOptions) async -> RunSummary {
                 // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
                 saveAnnounceMark(indexLines: store.indexLineCount, dataDir: dataDir, to: markURL, log: log)
             }
+        }
+        if !options.dryRun {
+            shrink = try store.rewindIfIndexShrank(start: "\(settings.startDate)T00:00:00Z")
+            if let shrink {
+                log("index has \(shrink.found) entries, state expects \(shrink.expected): checkpoint rewound")
+                reportNotes.append(indexShrinkNote(shrink))
+            }
+            recoverUntilMillis = store.recoverUntil.flatMap(KsefTime.millis)
         }
         // After the unannounced entries are read: a wrong key must still announce what an earlier run saved.
         let credentials = try loadCredentials(certificateURL: options.certificateURL, keyURL: options.keyURL, password: options.keyPassword)

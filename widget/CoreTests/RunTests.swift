@@ -2061,6 +2061,28 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(mark(r)?.indexLines, 2)
     }
 
+    func testAFailedRewindStillAnnouncesInvoicesSavedEarlier() async throws {
+        let r = rig(announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2, 3, 4, 5], markLines: 3)
+        // The state says nine entries, the index holds five: a shrink is detected, and the immutable file makes the rewind's write fail.
+        let statePath = r.dataDir.appendingPathComponent("state.json")
+        try Data("{\"checkpoint\":\"2026-11-20T09:06:00.1234567+00:00\",\"indexEntries\":9}\n".utf8).write(to: statePath)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: statePath.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: statePath.path) }
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .failed)
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/4", "FV/5"])
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: błąd pobierania faktur"])
+        XCTAssertTrue(r.notifications.value[0].message.hasSuffix(" Zapisano wcześniej: 2."), r.notifications.value[0].message)
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("FV/4") && report.contains("FV/5") && !report.contains("FV/3"))
+        XCTAssertEqual(mark(r)?.indexLines, 5)
+        let requests = await r.fake.requests.count
+        XCTAssertEqual(requests, 0)
+    }
+
     func testUnannouncedInvoicesAreAnnouncedWhenTheKeyPasswordIsWrong() async throws {
         let r = rig(keyPassword: "wrong", announceMarkURL: markURL())
         try prepare(r, saved: [1, 2], markLines: 1)
