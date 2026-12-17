@@ -45,14 +45,14 @@ final class MenuItemsTests: XCTestCase {
             ],
             summary: MenuModel.Line(text: "2026 netto · wydatki 1,00 PLN", warning: false),
             rows: [
-                MenuModel.Row(title: "\u{2068}Orange\u{2069} — 1,00 PLN — 15.12", url: url),
+                MenuModel.Row(title: "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12", url: url),
                 MenuModel.Row(title: "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", url: nil),
             ]
         ))
 
         XCTAssertEqual(labels(items), [
             "Jeszcze nie pobierano", "Certyfikat wygasa za 12 dni", "Pobrano częściowo", "2026 netto · wydatki 1,00 PLN", "-",
-            "\u{2068}Orange\u{2069} — 1,00 PLN — 15.12", "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", "-",
+            "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12", "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", "-",
             "Pobierz teraz", "Podsumowanie…", "Ustawienia…", "Otwórz folder faktur", "-", "Wersja 1.0 (abc)", "Zakończ",
         ])
     }

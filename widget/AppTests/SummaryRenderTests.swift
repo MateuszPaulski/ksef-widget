@@ -4,7 +4,7 @@ import SwiftUI
 import XCTest
 
 private let NOW = Date(timeIntervalSince1970: 1_797_328_800)  // 2026-12-15T10:00:00Z
-private let ORANGE = "Nip 5260250995"
+private let ALFA = "Nip 5260250991"
 private let EVIL = "Nip 7010000001"
 
 private struct Line {
@@ -27,7 +27,7 @@ final class SummaryRenderTests: XCTestCase {
 
     private func ksefNumber(_ subject: String, _ date: String) -> String {
         counter += 1
-        let nip = subject == "Subject1" ? "5265877635" : "5260250995"
+        let nip = subject == "Subject1" ? "5265877635" : "5260250991"
         return "\(nip)-\(date.replacingOccurrences(of: "-", with: ""))-\(String(format: "%06X", counter))123456-AB"
     }
 
@@ -75,26 +75,26 @@ final class SummaryRenderTests: XCTestCase {
     // MARK: content
 
     private func realistic() throws -> SummaryContent {
-        let orange = supplier("5260250995", "Orange Polska S.A.")
-        let hetzner = supplier("7740001454", "Hetzner Online GmbH")
-        let allegro = supplier("5252674818", "Allegro.pl sp. z o.o.")
+        let alfa = supplier("5260250991", "Dostawca Alfa Sp. z o.o.")
+        let gamma = supplier("7740001451", "Serwer Gamma GmbH")
+        let beta = supplier("5252674811", "Hurtownia Beta S.A.")
         var ledger = ""
         var excluded = ""
         for month in 1...12 {
             let date = "2026-\(String(format: "%02d", month))-12"
-            let orangeNumber = ksefNumber("Subject2", date)
-            if month == 12 { excluded = orangeNumber }
-            ledger += text(Line(subject: "Subject2", date: date, net: 1000 + Double(month) * 10, vat: (1000 + Double(month) * 10) * 0.23, number: "FV/OP/\(month)/2026", party: orange), number: orangeNumber)
-            ledger += text(Line(subject: "Subject2", date: date, net: 49.9, vat: 0, currency: "EUR", number: "H\(month)0022", party: hetzner))
+            let alfaNumber = ksefNumber("Subject2", date)
+            if month == 12 { excluded = alfaNumber }
+            ledger += text(Line(subject: "Subject2", date: date, net: 1000 + Double(month) * 10, vat: (1000 + Double(month) * 10) * 0.23, number: "FV/OP/\(month)/2026", party: alfa), number: alfaNumber)
+            ledger += text(Line(subject: "Subject2", date: date, net: 49.9, vat: 0, currency: "EUR", number: "H\(month)0022", party: gamma))
             if month % 3 == 0 {
-                ledger += text(Line(subject: "Subject2", date: date, net: 300.5, vat: 69.12, number: "ALG/\(month)", party: allegro))
+                ledger += text(Line(subject: "Subject2", date: date, net: 300.5, vat: 69.12, number: "ALG/\(month)", party: beta))
             }
             ledger += text(Line(subject: "Subject1", date: date, net: 9000, vat: 2070, number: "FS/\(month)/2026", party: ("Nip", "5213456789", "Klient Jeden Sp. z o.o.")))
             if month % 3 == 1 {
                 ledger += text(Line(subject: "Subject1", date: date, net: 1500, vat: 345, number: "FS/\(month)/B", party: ("Nip", "1132654892", "Pracownia Zielona")))
             }
         }
-        ledger += text(Line(subject: "Subject2", date: "2026-07-20", net: -100, vat: -23, type: "Kor", number: "KOR/OP/7/2026", party: orange))
+        ledger += text(Line(subject: "Subject2", date: "2026-07-20", net: -100, vat: -23, type: "Kor", number: "KOR/OP/7/2026", party: alfa))
         for (offset, name) in ["Drukarnia Delta Sp. z o.o.", "Kawiarnia Epsilon", "Kurier Zeta S.A.", "Biuro Eta Sp. z o.o."].enumerated() {
             ledger += text(Line(
                 subject: "Subject2", date: "2026-06-0\(offset + 1)", net: 40 + Double(offset), vat: 9.2, number: "DR/\(offset + 1)",
@@ -103,7 +103,7 @@ final class SummaryRenderTests: XCTestCase {
         }
         for month in [9, 10, 11, 12] {
             let date = "2025-\(month)-10"
-            ledger += text(Line(subject: "Subject2", date: date, net: 900, vat: 207, number: "FV/OP/\(month)/2025", party: orange))
+            ledger += text(Line(subject: "Subject2", date: date, net: 900, vat: 207, number: "FV/OP/\(month)/2025", party: alfa))
             ledger += text(Line(subject: "Subject1", date: date, net: 7000, vat: 1610, number: "FS/\(month)/2025", party: ("Nip", "5213456789", "Klient Jeden Sp. z o.o.")))
         }
         let dir = try folder(ledger: ledger, state: "{\"completeAt\":\"2026-12-15T09:00:00.000Z\",\"since\":2025}\n")
@@ -131,7 +131,7 @@ final class SummaryRenderTests: XCTestCase {
         let duplicated = text(Line(subject: "Subject1", date: "2026-03-20", net: 5000, vat: 1150, number: "FS/1", party: ("None", "", "")), number: "5265877635-20260320-000001123456-AB")
         ledger += duplicated + duplicated
         ledger += text(Line(subject: "Subject1", date: "2026-02-20", net: 3000, vat: 690, number: "FS/2", party: ("VatUe", "DE123456789", "**Kunde** GmbH")))
-        let state = "{\"completeAt\":\"2026-12-15T09:00:00.000Z\",\"since\":2026,\"skipped\":[{\"subjectType\":\"Subject2\",\"ksefNumber\":\"5260250995-20260301-000009123456-AB\"}]}\n"
+        let state = "{\"completeAt\":\"2026-12-15T09:00:00.000Z\",\"since\":2026,\"skipped\":[{\"subjectType\":\"Subject2\",\"ksefNumber\":\"5260250991-20260301-000009123456-AB\"}]}\n"
         let dir = try folder(ledger: ledger, state: state)
         return loadSummary(
             settings: settings(dir, period: .quarterly, permille: nil), now: NOW, exclusionsURL: nil,
@@ -144,7 +144,7 @@ final class SummaryRenderTests: XCTestCase {
     }
 
     private func unavailable() throws -> SummaryContent {
-        let good = text(Line(subject: "Subject2", date: "2026-03-01", net: 1, vat: 0, number: "FV/1", party: supplier("5260250995", "Orange")))
+        let good = text(Line(subject: "Subject2", date: "2026-03-01", net: 1, vat: 0, number: "FV/1", party: supplier("5260250991", "Dostawca Alfa")))
         let dir = try folder(ledger: good + "{\"ksefNumber\":\n" + good, state: "{\"completeAt\":\"2026-12-15T09:00:00.000Z\",\"since\":2026}\n")
         return loadSummary(settings: settings(dir, period: .monthly, permille: 120), now: NOW, exclusionsURL: nil, salesProblem: nil)
     }
@@ -155,7 +155,7 @@ final class SummaryRenderTests: XCTestCase {
         let content = try realistic()
         XCTAssertEqual(content.years.map(\.year), [2026, 2025])
         let first = try XCTUnwrap(content.years.first)
-        XCTAssertEqual(first.suppliers.first?.id, ORANGE)
+        XCTAssertEqual(first.suppliers.first?.id, ALFA)
         XCTAssertEqual(first.suppliers.first?.invoices.filter(\.excluded).count, 1)
         XCTAssertEqual(first.captionNote, "* zawiera faktury pominięte w szacunku.")
         XCTAssertEqual(first.suppliers.last?.name, "Pozostali dostawcy")
@@ -198,7 +198,7 @@ final class SummaryRenderTests: XCTestCase {
     }
 
     private func render(
-        _ content: SummaryContent, name: String, expanded: Set<String> = [ORANGE], appearance: NSAppearance.Name = .aqua,
+        _ content: SummaryContent, name: String, expanded: Set<String> = [ALFA], appearance: NSAppearance.Name = .aqua,
         exclusionNotice: SummaryNotice? = nil
     ) throws {
         guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
