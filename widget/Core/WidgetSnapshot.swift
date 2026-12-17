@@ -107,13 +107,11 @@ struct PreviousRows {
     var today: String?
     var savedToday: Int?
     var yearSummary: YearSummaryLine?
-    var credentialNotice: String?
-    var credentialExpired = false
 }
 
 /// What a failure that never reached the invoice folder keeps from the snapshot on disk: its rows in index order (as
-/// `buildSnapshot` takes them), its day and the count saved that day (the rows hold at most `snapshotInvoices`), the
-/// year summary and the credential notice. A missing or malformed file, field or row yields nothing for it.
+/// `buildSnapshot` takes them), its day and the count saved that day (the rows hold at most `snapshotInvoices`) and the
+/// year summary. A missing or malformed file, field or row yields nothing for it.
 func readPreviousRows(_ url: URL) -> PreviousRows {
     guard let object = readSnapshotObject(url) else { return PreviousRows() }
     let invoices = (object["invoices"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).flatMap(previousInvoice) }
@@ -123,8 +121,7 @@ func readPreviousRows(_ url: URL) -> PreviousRows {
     }
     return PreviousRows(
         invoices: invoices.reversed(), today: object["today"] as? String, savedToday: object["savedToday"] as? Int,
-        yearSummary: summary, credentialNotice: object["credentialNotice"] as? String,
-        credentialExpired: object["credentialExpired"] as? Bool ?? false
+        yearSummary: summary
     )
 }
 

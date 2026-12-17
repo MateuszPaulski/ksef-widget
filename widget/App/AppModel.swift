@@ -84,7 +84,8 @@ final class AppModel {
             saved = summary.saved.count
         } catch {
             await reportSetupFailure(
-                errorMessage(error), snapshotURL: paths.snapshot, now: Date(), notify: { try await Notifier.post($0, $1) },
+                errorMessage(error), snapshotURL: paths.snapshot, certificateURL: paths.certificate, now: Date(),
+                notify: { try await Notifier.post($0, $1) },
                 log: { logger.notice("\($0, privacy: .public)") }
             )
         }

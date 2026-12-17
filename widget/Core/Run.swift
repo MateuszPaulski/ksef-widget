@@ -169,12 +169,12 @@ public func run(_ options: RunOptions) async -> RunSummary {
         } catch {
             log("could not read the index for the widget: \(errorMessage(error))")
         }
-        let validity = credentialValidity(certificateURL: options.certificateURL, now: finishedAt)
+        let credential = snapshotCredential(certificateURL: options.certificateURL, now: finishedAt)
         writeSnapshotLogging(
             buildSnapshot(
                 status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
                 yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil,
-                credentialNotice: validity.flatMap(credentialSnapshotNotice), credentialExpired: validity?.expired ?? false
+                credentialNotice: credential.notice, credentialExpired: credential.expired
             ),
             to: options.snapshotURL, log: log
         )
@@ -183,10 +183,16 @@ public func run(_ options: RunOptions) async -> RunSummary {
     return summary
 }
 
+private func snapshotCredential(certificateURL: URL?, now: Date) -> (notice: String?, expired: Bool) {
+    guard let certificateURL, let validity = credentialValidity(certificateURL: certificateURL, now: now) else { return (nil, false) }
+    return (credentialSnapshotNotice(validity), validity.expired)
+}
+
 /// For a problem found before a run can start (settings, credential files, Keychain): the same notify-once-a-day
-/// rule and a failed snapshot that keeps the previous rows, summary and notice, so the owner's data stays visible.
+/// rule and a failed snapshot that keeps the previous rows and summary, so the owner's data stays visible. The
+/// credential notice is recomputed from the certificate, never copied: it may have expired or been replaced since.
 public func reportSetupFailure(
-    _ message: String, snapshotURL: URL, now: Date,
+    _ message: String, snapshotURL: URL, certificateURL: URL?, now: Date,
     notify: @Sendable (String, String) async throws -> Void, log: @Sendable (String) -> Void
 ) async {
     log("setup failed: \(message)")
@@ -196,11 +202,11 @@ public func reportSetupFailure(
         await notifyLogging("KSeF: błąd pobierania faktur", message, notify: notify, log: log)
     }
     let previous = readPreviousRows(snapshotURL)
+    let credential = snapshotCredential(certificateURL: certificateURL, now: now)
     writeSnapshotLogging(
         buildSnapshot(
             status: .failed, reason: message, failureKey: message, invoices: previous.invoices, now: now,
-            yearSummary: previous.yearSummary, credentialNotice: previous.credentialNotice,
-            credentialExpired: previous.credentialExpired,
+            yearSummary: previous.yearSummary, credentialNotice: credential.notice, credentialExpired: credential.expired,
             savedToday: previous.today == warsawDay(now) ? previous.savedToday : nil
         ),
         to: snapshotURL, log: log

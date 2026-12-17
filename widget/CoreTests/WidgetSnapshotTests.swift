@@ -139,14 +139,13 @@ final class WidgetSnapshotTests: XCTestCase {
         let url = try snapshotFile()
         let summary = YearSummaryLine(text: "2026 netto", warning: true)
         try writeSnapshot(
-            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now, yearSummary: summary, credentialNotice: "n"), to: url
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now, yearSummary: summary), to: url
         )
 
         let previous = readPreviousRows(url)
 
         XCTAssertEqual(previous.invoices, Array(ten().suffix(8)))
         XCTAssertEqual(previous.yearSummary, summary)
-        XCTAssertEqual(previous.credentialNotice, "n")
         let rebuilt = buildSnapshot(status: .failed, reason: "x", failureKey: "x", invoices: previous.invoices, now: now)
         XCTAssertEqual(rebuilt.invoices, buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now).invoices)
     }
@@ -161,7 +160,6 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(previous.invoices.map(\.ksefNumber), ["K1"])
         XCTAssertNil(previous.invoices[0].sellerNip)
         XCTAssertNil(previous.yearSummary)
-        XCTAssertNil(previous.credentialNotice)
     }
 
     func testReadPreviousRowsIsEmptyForAMissingOrMalformedFile() throws {
@@ -172,7 +170,6 @@ final class WidgetSnapshotTests: XCTestCase {
             let previous = readPreviousRows(url)
             XCTAssertTrue(previous.invoices.isEmpty, text)
             XCTAssertNil(previous.yearSummary, text)
-            XCTAssertNil(previous.credentialNotice, text)
         }
     }
 
@@ -236,17 +233,6 @@ final class WidgetSnapshotTests: XCTestCase {
             buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: notice), to: url
         )
         XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("credentialExpired"))
-    }
-
-    func testReadPreviousRowsReadsTheExpiredMark() throws {
-        let url = try snapshotFile()
-        try writeSnapshot(
-            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: "n", credentialExpired: true), to: url
-        )
-        XCTAssertTrue(readPreviousRows(url).credentialExpired)
-
-        try writeSnapshot(buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: "n"), to: url)
-        XCTAssertFalse(readPreviousRows(url).credentialExpired)
     }
 
     func testTheSnapshotIsPrivate() throws {
