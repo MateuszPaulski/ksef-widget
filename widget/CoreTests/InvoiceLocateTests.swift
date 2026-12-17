@@ -75,7 +75,7 @@ final class InvoiceLocateTests: XCTestCase {
     }
 
     private func open(_ ref: InvoiceRef, settings: Settings? = nil) -> InvoiceOpenResult {
-        openInvoice(ref, settings: settings ?? self.settings(), now: Date())
+        openInvoice(ref, settings: settings ?? self.settings())
     }
 
     private func purchaseRef(_ ksefNumber: String = number, knownViewUrl: URL? = nil) -> InvoiceRef {
@@ -168,7 +168,7 @@ final class InvoiceLocateTests: XCTestCase {
         let box = ResultBox()
         let (ref, settings) = (purchaseRef(), settings())
         DispatchQueue.global().async {
-            box.result = openInvoice(ref, settings: settings, now: Date())
+            box.result = openInvoice(ref, settings: settings)
             finished.fulfill()
         }
         let outcome = XCTWaiter().wait(for: [finished], timeout: 5)

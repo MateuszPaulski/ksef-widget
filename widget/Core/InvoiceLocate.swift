@@ -13,6 +13,8 @@ public struct InvoiceRef: Hashable, Sendable {
         self.ksefNumber = ksefNumber
         self.knownViewUrl = knownViewUrl
     }
+
+    public var allowedKnownViewUrl: URL? { knownViewUrl.flatMap { KsefLink.allowedURL($0.absoluteString) } }
 }
 
 public enum InvoiceFailureKind: String, Sendable {
@@ -136,9 +138,9 @@ private func locate(_ ref: InvoiceRef, dataDir: URL, settings: Settings) throws 
 }
 
 /// Only reads. The path comes from the validated number and date alone; the entry's `file` field is never read.
-public func openInvoice(_ ref: InvoiceRef, settings: Settings, now: Date) -> InvoiceOpenResult {
+public func openInvoice(_ ref: InvoiceRef, settings: Settings) -> InvoiceOpenResult {
     let dataDir = URL(fileURLWithPath: settings.dataDir)
-    let known = ref.knownViewUrl.flatMap { KsefLink.allowedURL($0.absoluteString) }
+    let known = ref.allowedKnownViewUrl
     func fail(_ kind: InvoiceFailureKind, _ text: String, viewUrl: URL? = known, fileURL: URL? = nil) -> InvoiceOpenResult {
         .failure(InvoiceFailure(
             kind: kind, text: text, tone: kind == .salePending ? .warning : .error, viewUrl: viewUrl, fileURL: fileURL, folderURL: dataDir

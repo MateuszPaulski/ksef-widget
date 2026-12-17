@@ -71,7 +71,7 @@ func identityFormatVersion(_ dataDir: URL) throws -> Int? {
 }
 
 func openedDocument(_ ref: InvoiceRef, settings: Settings) throws -> InvoiceDocument {
-    switch openInvoice(ref, settings: settings, now: Date()) {
+    switch openInvoice(ref, settings: settings) {
     case .document(let document): return document
     case .failure(let failure): throw KsefError("\(ref.side) \(ref.ksefNumber) did not open: \(failure.kind.rawValue) \(failure.text)")
     }

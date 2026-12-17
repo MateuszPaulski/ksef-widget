@@ -21,7 +21,7 @@ final class InvoiceViewState {
         let current = request
         phase = .loading
         Task { [weak self] in
-            let result = await Task.detached { openInvoice(ref, settings: settings, now: Date()) }.value
+            let result = await Task.detached { openInvoice(ref, settings: settings) }.value
             self?.finish(result, request: current)
         }
     }
@@ -66,7 +66,7 @@ final class InvoiceWindowController {
             state.load(refs[index], settings: settings)
         } else {
             state.fail(InvoiceFailure(
-                kind: .folder, text: menuStatusLine(.notConfigured), tone: .error, viewUrl: refs[index].knownViewUrl.flatMap { KsefLink.allowedURL($0.absoluteString) },
+                kind: .folder, text: menuStatusLine(.notConfigured), tone: .error, viewUrl: refs[index].allowedKnownViewUrl,
                 fileURL: nil, folderURL: AppPaths.current.defaultDataDir
             ))
         }

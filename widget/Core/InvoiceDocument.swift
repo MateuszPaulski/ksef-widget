@@ -420,9 +420,9 @@ private final class Reader {
     func scan(_ node: XmlNode, _ path: String, names: inout NotShownNames, hasAttachment: inout Bool) {
         let uses = invoiceElementUse[path] ?? [:]
         for child in node.children {
-            let childPath = path + "/" + child.name
             switch child.namespace == node.namespace ? uses[child.name] : nil {
             case .read?:
+                let childPath = path + "/" + child.name
                 if invoiceElementUse[childPath] != nil { scan(child, childPath, names: &names, hasAttachment: &hasAttachment) }
             case .silent?:
                 break

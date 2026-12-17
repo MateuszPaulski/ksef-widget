@@ -12,14 +12,7 @@ func formatDecimal(_ text: String, minFractionDigits: Int) -> String? {
     var fraction = String(match.3 ?? "")
     while fraction.hasSuffix("0") { fraction.removeLast() }
     fraction += String(repeating: "0", count: max(0, minFractionDigits - fraction.count))
-    var integer = String(match.2)
-    if integer.count >= 5 {
-        let digits = Array(integer)
-        let head = digits.count % 3
-        let groups = (head == 0 ? [] : [String(digits[..<head])])
-            + stride(from: head, to: digits.count, by: 3).map { String(digits[$0..<$0 + 3]) }
-        integer = groups.joined(separator: "\u{00A0}")
-    }
+    let integer = match.2.count >= 5 ? grouped(String(match.2), size: 3, separator: "\u{00A0}") : String(match.2)
     return match.1 + integer + (fraction.isEmpty ? "" : "," + fraction)
 }
 
@@ -36,9 +29,14 @@ func invoiceDateTime(_ text: String) -> String? {
 
 func groupAccount(_ raw: String) -> String? {
     guard raw.wholeMatch(of: accountPattern) != nil else { return nil }
-    let digits = Array(raw)
-    let head = digits.count % 4
-    let groups = (head == 0 ? [] : [String(digits[..<head])])
-        + stride(from: head, to: digits.count, by: 4).map { String(digits[$0..<$0 + 4]) }
-    return groups.joined(separator: " ")
+    return grouped(raw, size: 4, separator: " ")
+}
+
+/// Groups from the right, so only the first group can be short.
+private func grouped(_ text: String, size: Int, separator: String) -> String {
+    let characters = Array(text)
+    let head = characters.count % size
+    let groups = (head == 0 ? [] : [String(characters[..<head])])
+        + stride(from: head, to: characters.count, by: size).map { String(characters[$0..<$0 + size]) }
+    return groups.joined(separator: separator)
 }

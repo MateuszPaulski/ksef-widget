@@ -54,8 +54,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let dataDir = URL(fileURLWithPath: settings.dataDir)
     let startedAt = now()
     var saved: [InvoiceMetadata] = []
-    var downloaded: [InvoiceMetadata] = []
-    var carriedRecovered = 0
+    var recoveredCount = 0
     var recoverUntilMillis: Int64?
     var shrink: IndexShrink?
     func isRecovered(_ invoice: InvoiceMetadata) -> Bool {
@@ -102,7 +101,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
                 // A recovery run that died after saving leaves re-downloaded invoices beyond the mark: they are still not new.
                 let carried = unannounced.map { InvoiceMetadata($0) }
                 saved = carried.filter { !isRecovered($0) }
-                carriedRecovered = carried.count - saved.count
+                recoveredCount = carried.count - saved.count
             } else {
                 // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
                 saveAnnounceMark(indexLines: store.indexLineCount, dataDir: dataDir, to: markURL, log: log)
@@ -148,7 +147,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
             tokenValidUntil: accessToken.validUntil,
             now: now,
             sleep: options.sleep,
-            onSaved: { downloaded.append($0) },
+            onSaved: { if isRecovered($0) { recoveredCount += 1 } else { saved.append($0) } },
             stopRequested: options.stopRequested,
             // The sales downloads of the last hour are unknown: leave their ceiling free so that both sides stay within the limit.
             hourlyCap: store.salesIndexProblem == nil ? maxDownloadsPerHour : maxDownloadsPerHour - salesDownloadCeiling
@@ -198,22 +197,16 @@ public func run(_ options: RunOptions) async -> RunSummary {
                 }
             }
         }
-        summary = RunSummary(
-            startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved + downloaded.filter { !isRecovered($0) },
-            checked: nil
-        )
+        summary = RunSummary(startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved, checked: nil)
     } catch {
         // An API error message embeds volatile response text; the status alone identifies the failure.
         let failureKey = (error as? KsefApiError).map { "KSeF \($0.status)" } ?? errorMessage(error)
-        summary = RunSummary(
-            startedAt: startedAt, status: .failed, reason: errorMessage(error), failureKey: failureKey,
-            saved: saved + downloaded.filter { !isRecovered($0) }, checked: nil
-        )
+        summary = RunSummary(startedAt: startedAt, status: .failed, reason: errorMessage(error), failureKey: failureKey, saved: saved, checked: nil)
     }
 
     if options.dryRun { return summary }
 
-    let recovered = carriedRecovered + downloaded.filter(isRecovered).count
+    let recovered = recoveredCount
     if recovered > 0 { reportNotes.append(recoveredNote(recovered)) }
     let recoveryNotifies = (shrink != nil || recovered > 0) && summary.status != .failed
 
