@@ -79,9 +79,14 @@ func append(_ data: Data, to url: URL) throws {
         try data.write(to: url)
         return
     }
-    let handle = try FileHandle(forWritingTo: url)
+    let handle = try FileHandle(forUpdating: url)
     defer { try? handle.close() }
-    try handle.seekToEnd()
+    let end = try handle.seekToEnd()
+    // A last line that decodes but lacks its newline is kept as valid; the new line must not join it.
+    if end > 0 {
+        try handle.seek(toOffset: end - 1)
+        if try handle.read(upToCount: 1) != Data([newline]) { try handle.write(contentsOf: Data([newline])) }
+    }
     try handle.write(contentsOf: data)
 }
 

@@ -135,6 +135,29 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(thrown { try Ledger.open(dataDir: dir) }, "Uszkodzony plik ledger.jsonl, linia 2")
     }
 
+    func testAnAppendStartsOnItsOwnLine() throws {
+        let dir = try temporaryDirectory()
+        let file = dir.appendingPathComponent("ledger.jsonl")
+        try Data(PINNED_LINE.dropLast().utf8).write(to: file)
+
+        let ledger = try Ledger.open(dataDir: dir)
+        XCTAssertFalse(ledger.tornLineDropped)
+        try ledger.add(try ledgerEntry(metadata(LATER), subject: .buyer))
+
+        XCTAssertEqual(try text(file).split(separator: "\n").count, 2)
+        XCTAssertEqual(try Ledger.open(dataDir: dir).entries.map(\.ksefNumber), [NUMBER, LATER])
+    }
+
+    func testAnAppendToATerminatedLedgerChangesNothingElse() throws {
+        let dir = try temporaryDirectory()
+        let file = dir.appendingPathComponent("ledger.jsonl")
+        try Data(PINNED_LINE.utf8).write(to: file)
+
+        try Ledger.open(dataDir: dir).add(try ledgerEntry(metadata(LATER), subject: .buyer))
+
+        XCTAssertEqual(try text(file), PINNED_LINE + otherLine)
+    }
+
     func testTheReadOnlyLoaderNeverWrites() throws {
         let dir = try temporaryDirectory()
         let file = dir.appendingPathComponent("ledger.jsonl")

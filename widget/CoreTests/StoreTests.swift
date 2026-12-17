@@ -215,4 +215,32 @@ final class StoreTests: XCTestCase {
         try Data("{\"ksefNumber\":\"x\"}\n".utf8).write(to: dir.appendingPathComponent("index.jsonl"))
         XCTAssertThrowsError(try readIndex(dataDir: dir)) { XCTAssertEqual(errorMessage($0), "Uszkodzony plik index.jsonl, linia 1") }
     }
+
+    func testAnAppendStartsOnItsOwnLine() throws {
+        let dir = try dataDir()
+        let file = dir.appendingPathComponent("index.jsonl")
+        try open(dir).saveInvoice(invoice, xml: Data("x".utf8))
+        try Data(try text(file).dropLast().utf8).write(to: file)
+
+        let store = try open(dir)
+        XCTAssertFalse(store.tornLineDropped)
+        try store.saveInvoice(with("second", of: invoice), xml: Data("y".utf8))
+
+        XCTAssertEqual(try text(file).split(separator: "\n").count, 2)
+        XCTAssertEqual(try readIndex(dataDir: dir).map(\.ksefNumber), [ksefNumber, "second"])
+    }
+
+    func testAnAppendToATerminatedFileChangesNothingElse() throws {
+        let dir = try dataDir()
+        let file = dir.appendingPathComponent("index.jsonl")
+        let store = try open(dir)
+        try store.saveInvoice(invoice, xml: Data("x".utf8))
+        let before = try Data(contentsOf: file)
+
+        try store.saveInvoice(with("second", of: invoice), xml: Data("y".utf8))
+
+        let after = try Data(contentsOf: file)
+        XCTAssertEqual(after.prefix(before.count), before)
+        XCTAssertEqual(after.count - before.count, try text(file).split(separator: "\n")[1].utf8.count + 1)
+    }
 }
