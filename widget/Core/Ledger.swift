@@ -258,8 +258,8 @@ private final class FirstQuery: @unchecked Sendable {
 
 /// Never throws; true when both subjects reached the open window and completeAt was written.
 /// `onProblem` gets the reason when it stops on an error; a rate limit, a quit and an access token about to expire are expected stops and give none.
-/// The first metadata query of each subject goes out whatever the token's remaining time, so that a clock running ahead of KSeF's cannot stall the rebuild:
-/// a truly expired token answers 401 there and becomes the problem. Per subject because a finished subject spends its first query re-polling the open window.
+/// The first metadata query of each subject goes out whatever the token's remaining time, so that a clock running ahead of KSeF's does not stop the step before it sends anything; a window's later pages are still checked.
+/// A truly expired token answers 401 there and becomes the problem. Per subject because a finished subject spends its first query re-polling the open window.
 /// Pauses before every metadata query, the first included, so that it stays under KSeF's 8 queries per second.
 func updateLedger(
     dataDir: URL, query: (Subject) -> Query, tokenValidUntil: String, now: @escaping @Sendable () -> Date,
