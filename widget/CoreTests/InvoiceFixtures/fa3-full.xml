@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Faktura xmlns:etd="http://crd.gov.pl/xml/schematy/dziedzinowe/mf/2022/01/05/eD/DefinicjeTypy/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/">
+	<Naglowek>
+		<KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
+		<WariantFormularza>3</WariantFormularza>
+		<DataWytworzeniaFa>2026-12-10T08:30:00Z</DataWytworzeniaFa>
+		<SystemInfo>Program Przykładowy 1.0</SystemInfo>
+	</Naglowek>
+	<Podmiot1>
+		<PrefiksPodatnika>PL</PrefiksPodatnika>
+		<NrEORI>PL123456789000000</NrEORI>
+		<DaneIdentyfikacyjne><NIP>1234567890</NIP><Nazwa>Dostawca Przykładowy Sp. z o.o.</Nazwa></DaneIdentyfikacyjne>
+		<Adres><KodKraju>PL</KodKraju><AdresL1>ul. Przykładowa 1</AdresL1><AdresL2>00-001 Warszawa</AdresL2></Adres>
+		<AdresKoresp><KodKraju>PL</KodKraju><AdresL1>skr. pocztowa 10</AdresL1><AdresL2>00-002 Warszawa</AdresL2></AdresKoresp>
+		<DaneKontaktowe><Email>faktury@dostawca.example</Email><Telefon>+48000000001</Telefon></DaneKontaktowe>
+		<DaneKontaktowe><Email>biuro@dostawca.example</Email></DaneKontaktowe>
+		<StatusInfoPodatnika>1</StatusInfoPodatnika>
+	</Podmiot1>
+	<Podmiot2>
+		<DaneIdentyfikacyjne><NIP>2234567890</NIP><Nazwa>Nabywca Przykładowy</Nazwa></DaneIdentyfikacyjne>
+		<Adres><KodKraju>PL</KodKraju><AdresL1>ul. Testowa 2</AdresL1><AdresL2>00-003 Warszawa</AdresL2></Adres>
+		<DaneKontaktowe><Email>nabywca@nabywca.example</Email><Telefon>+48000000002</Telefon></DaneKontaktowe>
+		<NrKlienta>KL-0042</NrKlienta>
+		<JST>2</JST>
+		<GV>2</GV>
+	</Podmiot2>
+	<Podmiot3>
+		<DaneIdentyfikacyjne><NIP>5555555550</NIP><Nazwa>Współnabywca Przykładowy</Nazwa></DaneIdentyfikacyjne>
+		<Adres><KodKraju>PL</KodKraju><AdresL1>ul. Testowa 3</AdresL1><AdresL2>00-004 Warszawa</AdresL2></Adres>
+		<Rola>4</Rola>
+		<Udzial>25</Udzial>
+	</Podmiot3>
+	<Podmiot3>
+		<DaneIdentyfikacyjne><IDWew>7777777770-00001</IDWew><Nazwa>Oddział Przykładowy</Nazwa></DaneIdentyfikacyjne>
+		<RolaInna>1</RolaInna>
+		<OpisRoli>Pełnomocnik do odbioru</OpisRoli>
+	</Podmiot3>
+	<Fa>
+		<KodWaluty>PLN</KodWaluty>
+		<P_1>2026-12-10</P_1>
+		<P_1M>Warszawa</P_1M>
+		<P_2>FV/2026/12/0001</P_2>
+		<WZ>WZ/2026/12/0007</WZ>
+		<WZ>WZ/2026/12/0008</WZ>
+		<OkresFa><P_6_Od>2026-11-01</P_6_Od><P_6_Do>2026-11-30</P_6_Do></OkresFa>
+		<P_13_1>1280.00</P_13_1>
+		<P_14_1>294.40</P_14_1>
+		<P_13_2>12345.60</P_13_2>
+		<P_14_2>987.65</P_14_2>
+		<P_13_3>50.00</P_13_3>
+		<P_14_3>2.50</P_14_3>
+		<P_13_7>400.00</P_13_7>
+		<P_13_8>100.00</P_13_8>
+		<P_15>15460.15</P_15>
+		<Adnotacje>
+			<P_16>2</P_16><P_17>2</P_17><P_18>2</P_18><P_18A>1</P_18A>
+			<Zwolnienie><P_19>1</P_19><P_19A>art. 43 ust. 1 pkt 29 lit. c ustawy</P_19A></Zwolnienie>
+			<NoweSrodkiTransportu><P_22N>1</P_22N></NoweSrodkiTransportu>
+			<P_23>2</P_23>
+			<PMarzy><P_PMarzyN>1</P_PMarzyN></PMarzy>
+		</Adnotacje>
+		<RodzajFaktury>VAT</RodzajFaktury>
+		<TP>1</TP>
+		<DodatkowyOpis><NrWiersza>1</NrWiersza><Klucz>Numer seryjny</Klucz><Wartosc>SN-0001</Wartosc></DodatkowyOpis>
+		<DodatkowyOpis><Klucz>Uwagi</Klucz><Wartosc>Dostawa w godzinach 8–16</Wartosc></DodatkowyOpis>
+		<FaWiersz><NrWierszaFa>1</NrWierszaFa><P_7>Abonament serwisowy — listopad</P_7><Indeks>SRV-01</Indeks><PKWiU>62.02.30.0</PKWiU><P_8A>usł.</P_8A><P_8B>1</P_8B><P_9A>1000.00</P_9A><P_11>1000.00</P_11><P_12>23</P_12><GTU>GTU_12</GTU></FaWiersz>
+		<FaWiersz><NrWierszaFa>2</NrWierszaFa><P_7>Wsparcie techniczne</P_7><P_8A>godz.</P_8A><P_8B>2.5</P_8B><P_9A>120.00</P_9A><P_10>20.00</P_10><P_11>280.00</P_11><P_12>23</P_12></FaWiersz>
+		<FaWiersz><NrWierszaFa>3</NrWierszaFa><P_7>Transport drogowy</P_7><P_8A>km</P_8A><P_8B>12345.6</P_8B><P_9A>1.00</P_9A><P_11>12345.60</P_11><P_12>8</P_12></FaWiersz>
+		<FaWiersz><NrWierszaFa>4</NrWierszaFa><P_7>Podręcznik techniczny</P_7><GTIN>00000000000017</GTIN><CN>4901 99 00</CN><P_8A>szt.</P_8A><P_8B>1</P_8B><P_9A>50.00</P_9A><P_11>50.00</P_11><P_12>5</P_12></FaWiersz>
+		<FaWiersz><NrWierszaFa>5</NrWierszaFa><P_7>Szkolenie zawodowe</P_7><P_8A>usł.</P_8A><P_8B>1</P_8B><P_9A>400.00</P_9A><P_11>400.00</P_11><P_12>zw</P_12></FaWiersz>
+		<FaWiersz><NrWierszaFa>6</NrWierszaFa><P_7>Usługa wykonana za granicą</P_7><P_8A>usł.</P_8A><P_8B>1</P_8B><P_9A>100.00</P_9A><P_11>100.00</P_11><P_12>np I</P_12></FaWiersz>
+		<Rozliczenie>
+			<Odliczenia><Kwota>60.15</Kwota><Powod>Nadpłata z faktury FV/2026/11/0007</Powod></Odliczenia>
+			<SumaOdliczen>60.15</SumaOdliczen>
+			<DoZaplaty>15400.00</DoZaplaty>
+		</Rozliczenie>
+		<Platnosc>
+			<ZnacznikZaplatyCzesciowej>1</ZnacznikZaplatyCzesciowej>
+			<ZaplataCzesciowa><KwotaZaplatyCzesciowej>5000.00</KwotaZaplatyCzesciowej><DataZaplatyCzesciowej>2026-12-05</DataZaplatyCzesciowej><FormaPlatnosci>6</FormaPlatnosci></ZaplataCzesciowa>
+			<TerminPlatnosci><Termin>2026-12-24</Termin></TerminPlatnosci>
+			<TerminPlatnosci><TerminOpis><Ilosc>14</Ilosc><Jednostka>dni</Jednostka><ZdarzeniePoczatkowe>od doręczenia faktury</ZdarzeniePoczatkowe></TerminOpis></TerminPlatnosci>
+			<FormaPlatnosci>6</FormaPlatnosci>
+			<RachunekBankowy><NrRB>PL00123456789012345678901234</NrRB><SWIFT>TESTPLPW</SWIFT><NazwaBanku>Bank Przykładowy S.A.</NazwaBanku><OpisRachunku>Rachunek główny</OpisRachunku></RachunekBankowy>
+			<RachunekBankowyFaktora><NrRB>PL00987654321098765432109876</NrRB><NazwaBanku>Faktor Przykładowy S.A.</NazwaBanku></RachunekBankowyFaktora>
+			<Skonto><WarunkiSkonta>zapłata w ciągu 7 dni</WarunkiSkonta><WysokoscSkonta>2%</WysokoscSkonta></Skonto>
+			<LinkDoPlatnosci>https://platnosci.example/zaplac?IPKSeF=123abcDEF4567</LinkDoPlatnosci>
+			<IPKSeF>123abcDEF4567</IPKSeF>
+		</Platnosc>
+		<WarunkiTransakcji>
+			<Umowy><DataUmowy>2026-01-15</DataUmowy><NrUmowy>UM/2026/014</NrUmowy></Umowy>
+			<Zamowienia><DataZamowienia>2026-11-02</DataZamowienia><NrZamowienia>ZAM/2026/0099</NrZamowienia></Zamowienia>
+			<NrPartiiTowaru>PARTIA-7</NrPartiiTowaru>
+			<WarunkiDostawy>DAP Warszawa</WarunkiDostawy>
+		</WarunkiTransakcji>
+	</Fa>
+	<Stopka>
+		<Informacje><StopkaFaktury>Dziękujemy za współpracę.
+Reklamacje: reklamacje@dostawca.example</StopkaFaktury></Informacje>
+		<Rejestry><PelnaNazwa>Dostawca Przykładowy Spółka z ograniczoną odpowiedzialnością</PelnaNazwa><KRS>0000000000</KRS><REGON>000000000</REGON><BDO>000000000</BDO></Rejestry>
+	</Stopka>
+</Faktura>
