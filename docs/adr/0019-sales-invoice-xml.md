@@ -31,7 +31,7 @@ Ledger v2 lines (ADR-0018) carry each invoice's hash, number and dates, so no ex
 
 **Amendment (2026-12-17, from the reviews).**
 - The widget snapshot is written before the sales step, so sales never delay it.
-- A hash mismatch or a 4xx answer other than 401 and 429 skips that invoice for the run (at most three per run) and is reported; the step goes on, and the invoice is retried in the next run. A 429 stops the step without a warning. Other errors stop it and are reported.
+- A hash mismatch or a 4xx answer other than 401 and 429 skips that invoice for the run (at most three per run) and is reported; the step goes on, and in later runs the invoice is retried after the others (the app remembers the failed numbers until it is relaunched). A 429 stops the step without a warning. Other errors stop it and are reported.
 - With an unreadable `sales-index.jsonl` the purchase cap for the run is 30, so both sides stay within 60.
 - The reported problem is kept in memory only: after a relaunch it is shown again by the next run that meets it.
 

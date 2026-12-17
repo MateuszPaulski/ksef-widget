@@ -50,6 +50,6 @@ This amends ADR-0013's line format and its append-only rule (the one-time rename
 - there is no `identity.json`;
 - the identity is version 2 and `ledger-state.json` has no `since`, which only a build without `since` writes.
 
-A later backup gets the next free suffix (`ledger-v1-2.jsonl`). The cost is that of the upgrade. A refusal of a newer folder still appends the run's failure section to that folder's report, as every refused folder does.
+A version-2 folder is marked version 1 before the first rename, so a stop between the steps is finished by the next run. A later backup gets the next free suffix (`ledger-v1-2.jsonl`). The cost is that of the upgrade. A refusal of a newer folder still appends the run's failure section to that folder's report, as every refused folder does.
 
 **Counterparty shapes.** They are stored verbatim, so a different shape on PROD needs no migration.
