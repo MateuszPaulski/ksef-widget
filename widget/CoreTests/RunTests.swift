@@ -1038,6 +1038,24 @@ final class RunTests: XCTestCase {
         XCTAssertFalse(exists(partialRig.dataDir.appendingPathComponent("sales")))
     }
 
+    func testTheWidgetIsToldOnceAndBeforeTheFirstSalesDownload() async throws {
+        let sale = fakeInvoice(7).metadata.ksefNumber
+        let told = Locked<Int>(0)
+        let toldAtSale = Locked<[Int]>([])
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], downloadStatus: { number in
+            if number == sale { toldAtSale.update { $0.append(told.value) } }
+            return nil
+        })
+        var options = r.options
+        options.snapshotWritten = { told.update { $0 += 1 } }
+
+        let summary = await KsefCore.run(options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(told.value, 1)
+        XCTAssertEqual(toldAtSale.value, [1])
+    }
+
     func testTheSnapshotIsWrittenBeforeTheSalesStepAndASalesFailureLeavesItAlone() async throws {
         let sale = fakeInvoice(7).metadata.ksefNumber
         let snapshotURL = Locked<URL?>(nil)

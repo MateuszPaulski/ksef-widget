@@ -15,13 +15,15 @@ public struct RunOptions: Sendable {
     /// Where the announce mark lives; nil announces without remembering.
     public var announceMarkURL: URL?
     public var stopRequested: @Sendable () -> Bool
+    /// Called right after the snapshot is written, so the widget can reload before the sales step ends.
+    public var snapshotWritten: (@Sendable () -> Void)?
 
     public init(
         settings: Settings, certificateURL: URL, keyURL: URL, keyPassword: String, transport: any HTTPTransport,
         sleep: @escaping @Sendable (Int) async -> Void, now: @escaping @Sendable () -> Date,
         notify: @escaping @Sendable (String, String) async throws -> Void, log: @escaping @Sendable (String) -> Void,
         snapshotURL: URL, dryRun: Bool = false, announceMarkURL: URL? = nil,
-        stopRequested: @escaping @Sendable () -> Bool = { false }
+        stopRequested: @escaping @Sendable () -> Bool = { false }, snapshotWritten: (@Sendable () -> Void)? = nil
     ) {
         self.settings = settings
         self.certificateURL = certificateURL
@@ -36,6 +38,7 @@ public struct RunOptions: Sendable {
         self.dryRun = dryRun
         self.announceMarkURL = announceMarkURL
         self.stopRequested = stopRequested
+        self.snapshotWritten = snapshotWritten
     }
 }
 
@@ -225,6 +228,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
             ),
             to: options.snapshotURL, log: log
         )
+        options.snapshotWritten?()
     }
 
     // Last: it can take minutes on a backfill, and the snapshot does not depend on it.
