@@ -682,6 +682,24 @@ final class RunTests: XCTestCase {
         XCTAssertTrue(try text(reportURL(r.dataDir)).contains(shrinkNote))
     }
 
+    func testAFutureRecoverUntilDoesNotHideANewInvoice() async throws {
+        let r = rig(invoices: (1...4).map(fakeInvoice))
+        let store = try Store.open(dataDir: r.dataDir, now: { START })
+        for n in 1...3 {
+            let invoice = fakeInvoice(n)
+            try store.saveInvoice(invoice.metadata, xml: invoice.xml)
+        }
+        let written = "{\"checkpoint\":\"2026-11-20T09:03:00.1234567+00:00\",\"indexEntries\":3,\"recoverUntil\":\"2027-06-01T00:00:00Z\"}\n"
+        try Data(written.utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/4"])
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
+        XCTAssertFalse(r.logs.value.contains { $0.contains("recovered=") })
+        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM, "indexEntries": 4] as NSDictionary)
+    }
+
     func testADryRunNeverRewinds() async throws {
         let r = rig(invoices: (1...4).map(fakeInvoice), dryRun: true)
         let written = try seedShrunkIndex(r)

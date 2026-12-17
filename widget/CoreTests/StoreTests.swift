@@ -319,6 +319,58 @@ final class StoreTests: XCTestCase {
         )
     }
 
+    func testWrongTypedRecoveryKeysAreTreatedAsMissing() throws {
+        let golden = try FormatsFixture.load()
+        let bad = [
+            "\"indexEntries\":\"3\"", "\"indexEntries\":2.5", "\"indexEntries\":1e30", "\"indexEntries\":-1",
+            "\"recoverUntil\":7", "\"recoverUntil\":\"not a date\"",
+        ]
+        for fields in bad {
+            let dir = try dataDir()
+            try plant(dir, state: "{\"checkpoint\":\"\(checkpointValue)\",\(fields)}\n", index: golden.indexLines)
+
+            let store = try open(dir)
+
+            XCTAssertEqual(store.checkpoint, checkpointValue, fields)
+            XCTAssertNil(store.recoverUntil, fields)
+            XCTAssertNil(try store.rewindIfIndexShrank(start: "2026-11-01T00:00:00Z"), fields)
+            try store.writeCheckpoint("2026-11-26T08:00:00Z")
+            XCTAssertEqual(
+                try text(dir.appendingPathComponent("state.json")), "{\"checkpoint\":\"2026-11-26T08:00:00Z\",\"indexEntries\":3}\n", fields
+            )
+        }
+    }
+
+    func testAMissingCheckpointStillCorruptsTheState() throws {
+        let dir = try dataDir()
+        try plant(dir, state: "{\"indexEntries\":3}\n")
+
+        XCTAssertThrowsError(try open(dir)) { XCTAssertEqual(errorMessage($0), "Uszkodzony plik state.json") }
+    }
+
+    func testARecoverUntilInTheFutureIsIgnored() throws {
+        let golden = try FormatsFixture.load()
+        let dir = try dataDir()
+        let logs = Locked<[String]>([])
+        let future = "2026-11-27T08:00:12.345Z"
+        try plant(dir, state: "{\"checkpoint\":\"\(goldenStorageDate)\",\"indexEntries\":3,\"recoverUntil\":\"\(future)\"}\n", index: golden.indexLines)
+
+        let moment = now
+        let store = try Store.open(dataDir: dir, now: { moment }, log: { line in logs.update { $0.append(line) } })
+
+        XCTAssertNil(store.recoverUntil)
+        XCTAssertEqual(logs.value, ["state recoverUntil in the future: ignored"])
+        try store.writeCheckpoint("2026-11-25T00:00:00Z")
+        XCTAssertEqual(try text(dir.appendingPathComponent("state.json")), "{\"checkpoint\":\"2026-11-25T00:00:00Z\",\"indexEntries\":3}\n")
+    }
+
+    func testARecoverUntilAtNowIsKept() throws {
+        let dir = try dataDir()
+        try plant(dir, state: "{\"checkpoint\":\"\(goldenStorageDate)\",\"indexEntries\":0,\"recoverUntil\":\"2026-11-26T08:00:12.345Z\"}\n")
+
+        XCTAssertEqual(try open(dir).recoverUntil, "2026-11-26T08:00:12.345Z")
+    }
+
     func testReadsATypeScriptDataFolder() throws {
         let golden = try FormatsFixture.load()
         let dir = try dataDir()

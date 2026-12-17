@@ -55,10 +55,20 @@ extension IndexEntry {
     }
 }
 
+/// Only `checkpoint` is strict: the two recovery keys are read leniently, so a damaged one costs the safety net, not the run.
 private struct State: Decodable {
     let checkpoint: String
     let indexEntries: Int?
-    let recoverUntil: String?
+    var recoverUntil: String?
+
+    private enum Keys: String, CodingKey { case checkpoint, indexEntries, recoverUntil }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        checkpoint = try container.decode(String.self, forKey: .checkpoint)
+        indexEntries = (try? container.decodeIfPresent(Int.self, forKey: .indexEntries)).flatMap { $0 >= 0 ? $0 : nil }
+        recoverUntil = (try? container.decodeIfPresent(String.self, forKey: .recoverUntil)).flatMap { KsefTime.millis($0) == nil ? nil : $0 }
+    }
 }
 
 struct IndexShrink: Equatable {
@@ -213,6 +223,11 @@ final class Store {
                 throw KsefError("Uszkodzony plik state.json")
             }
             state = decoded
+            // A recoverUntil that never passes would report every new invoice as re-downloaded.
+            if let until = decoded.recoverUntil.flatMap(KsefTime.millis), until > KsefTime.millis(now()) {
+                state?.recoverUntil = nil
+                log("state recoverUntil in the future: ignored")
+            }
         }
         func logAnomalies<T>(_ lines: JsonLines<T>?, _ name: String) {
             if lines?.tornLineDropped == true { log("dropped a torn last line of \(name)") }
