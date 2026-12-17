@@ -323,6 +323,19 @@ private struct LineNames {
     )
 }
 
+/// Holds one name more than the notice lists, which is enough to tell that there are more.
+private struct NotShownNames {
+    static let listed = 10
+    private(set) var list: [String] = []
+    private var seen: Set<String> = []
+    var isFull: Bool { list.count > Self.listed }
+
+    mutating func add(_ name: String) {
+        guard !isFull, seen.insert(name).inserted else { return }
+        list.append(name)
+    }
+}
+
 private enum PartyKind { case seller, buyer, third }
 
 private final class Reader {
@@ -400,7 +413,7 @@ private final class Reader {
 
     // MARK: Unknown elements
 
-    func scan(_ node: XmlNode, _ path: String, names: inout [String], hasAttachment: inout Bool) {
+    func scan(_ node: XmlNode, _ path: String, names: inout NotShownNames, hasAttachment: inout Bool) {
         let uses = invoiceElementUse[path] ?? [:]
         for child in node.children {
             let childPath = path + "/" + child.name
@@ -410,14 +423,9 @@ private final class Reader {
             case .silent?:
                 break
             case .noticed(let name)?:
-                if name == attachmentName {
-                    hasAttachment = true
-                } else if !names.contains(name) {
-                    names.append(name)
-                }
+                if name == attachmentName { hasAttachment = true } else { names.add(name) }
             case nil:
-                let name = isolated(displayText(child.name, limit: 40))
-                if !names.contains(name) { names.append(name) }
+                if !names.isFull { names.add(isolated(displayText(child.name, limit: 40))) }
             }
         }
     }
@@ -723,7 +731,7 @@ private final class Reader {
         if case .unsupported = schema { versionCode = "" }
         let tail = [notes(fa), payment(fa), terms(fa), issuerNotes(fa), registers(), technical(versionCode: versionCode)]
 
-        var names: [String] = []
+        var names = NotShownNames()
         var hasAttachment = false
         scan(root, "Faktura", names: &names, hasAttachment: &hasAttachment)
         var notices: [SummaryNotice] = []
@@ -734,8 +742,8 @@ private final class Reader {
         if hasAttachment {
             notices.append(SummaryNotice(text: "Faktura ma załącznik, którego podgląd nie pokazuje — zobacz go w KSeF.", tone: .warning))
         }
-        if !names.isEmpty {
-            let list = names.prefix(10).joined(separator: ", ") + (names.count > 10 ? " i inne" : "")
+        if !names.list.isEmpty {
+            let list = names.list.prefix(NotShownNames.listed).joined(separator: ", ") + (names.isFull ? " i inne" : "")
             notices.append(SummaryNotice(text: "Część danych faktury nie jest pokazana (\(list)) — pełną treść zobaczysz w KSeF.", tone: .warning))
         }
         if invalid {

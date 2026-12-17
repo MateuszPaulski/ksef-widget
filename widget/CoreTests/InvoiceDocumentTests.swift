@@ -335,6 +335,25 @@ final class InvoiceDocumentTests: XCTestCase {
         )])
     }
 
+    func testManyDistinctUnknownElementsAreHandledQuickly() throws {
+        let text = try fixtureText("fa3-minimal")
+            .replacingOccurrences(of: "</Fa>", with: (1...50_000).map { "<Nowy\($0)/>" }.joined() + "</Fa>")
+        let root = try parseInvoiceXml(Data(text.utf8)).get()
+        let facts = InvoiceFacts(
+            ksefNumber: ksefNumber, issueDate: "", invoiceNumber: "", permanentStorageDate: "2026-12-10T09:15:00+00:00",
+            viewUrl: nil, fileURL: URL(fileURLWithPath: "/tmp/x.xml")
+        )
+        let started = Date()
+
+        let document = buildInvoiceDocument(root, schema: invoiceSchema(root), facts: facts)
+
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        let names = (1...10).map { iso("Nowy\($0)") }.joined(separator: ", ")
+        XCTAssertEqual(document.notices, [SummaryNotice(
+            text: "Część danych faktury nie jest pokazana (" + names + " i inne) — pełną treść zobaczysz w KSeF.", tone: .warning
+        )])
+    }
+
     func testTheClassificationCoversTheSchema() {
         XCTAssertEqual(invoiceElementUse.count, 45)
         XCTAssertEqual(invoiceElementUse["Faktura/Fa"]?.count, 53)
