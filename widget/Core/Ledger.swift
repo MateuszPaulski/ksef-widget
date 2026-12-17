@@ -243,17 +243,19 @@ func syncLedger(
 private struct QuitRequested: Error {}
 
 /// Never throws; true when both subjects reached the open window and completeAt was written.
+/// `onProblem` gets the reason when it stops on an error; a rate limit and a quit are expected stops and give none.
 /// Pauses before every metadata query, the first included, so that it stays under KSeF's 8 queries per second.
 func updateLedger(
     dataDir: URL, query: (Subject) -> Query, now: @Sendable () -> Date, sleep: @escaping @Sendable (Int) async -> Void,
     log: @Sendable (String) -> Void, stopRequested: @escaping @Sendable () -> Bool = { false },
-    onTornLine: @Sendable () -> Void = {}
+    onTornLine: @Sendable () -> Void = {}, onProblem: (String) -> Void = { _ in }
 ) async -> Bool {
     let ledger: Ledger
     do {
         ledger = try Ledger.open(dataDir: dataDir)
     } catch {
         log("ledger stopped: \(errorMessage(error))")
+        onProblem(errorMessage(error))
         return false
     }
     if ledger.tornLineDropped {
@@ -266,6 +268,7 @@ func updateLedger(
         if ledger.since == nil { try ledger.setSince(year) }
     } catch {
         log("ledger stopped: \(errorMessage(error))")
+        onProblem(errorMessage(error))
         return false
     }
     for subject in [Subject.buyer, .seller] {
@@ -287,6 +290,7 @@ func updateLedger(
             return false
         } catch {
             log("ledger \(subject.rawValue) stopped: \(errorMessage(error))")
+            if !(error is RateLimitError) { onProblem(errorMessage(error)) }
             return false
         }
     }
@@ -294,6 +298,7 @@ func updateLedger(
         try ledger.writeCompleteAt(now())
     } catch {
         log("ledger stopped: \(errorMessage(error))")
+        onProblem(errorMessage(error))
         return false
     }
     return true

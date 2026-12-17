@@ -693,6 +693,7 @@ final class RunTests: XCTestCase {
 
         XCTAssertEqual(first.status, .complete)
         XCTAssertEqual(first.saved.count, 1)
+        XCTAssertNil(first.ledgerProblem, "a rate limit is the expected way a long rebuild pauses")
         XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
         let report = try text(reportURL(r.dataDir))
         XCTAssertFalse(report.contains("Limit zapytań") || report.contains("podsumowanie"))
@@ -1084,6 +1085,53 @@ final class RunTests: XCTestCase {
     }
 
     private let versionOneIdentity = "{\"nip\":\"5265877635\",\"environment\":\"test\"}\n"
+
+    func testALedgerMetadataErrorIsReportedAndLeavesTheRunComplete() async throws {
+        let failing = Locked(true)
+        let r = rig(invoices: [fakeInvoice(1)], metadataAnswer: { subject in
+            failing.value && subject == "Subject1" ? FakeDownloadAnswer(status: 500, body: "boom") : nil
+        })
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(first.saved.count, 1)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
+        let problem = try XCTUnwrap(first.ledgerProblem)
+        XCTAssertTrue(problem.hasPrefix("KSeF odpowiedział 500 na POST"), problem)
+        XCTAssertTrue(r.logs.value.contains("ledger Subject1 stopped: \(problem)"))
+        XCTAssertNil(first.salesProblem)
+
+        failing.value = false
+        let second = await KsefCore.run(r.options)
+
+        XCTAssertEqual(second.status, .complete)
+        XCTAssertNil(second.ledgerProblem, "a clean ledger step clears it")
+    }
+
+    func testARebuildWhoseRenameFailsIsReportedAndKeepsTheAnnouncement() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-ledger-problem.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity, "ledger.jsonl": v1Purchase + v1Sale, "ledger-state.json": v1State,
+        ])
+        let ledgerPath = r.dataDir.appendingPathComponent("ledger.jsonl").path
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: ledgerPath)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: ledgerPath) }
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.saved.count, 1)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
+        let problem = try XCTUnwrap(summary.ledgerProblem)
+        XCTAssertTrue(r.logs.value.contains("ledger stopped: \(problem)"))
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: ledgerPath)
+
+        let next = await KsefCore.run(r.options)
+
+        XCTAssertEqual(next.status, .complete)
+        XCTAssertNil(next.ledgerProblem, "the next run finishes the rebuild")
+    }
 
     func testAVersionTwoRebuildThatStopsAfterTheStateRenameFinishesAtTheNextRun() async throws {
         let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-d.json"))
@@ -1993,5 +2041,6 @@ final class RunTests: XCTestCase {
         let queries = await metadataQueries(r)
         XCTAssertEqual(queries, 1)
         XCTAssertTrue(r.logs.value.contains("ledger stopped: quit"))
+        XCTAssertNil(summary.ledgerProblem, "a quit is no problem")
     }
 }

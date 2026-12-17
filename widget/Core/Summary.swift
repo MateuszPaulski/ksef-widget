@@ -337,7 +337,7 @@ private func estimateCard(
 }
 
 /// Read-only: opens the ledger without truncating it and never writes to the invoice folder.
-public func loadSummary(settings: Settings, now: Date, exclusionsURL: URL?, salesProblem: String?) -> SummaryContent {
+public func loadSummary(settings: Settings, now: Date, exclusionsURL: URL?, salesProblem: String?, ledgerProblem: String? = nil) -> SummaryContent {
     func notice(_ text: String, _ tone: SummaryTone) -> SummaryContent {
         SummaryContent(notices: [SummaryNotice(text: text, tone: tone)], estimates: [], years: [])
     }
@@ -350,7 +350,9 @@ public func loadSummary(settings: Settings, now: Date, exclusionsURL: URL?, sale
         return notice("Podsumowanie niedostępne: \(displayText(errorMessage(error), limit: messageLimit))", .error)
     }
     guard let completedAt = ledger.completeAt.flatMap(KsefTime.millis) else {
-        return notice("Podsumowanie w przygotowaniu — pierwsze pobranie z KSeF jeszcze się nie zakończyło.", .warning)
+        var pending = [SummaryNotice(text: "Podsumowanie w przygotowaniu — pierwsze pobranie z KSeF jeszcze się nie zakończyło.", tone: .warning)]
+        if let ledgerProblem { pending.append(SummaryNotice(text: ledgerProblemText(ledgerProblem), tone: .warning)) }
+        return SummaryContent(notices: pending, estimates: [], years: [])
     }
     var priced: [PricedEntry] = []
     for entry in ledger.entries {
@@ -371,6 +373,9 @@ public func loadSummary(settings: Settings, now: Date, exclusionsURL: URL?, sale
     }
     if let salesProblem {
         notices.append(SummaryNotice(text: salesProblemText(salesProblem), tone: .warning))
+    }
+    if let ledgerProblem {
+        notices.append(SummaryNotice(text: ledgerProblemText(ledgerProblem), tone: .warning))
     }
 
     let today = warsawDay(now)

@@ -35,5 +35,6 @@ final class AppStateTests: XCTestCase {
         state.runEnded(nil)
 
         XCTAssertEqual(state.salesFailedBefore, [])
+        XCTAssertNil(state.ledgerProblem)
     }
 }

@@ -98,6 +98,23 @@ final class SummaryLoadingTests: XCTestCase {
         XCTAssertEqual(nextSalesProblem(previous: "X", after: nil), "X", "a setup failure never reached KSeF")
     }
 
+    func testTheLedgerProblemFollowsOnlyARunThatReachedTheLedgerStep() {
+        func summary(_ status: RunStatus, problem: String?, dryRun: Bool = false) -> RunSummary {
+            var summary = RunSummary(
+                startedAt: Date(), status: status, reason: nil, failureKey: nil, saved: [], checked: dryRun ? DryRunCounts(listed: 0, notSaved: 0) : nil
+            )
+            summary.ledgerProblem = problem
+            return summary
+        }
+        XCTAssertEqual(nextLedgerProblem(previous: nil, after: summary(.complete, problem: "X")), "X")
+        XCTAssertNil(nextLedgerProblem(previous: "X", after: summary(.complete, problem: nil)), "a clean or rate-limited step clears it")
+        XCTAssertEqual(nextLedgerProblem(previous: "X", after: summary(.partial, problem: nil)), "X")
+        XCTAssertEqual(nextLedgerProblem(previous: "X", after: summary(.failed, problem: nil)), "X")
+        XCTAssertEqual(nextLedgerProblem(previous: "X", after: summary(.complete, problem: nil, dryRun: true)), "X", "a dry run never reaches the ledger")
+        XCTAssertEqual(nextLedgerProblem(previous: "X", after: nil), "X", "a setup failure never reached KSeF")
+        XCTAssertNil(nextLedgerProblem(previous: nil, after: nil))
+    }
+
     func testTheSalesFailuresOfRunsAreKeptAsAUnionAndNeverLostToAStoppedRun() {
         func summary(_ status: RunStatus, skipped: [String]) -> RunSummary {
             var summary = RunSummary(startedAt: Date(), status: status, reason: nil, failureKey: nil, saved: [], checked: nil)

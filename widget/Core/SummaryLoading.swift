@@ -57,6 +57,12 @@ public func nextSalesProblem(previous: String?, after summary: RunSummary?) -> S
     return summary.salesProblem
 }
 
+/// The ledger step runs in every complete run that is not a dry run; any other run says nothing about it.
+public func nextLedgerProblem(previous: String?, after summary: RunSummary?) -> String? {
+    guard let summary, summary.status == .complete, summary.checked == nil else { return previous }
+    return summary.ledgerProblem
+}
+
 /// The sales invoices that failed in this session: the union of every run's skipped numbers, kept in memory only.
 public func nextSalesFailed(previous: Set<String>, after summary: RunSummary?) -> Set<String> {
     previous.union(summary?.salesSkipped ?? [])

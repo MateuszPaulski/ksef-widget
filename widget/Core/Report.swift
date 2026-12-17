@@ -24,6 +24,8 @@ public struct RunSummary: Sendable {
     public internal(set) var salesProblem: String? = nil
     /// KSeF numbers of the sales invoices skipped in this run; the caller passes them back as `salesFailedBefore`.
     public internal(set) var salesSkipped: [String] = []
+    /// Why the year summary step stopped on an error; a rate limit and a quit are not problems.
+    public internal(set) var ledgerProblem: String? = nil
 }
 
 func formatAmount(_ amount: Double, _ currency: String) -> String {

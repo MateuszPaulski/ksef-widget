@@ -8,6 +8,7 @@ final class AppState {
     private(set) var runInProgress = false
     private(set) var runFinishedCount = 0
     private(set) var salesProblem: String?
+    private(set) var ledgerProblem: String?
     @ObservationIgnored private(set) var salesFailedBefore: Set<String> = []
     private(set) var summary: SummaryContent?
     private(set) var exclusionNotice: SummaryNotice?
@@ -20,6 +21,7 @@ final class AppState {
     func runEnded(_ summary: RunSummary?) {
         runInProgress = false
         salesProblem = nextSalesProblem(previous: salesProblem, after: summary)
+        ledgerProblem = nextLedgerProblem(previous: ledgerProblem, after: summary)
         salesFailedBefore = nextSalesFailed(previous: salesFailedBefore, after: summary)
         exclusionNotice = nil
         runFinishedCount += 1
@@ -37,9 +39,10 @@ final class AppState {
         loading = wanted
         let exclusions = paths.estimateExclusions
         let problem = salesProblem
+        let ledgerProblem = ledgerProblem
         Task { [weak self] in
             let content = await Task.detached {
-                loadSummary(settings: settings, now: Date(), exclusionsURL: exclusions, salesProblem: problem)
+                loadSummary(settings: settings, now: Date(), exclusionsURL: exclusions, salesProblem: problem, ledgerProblem: ledgerProblem)
             }.value
             self?.finishLoading(content, for: wanted)
         }

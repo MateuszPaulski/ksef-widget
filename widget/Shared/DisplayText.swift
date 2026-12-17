@@ -42,3 +42,9 @@ func salesProblemText(_ problem: String) -> String {
     let reason = displayText(problem, limit: 200)
     return reason.isEmpty ? "Nie pobrano faktur sprzedaży." : "Nie pobrano faktur sprzedaży: \(reason)"
 }
+
+/// The same line in the menu and the summary window.
+func ledgerProblemText(_ problem: String) -> String {
+    let reason = displayText(problem, limit: 200)
+    return reason.isEmpty ? "Podsumowanie nie zostało zaktualizowane." : "Podsumowanie nie zostało zaktualizowane: \(reason)"
+}

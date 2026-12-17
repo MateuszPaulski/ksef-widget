@@ -62,12 +62,12 @@ final class SummaryTests: XCTestCase {
     }
 
     private func load(
-        _ dir: URL, now: Date = NOW, salesProblem: String? = nil, exclusions: URL? = nil, period: VatPeriod = .monthly,
+        _ dir: URL, now: Date = NOW, salesProblem: String? = nil, ledgerProblem: String? = nil, exclusions: URL? = nil, period: VatPeriod = .monthly,
         permille: Int? = 120
     ) -> SummaryContent {
         var settings = settings(dir)
         (settings.vatPeriod, settings.ryczaltRatePermille) = (period, permille)
-        return loadSummary(settings: settings, now: now, exclusionsURL: exclusions, salesProblem: salesProblem)
+        return loadSummary(settings: settings, now: now, exclusionsURL: exclusions, salesProblem: salesProblem, ledgerProblem: ledgerProblem)
     }
 
     private func snapshot(_ dir: URL) throws -> [String: Data] {
@@ -266,6 +266,10 @@ final class SummaryTests: XCTestCase {
         XCTAssertEqual(waiting.notices.map { [$0.text, "\($0.tone)"] }, pending.map { [$0.0, "\($0.1)"] })
         XCTAssertEqual(waiting.years, [])
         XCTAssertEqual(waiting.estimates, [])
+        XCTAssertEqual(
+            load(try folder(entries, completeAt: nil), ledgerProblem: "X").notices.map(\.text),
+            [pending[0].0, "Podsumowanie nie zostało zaktualizowane: X"], "the pending content explains why it stays pending"
+        )
 
         let current = try folder(entries)
         XCTAssertEqual(load(current).notices, [SummaryNotice(text: "Stan na 15.12 10:00", tone: .secondary)])
@@ -282,6 +286,18 @@ final class SummaryTests: XCTestCase {
 
         XCTAssertEqual(
             load(current, salesProblem: "X").notices.last, SummaryNotice(text: "Nie pobrano faktur sprzedaży: X", tone: .warning)
+        )
+
+        XCTAssertEqual(
+            load(current, salesProblem: "S", ledgerProblem: "X").notices.suffix(2),
+            [
+                SummaryNotice(text: "Nie pobrano faktur sprzedaży: S", tone: .warning),
+                SummaryNotice(text: "Podsumowanie nie zostało zaktualizowane: X", tone: .warning),
+            ]
+        )
+        XCTAssertEqual(
+            load(current, ledgerProblem: "a\u{202E}b\nc").notices.last,
+            SummaryNotice(text: "Podsumowanie nie zostało zaktualizowane: ab c", tone: .warning)
         )
 
         let corrupt = try folder(entries + entries.map { line($0.subjectType, $0.issueDate, nip("1111111111"), net: 1) } + [line(.buyer, "2026-01-04", net: 1)])

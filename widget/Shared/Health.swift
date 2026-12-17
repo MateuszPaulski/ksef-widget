@@ -5,7 +5,7 @@ enum HealthSeverity: Equatable { case error, warning }
 // Declaration order is display order.
 enum HealthKind: Int, Comparable {
     case unreadable, stale, runStuck, failed, credentialExpired, partial
-    case credentialExpiring, salesDownload, notificationsOff, alertStyleNone, loginItem
+    case credentialExpiring, salesDownload, ledgerUpdate, notificationsOff, alertStyleNone, loginItem
 
     static func < (lhs: HealthKind, rhs: HealthKind) -> Bool { lhs.rawValue < rhs.rawValue }
 }
@@ -30,6 +30,7 @@ struct HealthFacts: Equatable {
     var loginItem: LoginItemFact
     var credential: CredentialFact?
     var salesProblem: String? = nil
+    var ledgerProblem: String? = nil
 }
 
 private let runStuckAfter: TimeInterval = 15 * 60
@@ -75,6 +76,9 @@ func health(_ snapshot: Result<Snapshot, SnapshotLoadError>, facts: HealthFacts?
         }
         if let problem = facts.salesProblem {
             add(.salesDownload, salesProblemText(problem), .warning)
+        }
+        if let problem = facts.ledgerProblem {
+            add(.ledgerUpdate, ledgerProblemText(problem), .warning)
         }
         if facts.notificationsAllowed == false {
             add(.notificationsOff, "Powiadomienia są wyłączone — włącz je w Ustawieniach systemowych", .error)

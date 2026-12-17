@@ -62,6 +62,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var reportNotes: [String] = []
     var salesProblem: String?
     var salesSkipped: [String] = []
+    var ledgerProblem: String?
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
     var syncSalesAfterSnapshot: (() async -> Void)?
 
@@ -145,6 +146,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
                         _ = try upgradeLedgerFolder(dataDir, settings: settings, since: warsawYear(now()) - 1, log: log)
                     } catch {
                         log("ledger stopped: \(errorMessage(error))")
+                        ledgerProblem = errorMessage(error)
                         return false
                     }
                 }
@@ -157,7 +159,8 @@ public func run(_ options: RunOptions) async -> RunSummary {
                         } catch {
                             log("could not write the report: \(errorMessage(error))")
                         }
-                    }
+                    },
+                    onProblem: { ledgerProblem = $0 }
                 )
             }
             syncSalesAfterSnapshot = {
@@ -243,6 +246,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     if let syncSalesAfterSnapshot { await syncSalesAfterSnapshot() }
     summary.salesProblem = salesProblem
     summary.salesSkipped = salesSkipped
+    summary.ledgerProblem = ledgerProblem
     log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }

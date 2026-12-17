@@ -44,7 +44,7 @@ final class AppModel {
         return HealthFacts(
             runStartedAt: gate.startedAt, notificationsAllowed: configured ? notificationsAllowed : nil,
             alertStyleNone: configured && alertStyleNone, loginItem: loginItem, credential: credential,
-            salesProblem: state.salesProblem
+            salesProblem: state.salesProblem, ledgerProblem: state.ledgerProblem
         )
     }
 

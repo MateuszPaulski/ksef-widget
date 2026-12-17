@@ -143,6 +143,13 @@ final class SummaryRenderTests: XCTestCase {
         loadSummary(settings: settings(try folder(ledger: nil, state: nil), period: .monthly, permille: 120), now: NOW, exclusionsURL: nil, salesProblem: nil)
     }
 
+    private func pendingWithLedgerProblem() throws -> SummaryContent {
+        loadSummary(
+            settings: settings(try folder(ledger: nil, state: nil), period: .monthly, permille: 120), now: NOW, exclusionsURL: nil,
+            salesProblem: nil, ledgerProblem: "KSeF odpowiedział 500 na POST /invoices/query/metadata: Wewnętrzny błąd serwera"
+        )
+    }
+
     private func unavailable() throws -> SummaryContent {
         let good = text(Line(subject: "Subject2", date: "2026-03-01", net: 1, vat: 0, number: "FV/1", party: supplier("5260250991", "Dostawca Alfa")))
         let dir = try folder(ledger: good + "{\"ksefNumber\":\n" + good, state: "{\"completeAt\":\"2026-12-15T09:00:00.000Z\",\"since\":2026}\n")
@@ -189,6 +196,13 @@ final class SummaryRenderTests: XCTestCase {
         let content = try pending()
         XCTAssertEqual(content.years, [])
         try render(content, name: "summary-pending")
+    }
+
+    func testRenderLedgerProblem() throws {
+        let content = try pendingWithLedgerProblem()
+        XCTAssertEqual(content.notices.map(\.tone), [.warning, .warning])
+        XCTAssertEqual(content.notices.last?.text, "Podsumowanie nie zostało zaktualizowane: KSeF odpowiedział 500 na POST /invoices/query/metadata: Wewnętrzny błąd serwera")
+        try render(content, name: "summary-ledger-problem")
     }
 
     func testRenderUnavailable() throws {
