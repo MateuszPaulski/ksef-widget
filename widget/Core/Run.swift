@@ -53,6 +53,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var ledgerCompleted = false
     var quitStopped = false
     var reportNotes: [String] = []
+    var salesProblem: String?
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
 
     do {
@@ -66,6 +67,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
         let store = try Store.open(dataDir: dataDir, now: now, truncate: !options.dryRun, log: log)
         openedStore = store
         if store.tornLineDropped && !options.dryRun { reportNotes.append(tornLineNote("index.jsonl")) }
+        if store.salesTornLineDropped && !options.dryRun { reportNotes.append(tornLineNote(salesIndexName)) }
         if !options.dryRun, let markURL = options.announceMarkURL {
             let unannounced = unannouncedEntries(
                 store.entries, entryLines: store.entryLines, lineCount: store.indexLineCount, mark: readAnnounceMark(markURL),
@@ -136,7 +138,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
                         return false
                     }
                 }
-                return await updateLedger(
+                let completed = await updateLedger(
                     dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested,
                     onTornLine: {
                         let section = "## Uruchomienie \(warsawTime(startedAt))\n\n\(tornLineNote("ledger.jsonl"))"
@@ -147,6 +149,17 @@ public func run(_ options: RunOptions) async -> RunSummary {
                         }
                     }
                 )
+                do {
+                    salesProblem = await syncSalesXml(
+                        ledger: try Ledger.open(dataDir: dataDir, truncate: false), store: store, tokenValidUntil: accessToken.validUntil,
+                        download: { try await downloadInvoice(http: http, token: accessToken.token, ksefNumber: $0) },
+                        now: now, sleep: options.sleep, stopRequested: options.stopRequested, log: log
+                    ).problem
+                } catch {
+                    salesProblem = errorMessage(error)
+                    log("sales download stopped: \(errorMessage(error))")
+                }
+                return completed
             }
         }
         summary = RunSummary(startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved, checked: nil)
@@ -190,6 +203,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     // After the announcement: the ledger can take minutes when rate-limited, and a quit in that window must not
     // leave saved invoices unannounced.
     if let syncLedgerAfterAnnouncing { ledgerCompleted = await syncLedgerAfterAnnouncing() }
+    summary.salesProblem = salesProblem
 
     // A fresh updatedAt would make the relaunch after a reinstall wait an hour (RunSchedule.lastRunAt).
     if !quitStopped {

@@ -840,7 +840,7 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(try text(r.dataDir.appendingPathComponent("state.json")), "{\"checkpoint\":\"\(HWM)\"}\n")
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: r.dataDir.path)),
-            ["identity.json", "index.jsonl", "ledger-state.json", "ledger.jsonl", "state.json"]
+            ["identity.json", "index.jsonl", "ledger-state.json", "ledger.jsonl", "sales", "sales-index.jsonl", "state.json"]
         )
     }
 
@@ -983,6 +983,129 @@ final class RunTests: XCTestCase {
         let queries = await metadataQueries(r)
         XCTAssertEqual(queries, 9)
         XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1.jsonl")))
+    }
+
+    private func salesIndexLine(_ n: Int, savedAt: Date) -> String {
+        SalesIndexEntry(
+            ksefNumber: "5265877635-20261101-\(String(format: "%06X", n))123456-AB", invoiceNumber: "FS/\(n)", issueDate: "2026-11-01",
+            buyerType: "Nip", buyerId: "2222222222", buyerName: nil, grossAmount: 1, currency: "PLN",
+            permanentStorageDate: "2026-11-01T09:00:00.0000000+00:00", invoiceHash: "h", file: "sales/2026/11/\(n).xml", savedAt: KsefTime.iso(savedAt)
+        ).jsonLine
+    }
+
+    private func writeSalesIndex(_ r: Rig, _ text: String) throws {
+        try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: r.dataDir.appendingPathComponent("sales-index.jsonl"))
+    }
+
+    func testSalesComeAfterThePurchaseAnnouncementAndOnlyAfterACompleteDownload() async throws {
+        let box = Locked<FakeKsef?>(nil)
+        let requestsAtNotify = Locked<Int?>(nil)
+        let r = rig(invoices: [fakeInvoice(1), fakeInvoice(2)], salesInvoices: [fakeInvoice(7), fakeInvoice(8)], notify: { _, _ in
+            requestsAtNotify.value = await box.value?.requests.count
+        })
+        box.value = r.fake
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertNil(summary.salesProblem)
+        let paths = await r.fake.requests.map(\.path)
+        func positions(_ ns: [Int]) -> [Int] {
+            ns.compactMap { n in paths.firstIndex(of: "/invoices/ksef/\(fakeInvoice(n).metadata.ksefNumber)") }
+        }
+        XCTAssertEqual(positions([1, 2]).count, 2)
+        XCTAssertEqual(positions([7, 8]).count, 2)
+        let lastPurchase = try XCTUnwrap(positions([1, 2]).max())
+        let firstSale = try XCTUnwrap(positions([7, 8]).min())
+        XCTAssertGreaterThan(firstSale, lastPurchase)
+        XCTAssertGreaterThanOrEqual(firstSale, try XCTUnwrap(requestsAtNotify.value))
+        for n in [7, 8] {
+            XCTAssertEqual(
+                try Data(contentsOf: r.dataDir.appendingPathComponent("sales/2026/11/\(fakeInvoice(n).metadata.ksefNumber).xml")),
+                fakeInvoice(n).xml
+            )
+        }
+
+        let partialRig = rig(
+            invoices: [fakeInvoice(1), fakeInvoice(2)], salesInvoices: [fakeInvoice(7)],
+            downloadStatus: { $0 == fakeInvoice(2).metadata.ksefNumber ? FakeDownloadAnswer(status: 429, headers: ["Retry-After": "900"]) : nil }
+        )
+        let partial = await KsefCore.run(partialRig.options)
+        XCTAssertEqual(partial.status, .partial)
+        let partialPaths = await partialRig.fake.ksefRequests
+        XCTAssertFalse(partialPaths.contains { $0.hasSuffix(fakeInvoice(7).metadata.ksefNumber) })
+        XCTAssertFalse(exists(partialRig.dataDir.appendingPathComponent("sales")))
+    }
+
+    func testSalesAreNeverAnnounced() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7), fakeInvoice(8)])
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.count, 1)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("FV/1"))
+        XCTAssertFalse(report.contains("FV/7") || report.contains("FV/8"))
+        let rows = try XCTUnwrap(jsonObject(r.snapshotURL)["invoices"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(try indexLines(r.dataDir).count, 1)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("sales-index.jsonl")).split(separator: "\n").count, 2)
+
+        _ = await KsefCore.run(r.options)
+        XCTAssertEqual(r.notifications.value.count, 1)
+    }
+
+    func testTheHourlyCapCountsSales() async throws {
+        let r = rig(invoices: (1...20).map(fakeInvoice))
+        try writeSalesIndex(r, (1...50).map { salesIndexLine($0, savedAt: START.addingTimeInterval(-600)) }.joined())
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .partial)
+        XCTAssertEqual(summary.reason, "Limit 60 pobrań na godzinę.")
+        XCTAssertEqual(summary.saved.count, 10)
+        XCTAssertEqual(try indexLines(r.dataDir).count, 10)
+    }
+
+    func testASalesDownloadProblemReachesTheSummaryButNeverTheRunOutcome() async throws {
+        let sale = fakeInvoice(7).metadata.ksefNumber
+        let r = rig(salesInvoices: [fakeInvoice(7)], downloadStatus: { $0 == sale ? FakeDownloadAnswer(status: 200, body: "tampered") : nil })
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.salesProblem, "Skrót pobranej faktury \(sale) nie zgadza się z metadanymi KSeF")
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertFalse(exists(reportURL(r.dataDir)))
+        XCTAssertEqual(try jsonObject(r.snapshotURL)["status"] as? String, "complete")
+        XCTAssertTrue(r.logs.value.contains("sales download stopped: Skrót pobranej faktury \(sale) nie zgadza się z metadanymi KSeF"))
+    }
+
+    func testAnUnreadableSalesIndexNeverBlocksPurchases() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try writeSalesIndex(r, "{\"ksefNumber\":\"x\"}\n")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.saved.count, 1)
+        XCTAssertEqual(summary.salesProblem, "Uszkodzony plik sales-index.jsonl, linia 1")
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("sales-index.jsonl")), "{\"ksefNumber\":\"x\"}\n")
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("sales")))
+    }
+
+    func testATornSalesIndexLineIsNotedInTheReport() async throws {
+        let r = rig()
+        try writeSalesIndex(r, salesIndexLine(1, savedAt: START.addingTimeInterval(-7200)) + "{\"ksefNumber\":")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Usunięto uszkodzoną ostatnią linię pliku sales-index.jsonl."))
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("sales-index.jsonl")), salesIndexLine(1, savedAt: START.addingTimeInterval(-7200)))
     }
 
     private let setupMessage = "Brak hasła klucza w Pęku kluczy (usługa local.ksef-daily-fetch.KsefWidget, konto key-password)"

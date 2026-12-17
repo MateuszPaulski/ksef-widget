@@ -20,6 +20,8 @@ public struct RunSummary: Sendable {
     let failureKey: String?
     public let saved: [InvoiceMetadata]
     let checked: DryRunCounts?
+    /// Why the sales XML step stopped; nothing else about sales reaches the report, the notification or the snapshot.
+    public internal(set) var salesProblem: String? = nil
 }
 
 func formatAmount(_ amount: Double, _ currency: String) -> String {

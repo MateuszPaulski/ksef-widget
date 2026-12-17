@@ -15,7 +15,7 @@ func fakeInvoice(_ n: Int) -> FakeInvoice {
     return FakeInvoice(
         metadata: InvoiceMetadata(
             ksefNumber: "5265877635-20261120-\(String(format: "%06X", n))123456-AB", invoiceNumber: "FV/\(n)", issueDate: "2026-11-20",
-            permanentStorageDate: "2026-11-20T09:0\(n):00.1234567+00:00", seller: Seller(nip: "1111111111", name: "Sprzedawca \(n)"),
+            permanentStorageDate: String(format: "2026-11-20T09:%02d:00.1234567+00:00", n), seller: Seller(nip: "1111111111", name: "Sprzedawca \(n)"),
             grossAmount: Double(100 * n) + 0.5, currency: "PLN", invoiceHash: Data(SHA256.hash(data: xml)).base64EncodedString(),
             netAmount: Double(100 * n), vatAmount: 0.5, invoiceType: "Vat",
             buyer: Buyer(identifier: .init(type: "Nip", value: "2222222222"), name: "Nabywca \(n)")
@@ -130,7 +130,7 @@ actor FakeKsef: HTTPTransport {
             if let answer = options.downloadStatus?(ksefNumber) {
                 return try reply(answer.status, body: Data(answer.body.utf8), headers: answer.headers, url: url)
             }
-            guard let invoice = options.invoices.first(where: { $0.metadata.ksefNumber == ksefNumber }) else {
+            guard let invoice = (options.invoices + options.salesInvoices).first(where: { $0.metadata.ksefNumber == ksefNumber }) else {
                 return try reply(404, url: url)
             }
             return try reply(200, body: invoice.xml, headers: ["Content-Type": "application/xml"], url: url)

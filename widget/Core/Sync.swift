@@ -3,9 +3,9 @@ import Foundation
 
 private let maxWindowDays: Int64 = 90
 let maxDownloadsPerHour = 60
-private let hourMillis: Int64 = 3_600_000
-private let minDownloadIntervalMs = 4_000
-private let tokenMarginMs: Int64 = 60_000
+let hourMillis: Int64 = 3_600_000
+let minDownloadIntervalMs = 4_000
+let tokenMarginMs: Int64 = 60_000
 // KSeF error code: `from` is later than the HWM, i.e. nothing has been settled yet.
 private let fromAfterHwmCode = "21183"
 private let quotedValueCharacters = 60
@@ -112,6 +112,12 @@ func walkWindows(
     }
 }
 
+func verifyInvoiceHash(_ bytes: Data, ksefNumber: String, expected: String) throws {
+    guard Data(SHA256.hash(data: bytes)).base64EncodedString() == expected else {
+        throw KsefError("Skrót pobranej faktury \(ksefNumber) nie zgadza się z metadanymi KSeF")
+    }
+}
+
 func syncInvoices(_ deps: SyncDeps) async throws -> SyncOutcome {
     let store = deps.store
     var lastDownloadAt: Int64?
@@ -142,9 +148,7 @@ func syncInvoices(_ deps: SyncDeps) async throws -> SyncOutcome {
                 }
                 lastDownloadAt = KsefTime.millis(deps.now())
                 let bytes = try await deps.download(invoice.ksefNumber)
-                guard Data(SHA256.hash(data: bytes)).base64EncodedString() == invoice.invoiceHash else {
-                    throw KsefError("Skrót pobranej faktury \(invoice.ksefNumber) nie zgadza się z metadanymi KSeF")
-                }
+                try verifyInvoiceHash(bytes, ksefNumber: invoice.ksefNumber, expected: invoice.invoiceHash)
                 try store.saveInvoice(invoice, xml: bytes)
                 deps.onSaved(invoice)
             }
