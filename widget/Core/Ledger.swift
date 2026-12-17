@@ -243,8 +243,23 @@ func syncLedger(
 private struct QuitRequested: Error {}
 private struct TokenExpiresSoon: Error {}
 
+/// True once, for the first caller; the token check then applies to every later query of the subject in the run.
+private final class FirstQuery: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = true
+
+    func take() -> Bool {
+        lock.withLock {
+            defer { pending = false }
+            return pending
+        }
+    }
+}
+
 /// Never throws; true when both subjects reached the open window and completeAt was written.
 /// `onProblem` gets the reason when it stops on an error; a rate limit, a quit and an access token about to expire are expected stops and give none.
+/// The first metadata query of each subject goes out whatever the token's remaining time, so that a clock running ahead of KSeF's cannot stall the rebuild:
+/// a truly expired token answers 401 there and becomes the problem. Per subject because a finished subject spends its first query re-polling the open window.
 /// Pauses before every metadata query, the first included, so that it stays under KSeF's 8 queries per second.
 func updateLedger(
     dataDir: URL, query: (Subject) -> Query, tokenValidUntil: String, now: @escaping @Sendable () -> Date,
@@ -273,11 +288,12 @@ func updateLedger(
         return false
     }
     for subject in [Subject.buyer, .seller] {
+        let firstQuery = FirstQuery()
         let unpaced = query(subject)
         let paced: Query = { window, pageOffset in
             await sleep(ledgerQueryPauseMs)
             if stopRequested() { throw QuitRequested() }
-            if tokenExpiresSoon(tokenValidUntil, now: now) { throw TokenExpiresSoon() }
+            if !firstQuery.take(), tokenExpiresSoon(tokenValidUntil, now: now) { throw TokenExpiresSoon() }
             return try await unpaced(window, pageOffset)
         }
         do {

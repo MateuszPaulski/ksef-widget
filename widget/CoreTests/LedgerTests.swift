@@ -480,6 +480,45 @@ final class LedgerTests: XCTestCase {
         XCTAssertNotNil(try Ledger.open(dataDir: dir).completeAt)
     }
 
+    func testATokenAlreadyWithinItsMarginStillLetsTheRebuildAdvanceInEveryRun() async throws {
+        let dir = try temporaryDirectory()
+        let windows = Locked<[Window]>([])
+        let logs = Locked<[String]>([])
+        let problems = Locked<[String]>([])
+        let expiringSoon = KsefTime.iso(NOW.addingTimeInterval(30))
+        func update() async -> Bool {
+            await updateLedger(
+                dataDir: dir, query: { _ in queries(windows, invoices: { _ in [] }) }, tokenValidUntil: expiringSoon, now: { NOW },
+                sleep: { _ in }, log: { line in logs.update { $0.append(line) } }, onProblem: { reason in problems.update { $0.append(reason) } }
+            )
+        }
+
+        let first = await update()
+
+        XCTAssertFalse(first)
+        XCTAssertEqual(windows.value.count, 1, "the first query goes out, the second does not")
+        let sent = try XCTUnwrap(windows.value.first)
+        XCTAssertEqual(try Ledger.open(dataDir: dir).checkpoint(.buyer), sent.to)
+        XCTAssertNotNil(sent.to)
+        XCTAssertEqual(problems.value, [], "an expected stop is no problem")
+        XCTAssertEqual(logs.value, ["ledger stopped: token expires soon"])
+
+        var runs = 1
+        var completed = false
+        while !completed && runs < 12 {
+            let before = windows.value.count
+            completed = await update()
+            runs += 1
+            XCTAssertGreaterThan(windows.value.count, before, "run \(runs) sends a query")
+            XCTAssertLessThanOrEqual(windows.value.count, before + 2, "run \(runs) sends at most one query per subject")
+        }
+
+        XCTAssertTrue(completed, "the rebuild never stalls")
+        XCTAssertEqual(runs, 7, "four windows per subject; a finished subject re-polls its open window and the other still advances")
+        XCTAssertEqual(problems.value, [])
+        XCTAssertNotNil(try Ledger.open(dataDir: dir).completeAt)
+    }
+
     func testInvalidMetadataOfAMalformedNumberStopsBeforeTheCheckpoint() async throws {
         let dir = try temporaryDirectory()
         let ledger = try Ledger.open(dataDir: dir)
