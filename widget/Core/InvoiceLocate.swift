@@ -20,13 +20,25 @@ public struct InvoiceRef: Hashable, Sendable {
 /// At most this many numbers travel in a notification and are opened from one.
 let notificationInvoiceCap = 50
 
-/// A notification's `userInfo` is not trusted: only strings that whole-match the KSeF number pattern survive.
+/// A notification's `userInfo` is not trusted: only strings that whole-match the KSeF number pattern survive, each once, and
+/// reading stops at the cap.
 public func invoiceRefs(fromUserInfo userInfo: [AnyHashable: Any]) -> [InvoiceRef] {
-    guard let items = userInfo["ksefNumbers"] as? [Any] else { return [] }
-    return items.compactMap { $0 as? String }
-        .filter { $0.wholeMatch(of: ksefNumberPattern) != nil }
-        .prefix(notificationInvoiceCap)
-        .map { InvoiceRef(side: .purchase, ksefNumber: $0, knownViewUrl: nil) }
+    let value = userInfo["ksefNumbers"]
+    if let strings = value as? [String] { return distinctRefs(strings) }
+    guard let items = value as? [Any] else { return [] }
+    return distinctRefs(items.lazy.compactMap { $0 as? String })
+}
+
+private func distinctRefs(_ numbers: some Sequence<String>) -> [InvoiceRef] {
+    var refs: [InvoiceRef] = []
+    var seen = Set<String>()
+    for number in numbers where !seen.contains(number) {
+        guard number.wholeMatch(of: ksefNumberPattern) != nil else { continue }
+        seen.insert(number)
+        refs.append(InvoiceRef(side: .purchase, ksefNumber: number, knownViewUrl: nil))
+        if refs.count == notificationInvoiceCap { break }
+    }
+    return refs
 }
 
 public enum InvoiceFailureKind: String, Sendable {
