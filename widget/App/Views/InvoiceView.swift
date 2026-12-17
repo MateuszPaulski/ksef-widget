@@ -210,6 +210,11 @@ struct InvoiceBlockView: View {
             InvoiceVatTable(document: document)
         case .total:
             InvoiceTotalView(fields: document.total)
+        case .sectionCaption(let part):
+            Text(verbatim: section(part).title).font(.headline)
+        case .sectionField(let part, let index):
+            let section = section(part)
+            InvoiceFieldRows(fields: [section.fields[index]], boldLabels: section.style == .ksef)
         case .issuerCaption:
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: issuerTitle).font(.headline)
@@ -218,6 +223,13 @@ struct InvoiceBlockView: View {
             }
         case .issuerField(let index):
             InvoiceFieldRows(fields: [issuerFields[index]]).issuerRule()
+        }
+    }
+
+    private func section(_ part: InvoiceSectionPart) -> InvoiceSection {
+        switch part {
+        case .head(let index): document.head[index]
+        case .tail(let index): document.tail[index]
         }
     }
 

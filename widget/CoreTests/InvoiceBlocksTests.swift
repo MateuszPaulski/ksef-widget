@@ -35,6 +35,18 @@ final class InvoiceBlocksTests: XCTestCase {
         XCTAssertEqual(invoiceBlocks(noticed).prefix(2), [.notices, .title])
     }
 
+    func testTheSplitBlocksHaveACaptionAndOneBlockPerFieldRow() throws {
+        let full = try document("fa3-full")
+        let blocks = invoiceBlocks(full, splitSections: true)
+        XCTAssertFalse(blocks.contains { if case .section = $0 { true } else { false } })
+        for (index, section) in full.head.enumerated() {
+            let first = try XCTUnwrap(blocks.firstIndex(of: .sectionCaption(.head(index))))
+            XCTAssertEqual(Array(blocks[(first + 1)...].prefix(section.fields.count)), section.fields.indices.map { .sectionField(.head(index), $0) })
+        }
+        XCTAssertEqual(blocks.filter { $0 == .issuerCaption }.count, 1)
+        XCTAssertEqual(invoiceBlocks(full), invoiceBlocks(full, splitSections: false))
+    }
+
     func testPaginate() {
         func pages(_ heights: [Double], _ headers: [Int: ClosedRange<Int>] = [:]) -> PageBreaks? {
             paginate(heights: heights, pageHeight: 700, headers: headers)

@@ -5,23 +5,28 @@ public enum InvoiceSectionPart: Hashable, Sendable { case head(Int), tail(Int) }
 /// One unit of the invoice that is never split: the screen and the PDF both lay the document out as this sequence.
 public enum InvoiceBlock: Hashable, Sendable {
     case notices, title, section(InvoiceSectionPart), linesHeader(orders: Bool), line(Int), orderLine(Int),
-         vat, total, issuerCaption, issuerField(Int)
+         vat, total, issuerCaption, issuerField(Int), sectionCaption(InvoiceSectionPart), sectionField(InvoiceSectionPart, Int)
 }
 
-public func invoiceBlocks(_ document: InvoiceDocument) -> [InvoiceBlock] {
+/// The screen keeps a section in one block; with `splitSections` (the PDF) every section is a caption block and one block per
+/// field row, so that a page can break between rows.
+public func invoiceBlocks(_ document: InvoiceDocument, splitSections: Bool = false) -> [InvoiceBlock] {
+    func sectionBlocks(_ part: InvoiceSectionPart, _ section: InvoiceSection) -> [InvoiceBlock] {
+        splitSections ? [.sectionCaption(part)] + section.fields.indices.map { .sectionField(part, $0) } : [.section(part)]
+    }
     var blocks: [InvoiceBlock] = []
     if !document.notices.isEmpty { blocks.append(.notices) }
     blocks.append(.title)
-    blocks += document.head.indices.map { .section(.head($0)) }
+    for (index, head) in document.head.enumerated() { blocks += sectionBlocks(.head(index), head) }
     if !document.lines.isEmpty { blocks += [.linesHeader(orders: false)] + document.lines.indices.map { .line($0) } }
     if !document.orderLines.isEmpty { blocks += [.linesHeader(orders: true)] + document.orderLines.indices.map { .orderLine($0) } }
     if !document.vatRows.isEmpty { blocks.append(.vat) }
     if !document.total.isEmpty { blocks.append(.total) }
-    for (index, section) in document.tail.enumerated() {
-        if section.style == .issuer {
-            blocks += [.issuerCaption] + section.fields.indices.map { .issuerField($0) }
+    for (index, tail) in document.tail.enumerated() {
+        if tail.style == .issuer {
+            blocks += [.issuerCaption] + tail.fields.indices.map { .issuerField($0) }
         } else {
-            blocks.append(.section(.tail(index)))
+            blocks += sectionBlocks(.tail(index), tail)
         }
     }
     return blocks

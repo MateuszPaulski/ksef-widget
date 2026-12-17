@@ -1,6 +1,16 @@
 import KsefCore
 import SwiftUI
 
+private extension InvoiceBlock {
+    /// A caption or table header is repeated at the top of every page that continues the rows it heads.
+    func heads(_ row: InvoiceBlock) -> Bool {
+        switch (self, row) {
+        case (.linesHeader, .line), (.linesHeader, .orderLine), (.sectionCaption, .sectionField), (.issuerCaption, .issuerField): true
+        default: false
+        }
+    }
+}
+
 /// The invoice as an A4 PDF, drawn in memory from the viewer's block views. The views are laid out at the width a 9 pt body
 /// needs and scaled down by `scale`, so the screen's column widths work unchanged. No file is written and no `Link` is drawn.
 @MainActor
@@ -58,14 +68,13 @@ enum InvoicePDF {
     static func pageBreaks(for document: InvoiceDocument) -> PageBreaks? { layout(for: document)?.breaks }
 
     static func layout(for document: InvoiceDocument, pageHeight: Double = pageHeight) -> Layout? {
-        let blocks = invoiceBlocks(document)
+        let blocks = invoiceBlocks(document, splitSections: true)
         let gaps = blocks.indices.map { gap(after: $0, in: blocks) }
         var headers: [Int: ClosedRange<Int>] = [:]
         for (index, block) in blocks.enumerated() {
-            guard case .linesHeader = block else { continue }
             var last = index
-            while last + 1 < blocks.count, blocks[last + 1].isLine { last += 1 }
-            headers[index] = (index + 1)...last
+            while last + 1 < blocks.count, block.heads(blocks[last + 1]) { last += 1 }
+            if last > index { headers[index] = (index + 1)...last }
         }
         let heights = blocks.indices.map { Double(measure(blockView(document, blocks[$0], gap: gaps[$0]))) * Double(scale) }
         let breaks = paginate(heights: heights, pageHeight: pageHeight, headers: headers)
@@ -116,6 +125,8 @@ enum InvoicePDF {
         case (.linesHeader, _): 6
         case (.line, .line?), (.orderLine, .orderLine?), (.issuerField, .issuerField?): 4
         case (.issuerCaption, .issuerField?): 8
+        case (.sectionCaption, .sectionField?): 6
+        case (.sectionField, .sectionField?): 4
         default: 12
         }
     }

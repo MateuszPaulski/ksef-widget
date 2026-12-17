@@ -86,6 +86,29 @@ final class InvoicePDFTests: XCTestCase {
         return try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
     }
 
+    /// Repeats the first `<tag>…</tag>` element `count` times; `vary` makes each copy distinct.
+    private func repeating(_ name: String, tag: String, count: Int, vary: (String, Int) -> String = { text, _ in text }) throws -> InvoiceDocument {
+        let text = try fixture(name)
+        let start = try XCTUnwrap(text.range(of: "<\(tag)>"))
+        let end = try XCTUnwrap(text.range(of: "</\(tag)>"))
+        let element = String(text[start.lowerBound..<end.upperBound])
+        let copies = (1...count).map { vary(element, $0) }.joined()
+        return try document(xml: text.replacingOccurrences(of: element, with: copies))
+    }
+
+    private func normalized(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private func assertEveryPageFits(_ document: InvoiceDocument, file: StaticString = #filePath, line: UInt = #line) throws {
+        let layout = try XCTUnwrap(InvoicePDF.layout(for: document), file: file, line: line)
+        let pages = try XCTUnwrap(layout.breaks, file: file, line: line).pages.count
+        for page in 0..<pages {
+            let drawn = height(of: InvoicePDF.pageContent(layout, page: page)) * InvoicePDF.scale
+            XCTAssertLessThanOrEqual(drawn, InvoicePDF.pageHeight + 0.5, "page \(page + 1)", file: file, line: line)
+        }
+    }
+
     // MARK: the maker
 
     func testPdfTextIsExtractable() throws {
@@ -120,6 +143,58 @@ final class InvoicePDFTests: XCTestCase {
         let texts = strings(made)
         for text in texts.dropFirst() { XCTAssertTrue(text.contains("Cena jedn. netto")) }
         XCTAssertTrue(texts.last?.contains("Strona \(texts.count) z \(texts.count)") == true)
+    }
+
+    // MARK: sections break between rows
+
+    func testThirtyCorrectedInvoicesBreakBetweenRowsAndRepeatTheCaption() throws {
+        let document = try repeating("fa3-kor", tag: "DaneFaKorygowanej", count: 30) {
+            $0.replacingOccurrences(of: "FV/2026/12/0101", with: "FV/2026/12/\(1000 + $1)")
+        }
+        let section = try XCTUnwrap((document.head + document.tail).max { $0.fields.count < $1.fields.count })
+        XCTAssertGreaterThanOrEqual(section.fields.count, 60)
+        let made = try pdf(InvoicePDF.make(document))
+        XCTAssertGreaterThan(made.pageCount, 1)
+        let texts = strings(made)
+        XCTAssertTrue(normalized(texts[1]).hasPrefix(section.title), texts[1])
+        XCTAssertTrue(texts.joined().contains("FV/2026/12/1030"))
+        try assertEveryPageFits(document)
+    }
+
+    func testTwentyBankAccountsAndFifteenRegistersFit() throws {
+        for (tag, count) in [("RachunekBankowy", 20), ("Rejestry", 15)] {
+            let document = try repeating("fa3-full", tag: tag, count: count) {
+                $0.replacingOccurrences(of: "000000000", with: String(format: "%09d", $1))
+            }
+            let made = try pdf(InvoicePDF.make(document))
+            XCTAssertGreaterThan(made.pageCount, 1, tag)
+            try assertEveryPageFits(document)
+        }
+    }
+
+    func testTheIssuerCaptionRepeatsOnEveryPageOfThatPart() throws {
+        let document = try repeating("fa3-full", tag: "DodatkowyOpis", count: 50) {
+            $0.replacingOccurrences(of: "Numer seryjny", with: "Opis numer \($1)")
+        }
+        let heading = "Informacje od wystawcy faktury"
+        let caption = "Tekst wpisany przez wystawcę — aplikacja go nie sprawdza."
+        let texts = strings(try pdf(InvoicePDF.make(document))).map(normalized)
+        let carrying = texts.filter { $0.contains("Opis numer") }
+        XCTAssertGreaterThanOrEqual(carrying.count, 2)
+        for text in carrying {
+            XCTAssertTrue(text.contains(heading), text)
+            XCTAssertTrue(text.contains(caption), text)
+        }
+        try assertEveryPageFits(document)
+    }
+
+    func testASingleRowTallerThanAPageStillFails() throws {
+        let unit = try document("fa3-full", [("<P_8A>usł.</P_8A>", "<P_8A>" + String(repeating: "W", count: 256) + "</P_8A>")])
+        XCTAssertThrowsError(try InvoicePDF.make(unit)) { XCTAssertEqual($0 as? InvoicePDF.Failure, .doesNotFit) }
+
+        let waybills = (1...50).map { "<WZ>" + String(repeating: String($0 % 10), count: 256) + "</WZ>" }.joined()
+        let many = try document("fa3-full", [("<FaWiersz><NrWierszaFa>1</NrWierszaFa>", waybills + "<FaWiersz><NrWierszaFa>1</NrWierszaFa>")])
+        XCTAssertThrowsError(try InvoicePDF.make(many)) { XCTAssertEqual($0 as? InvoicePDF.Failure, .doesNotFit) }
     }
 
     func testPdfPagesHaveNoAnnotations() throws {
@@ -223,6 +298,31 @@ final class InvoicePDFTests: XCTestCase {
                 let png = try XCTUnwrap(bitmap(try XCTUnwrap(made.page(at: index)), scale: 2).representation(using: .png, properties: [:]))
                 try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("pdf-\(name)-page-\(index + 1).png"))
             }
+        }
+    }
+
+    func testRenderSectionPdfPages() throws {
+        guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
+            throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PDFs")
+        }
+        func write(_ document: InvoiceDocument, _ name: String, pages wanted: (PDFDocument) -> [Int]) throws {
+            let made = try pdf(InvoicePDF.make(document))
+            for index in wanted(made) {
+                let png = try XCTUnwrap(bitmap(try XCTUnwrap(made.page(at: index)), scale: 2).representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("pdf-\(name)-page-\(index + 1).png"))
+            }
+        }
+        let kor = try repeating("fa3-kor", tag: "DaneFaKorygowanej", count: 30) {
+            $0.replacingOccurrences(of: "FV/2026/12/0101", with: "FV/2026/12/\(1000 + $1)")
+        }
+        try write(kor, "kor30") { [1, $0.pageCount - 1] }
+        let issuer = try repeating("fa3-full", tag: "DodatkowyOpis", count: 50) {
+            $0.replacingOccurrences(of: "Numer seryjny", with: "Opis numer \($1)")
+        }
+        try write(issuer, "issuer50") { Array(1..<$0.pageCount) }
+        let url = try XCTUnwrap(URL(string: "https://qr-test.ksef.mf.gov.pl/invoice/1234567890/10-12-2026/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"))
+        try write(document(xml: fixture("fa3-full"), viewUrl: url), "full-link") { made in
+            [(0..<made.pageCount).first { made.page(at: $0)?.string?.contains("Link weryfikacyjny") == true } ?? 0]
         }
     }
 
