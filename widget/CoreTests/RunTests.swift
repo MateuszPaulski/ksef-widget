@@ -669,6 +669,19 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM, "indexEntries": 3] as NSDictionary)
     }
 
+    func testAQuitInTheRunThatDetectedTheShrinkStillNotifies() async throws {
+        let r = rig(invoices: (1...3).map(fakeInvoice), stopRequested: { true })
+        _ = try seedShrunkIndex(r)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.reason, quitStopReason)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: uzupełnianie pliku index.jsonl"])
+        let notification = try XCTUnwrap(r.notifications.value.first)
+        XCTAssertTrue(notification.message.contains("W pliku index.jsonl brakowało faktur:"))
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains(shrinkNote))
+    }
+
     func testADryRunNeverRewinds() async throws {
         let r = rig(invoices: (1...4).map(fakeInvoice), dryRun: true)
         let written = try seedShrunkIndex(r)

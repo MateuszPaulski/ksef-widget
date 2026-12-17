@@ -223,7 +223,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
     var announced = summary.saved.isEmpty
-    let quietQuit = quitStopped && summary.saved.isEmpty && recovered == 0
+    let quietQuit = quitStopped && summary.saved.isEmpty && recovered == 0 && shrink == nil
     let notifies = !quietQuit && (summary.status != .complete || !summary.saved.isEmpty || recoveryNotifies)
     if notifies || !reportNotes.isEmpty {
         do {
