@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private var settingsWindow: SettingsWindowController?
     private var scheduler: NSBackgroundActivityScheduler?
+    private var iconTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
     private var quitting = false
 
@@ -27,8 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             content: { [unowned self] in menuContent() },
             fetchNow: { [unowned self] in fetch("manual") },
             openSettings: { settingsWindow.show() },
-            openInvoiceFolder: { [unowned self] in openInvoiceFolder() }
+            openInvoiceFolder: { [unowned self] in openInvoiceFolder() },
+            openLink: { [unowned self] in openLink($0) },
+            refreshFacts: { [unowned self] in refreshHealth() }
         )
+        startIconTimer()
         startScheduler()
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -66,13 +70,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // A widget click starts the app with the row's URL. Only allow-listed KSeF links are opened. Logs never carry
     // the full URL: it contains a NIP.
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            if KsefLink.isAllowed(url) {
-                NSWorkspace.shared.open(url)
-                logger.notice("opened host=\(url.host ?? "", privacy: .public)")
-            } else {
-                logger.notice("ignored URL scheme=\(url.scheme ?? "", privacy: .public) host=\(url.host ?? "", privacy: .public)")
-            }
+        urls.forEach(openLink)
+    }
+
+    private func openLink(_ url: URL) {
+        if KsefLink.isAllowed(url) {
+            NSWorkspace.shared.open(url)
+            logger.notice("opened host=\(url.host ?? "", privacy: .public)")
+        } else {
+            logger.notice("ignored URL scheme=\(url.scheme ?? "", privacy: .public) host=\(url.host ?? "", privacy: .public)")
         }
     }
 
@@ -104,10 +110,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.scheduler = scheduler
     }
 
+    // The icon follows the health model, which has time-based issues (a stuck run, stale data), so it is re-checked
+    // without waiting for an event. The timer reads local files and the notification settings only.
+    private func startIconTimer() {
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshHealth() }
+        }
+        timer.tolerance = 10
+        RunLoop.main.add(timer, forMode: .common)
+        iconTimer = timer
+    }
+
+    private func refreshHealth() {
+        Task {
+            if model.settingsState.isConfigured { await model.refreshNotificationSettings() }
+            statusMenu?.refreshIcon()
+        }
+    }
+
     // The Keychain and the invoice folder are read here, while the owner is at the Mac, so a permission prompt
     // after a rebuild never appears inside an unattended run.
     private func prepareConfiguredLaunch(_ state: SettingsState) async {
-        model.notificationsAllowed = await Notifier.isAuthorized()
+        await model.refreshNotificationSettings()
         let dataDir = state.settings?.dataDir
         let generation = model.passwords.generation
         let password = await Task.detached { () -> Result<String, Error> in
@@ -151,14 +175,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func menuContent() -> MenuContent {
-        let snapshot = readSnapshotStatus(model.paths.snapshot)
-        let status = menuStatus(state: model.settingsState, gateRunning: model.gate.isRunning, snapshot: snapshot)
+        let now = Date()
+        let snapshot = SnapshotFile.load(from: model.paths.snapshot)
+        let status = menuStatus(
+            state: model.settingsState, gateRunning: model.gate.isRunning, snapshot: readSnapshotStatus(model.paths.snapshot)
+        )
+        let facts = model.healthFacts(now: now)
         return MenuContent(
-            statusLine: status.line,
-            showsNotificationWarning: status.configured && model.notificationsAllowed == false,
-            configured: status.configured,
-            canFetch: status.canFetch,
-            showsWarningIcon: snapshot?.status == .failed
+            status: status,
+            menu: MenuModel.make(snapshot, facts: facts, now: now, showsOutcome: status.showsOutcome),
+            iconWarns: iconWarns(health(snapshot, facts: facts, now: now)),
+            version: versionLine(Bundle.main.infoDictionary)
         )
     }
 }

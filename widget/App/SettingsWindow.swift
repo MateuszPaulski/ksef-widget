@@ -111,9 +111,8 @@ final class SettingsWindowController {
     private func refreshNotificationStatus() {
         guard let model, case .ready = app.settingsState else { return }
         Task {
-            let allowed = await Notifier.isAuthorized()
-            app.notificationsAllowed = allowed
-            model.form.notificationsAllowed = allowed
+            await app.refreshNotificationSettings()
+            model.form.notificationsAllowed = app.notificationsAllowed
             didChange()
         }
     }
@@ -195,7 +194,7 @@ final class SettingsWindowController {
         } catch {
             logger.notice("notification authorization failed: \(errorMessage(error), privacy: .public)")
         }
-        app.notificationsAllowed = await Notifier.isAuthorized()
+        await app.refreshNotificationSettings()
         model.form.notificationsAllowed = app.notificationsAllowed
     }
 
@@ -244,7 +243,7 @@ final class SettingsWindowController {
             } catch {
                 model.form.message = .failure(error)
             }
-            app.notificationsAllowed = await Notifier.isAuthorized()
+            await app.refreshNotificationSettings()
             model.form.notificationsAllowed = app.notificationsAllowed
             model.busy = false
             didChange()

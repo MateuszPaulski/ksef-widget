@@ -14,10 +14,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, Sendable {
         return center
     }
 
-    static func isAuthorized() async -> Bool {
-        let status = await center().notificationSettings().authorizationStatus
-        return status == .authorized || status == .provisional
+    static func settings() async -> (allowed: Bool, alertStyleNone: Bool) {
+        let settings = await center().notificationSettings()
+        let status = settings.authorizationStatus
+        return (status == .authorized || status == .provisional, settings.alertStyle == .none)
     }
+
+    static func isAuthorized() async -> Bool { await settings().allowed }
 
     /// Prompts only while the owner has not been asked yet.
     static func requestAuthorizationIfNeeded() async throws {

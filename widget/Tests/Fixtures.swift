@@ -28,15 +28,15 @@ enum Fixtures {
     }
     """
 
-    private static let rows: [(seller: String, amount: String, issueDate: String)] = [
-        ("Acme Sp. z o.o.", "1230,00 PLN", "2026-11-26"),
-        ("Orange Polska", "89,99 PLN", "2026-11-25"),
-        ("Hetzner Online", "153,75 EUR", "2026-11-24"),
-        ("**Evil** [x](https://e.example)\nline2", "12 345,67 PLN", "2026-11-23"),
-        ("Bardzo Długa Nazwa Sprzedawcy Spółka z ograniczoną odpowiedzialnością Oddział w Polsce", "1,00 PLN", "2026-11-22"),
-        ("NIP 1111111111", "99,00 USD", "2026-11-21"),
-        ("Sprzedawca 7", "10,00 PLN", "2026-11-20"),
-        ("Sprzedawca 8", "10,00 PLN", "2026-11-19"),
+    private static let rows: [(seller: String, nip: String, amount: String, issueDate: String)] = [
+        ("Acme Sp. z o.o.", "1111111111", "1230,00 PLN", "2026-11-26"),
+        ("Orange Polska", "2222222222", "89,99 PLN", "2026-11-25"),
+        ("Hetzner Online", "3333333333", "153,75 EUR", "2026-11-24"),
+        ("**Evil** [x](https://e.example)\nline2", "4444444444", "12 345,67 PLN", "2026-11-23"),
+        ("Bardzo Długa Nazwa Sprzedawcy Spółka z ograniczoną odpowiedzialnością Oddział w Polsce", "5555555555", "1,00 PLN", "2026-11-22"),
+        ("NIP 1111111111", "1111111111", "99,00 USD", "2026-11-21"),
+        ("Sprzedawca 7", "7777777777", "10,00 PLN", "2026-11-20"),
+        ("Sprzedawca 8", "8888888888", "10,00 PLN", "2026-11-19"),
     ]
 
     static func snapshot(
@@ -54,6 +54,7 @@ enum Fixtures {
             return Snapshot.Invoice(
                 ksefNumber: "K\(index + 1)",
                 seller: row.seller,
+                sellerNip: row.nip,
                 amount: row.amount,
                 issueDate: row.issueDate,
                 viewUrl: "https://qr.ksef.mf.gov.pl/invoice/1111111111/\(day)/hash\(index + 1)"

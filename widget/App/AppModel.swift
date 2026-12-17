@@ -15,11 +15,36 @@ final class AppModel {
     let paths = AppPaths.current
     let gate = RunGate()
     var notificationsAllowed: Bool?
+    private(set) var alertStyleNone = false
     private(set) var lastRunEnd: Date?
     let passwords = PasswordCache()
     private let transport = URLSessionTransport()
 
     var settingsState: SettingsState { loadSettingsState(paths.settings) }
+
+    func refreshNotificationSettings() async {
+        let settings = await Notifier.settings()
+        notificationsAllowed = settings.allowed
+        alertStyleNone = settings.allowed && settings.alertStyleNone
+    }
+
+    /// Reads local files only; the notification facts are the last known ones.
+    func healthFacts(now: Date) -> HealthFacts {
+        let configured = settingsState.isConfigured
+        let credential = credentialValidity(certificateURL: paths.certificate, now: now).flatMap { validity in
+            credentialMenuLine(validity).map { CredentialFact(menuLine: $0, expired: validity.expired) }
+        }
+        let loginItem: LoginItemFact
+        switch LoginItem.status {
+        case .enabled: loginItem = .enabled
+        case .requiresApproval: loginItem = .needsApproval
+        default: loginItem = .off
+        }
+        return HealthFacts(
+            runStartedAt: gate.startedAt, notificationsAllowed: configured ? notificationsAllowed : nil,
+            alertStyleNone: configured && alertStyleNone, loginItem: loginItem, credential: credential
+        )
+    }
 
     /// After a credential change the Keychain, not memory, is the source of truth.
     func forgetPassword() {
@@ -70,6 +95,10 @@ final class AppModel {
         }
         lastRunEnd = Date()
         WidgetCenter.shared.reloadTimelines(ofKind: "KsefInvoices")
+        await remindCredentialExpiry(
+            certificateURL: paths.certificate, stateURL: paths.credentialReminder, now: Date(),
+            notify: { try await Notifier.post($0, $1) }, log: { logger.notice("\($0, privacy: .public)") }
+        )
         logger.notice("run finished trigger=\(trigger, privacy: .public) status=\(status, privacy: .public) saved=\(saved)")
     }
 }
