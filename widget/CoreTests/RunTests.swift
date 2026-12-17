@@ -1137,6 +1137,36 @@ final class RunTests: XCTestCase {
         XCTAssertNil(nextLedgerProblem(previous: shown, after: third))
     }
 
+    func testALedgerStepThatOutlivesTheAccessTokenStopsQuietlyAndTheNextRunFinishes() async throws {
+        let clock = Locked<FakeClock?>(nil)
+        let calls = Locked(0)
+        let r = rig(invoices: [fakeInvoice(1)], metadataAnswer: { _ in
+            // The fourth query, the third of the ledger, is answered so late that the token is about to expire.
+            if calls.update({ $0 += 1; return $0 }) == 4 { clock.value?.sleep(870_000) }
+            return nil
+        })
+        clock.value = r.clock
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertNil(first.ledgerProblem)
+        XCTAssertFalse(first.ledgerCompleted)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 4, "no query goes out with the token about to expire")
+        XCTAssertTrue(r.logs.value.contains("ledger stopped: token expires soon"))
+        XCTAssertNil(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["completeAt"])
+        XCTAssertEqual(nextLedgerProblem(previous: nil, after: first), nil)
+
+        let second = await KsefCore.run(r.options)
+
+        XCTAssertTrue(second.ledgerCompleted)
+        XCTAssertNotNil(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["completeAt"])
+        XCTAssertEqual(
+            try yearSummary(r.snapshotURL), ["text": "2026 netto · wydatki 100,00 PLN · przychody 0,00 PLN", "warning": false] as NSDictionary
+        )
+    }
+
     func testARebuildWhoseRenameFailsIsReportedAndKeepsTheAnnouncement() async throws {
         let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-ledger-problem.json"))
         try prepareFolderWithoutIdentity(r, files: [

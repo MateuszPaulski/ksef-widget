@@ -428,12 +428,56 @@ final class LedgerTests: XCTestCase {
         }
 
         let completed = await updateLedger(
-            dataDir: try temporaryDirectory(), query: query, now: { NOW },
+            dataDir: try temporaryDirectory(), query: query, tokenValidUntil: KsefTime.iso(NOW.addingTimeInterval(900)), now: { NOW },
             sleep: { milliseconds in events.update { $0.append("sleep \(milliseconds)") } }, log: { _ in }
         )
 
         XCTAssertTrue(completed)
         XCTAssertEqual(events.value, Array(repeating: ["sleep 500", "query"], count: 8).flatMap { $0 })
+    }
+
+    func testTheLedgerStopsQuietlyBeforeTheAccessTokenExpiresAndTheNextRunResumes() async throws {
+        let dir = try temporaryDirectory()
+        let clock = FakeClock(NOW)
+        let windows = Locked<[Window]>([])
+        let logs = Locked<[String]>([])
+        let problems = Locked<[String]>([])
+        let query: (Subject) -> Query = { _ in
+            { window, _ in
+                let call = windows.update { listed in
+                    listed.append(window)
+                    return listed.count
+                }
+                // The third answer arrives so late that the token has less than its margin left.
+                if call == 3 { clock.sleep(870_000) }
+                return MetadataPage(hasMore: false, isTruncated: false, permanentStorageHwmDate: window.to ?? HWM, invoices: [])
+            }
+        }
+        func update() async -> Bool {
+            await updateLedger(
+                dataDir: dir, query: query, tokenValidUntil: KsefTime.iso(clock.now.addingTimeInterval(900)), now: { clock.now },
+                sleep: { clock.sleep($0) }, log: { line in logs.update { $0.append(line) } },
+                onProblem: { reason in problems.update { $0.append(reason) } }
+            )
+        }
+
+        let first = await update()
+
+        XCTAssertFalse(first)
+        XCTAssertEqual(windows.value.count, 3, "no query goes out with a token about to expire")
+        XCTAssertEqual(problems.value, [], "an expected stop is no problem")
+        XCTAssertTrue(logs.value.contains("ledger stopped: token expires soon"), "\(logs.value)")
+        let stopped = try Ledger.open(dataDir: dir)
+        XCTAssertEqual(stopped.checkpoint(.buyer), windows.value[2].to)
+        XCTAssertNotNil(windows.value[2].to)
+        XCTAssertNil(stopped.completeAt)
+
+        let second = await update()
+
+        XCTAssertTrue(second)
+        XCTAssertEqual(windows.value.count, 8, "the next run continues from the checkpoint instead of walking the year again")
+        XCTAssertEqual(problems.value, [])
+        XCTAssertNotNil(try Ledger.open(dataDir: dir).completeAt)
     }
 
     func testInvalidMetadataOfAMalformedNumberStopsBeforeTheCheckpoint() async throws {

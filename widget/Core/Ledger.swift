@@ -241,13 +241,14 @@ func syncLedger(
 }
 
 private struct QuitRequested: Error {}
+private struct TokenExpiresSoon: Error {}
 
 /// Never throws; true when both subjects reached the open window and completeAt was written.
-/// `onProblem` gets the reason when it stops on an error; a rate limit and a quit are expected stops and give none.
+/// `onProblem` gets the reason when it stops on an error; a rate limit, a quit and an access token about to expire are expected stops and give none.
 /// Pauses before every metadata query, the first included, so that it stays under KSeF's 8 queries per second.
 func updateLedger(
-    dataDir: URL, query: (Subject) -> Query, now: @Sendable () -> Date, sleep: @escaping @Sendable (Int) async -> Void,
-    log: @Sendable (String) -> Void, stopRequested: @escaping @Sendable () -> Bool = { false },
+    dataDir: URL, query: (Subject) -> Query, tokenValidUntil: String, now: @escaping @Sendable () -> Date,
+    sleep: @escaping @Sendable (Int) async -> Void, log: @Sendable (String) -> Void, stopRequested: @escaping @Sendable () -> Bool = { false },
     onTornLine: @Sendable () -> Void = {}, onProblem: (String) -> Void = { _ in }
 ) async -> Bool {
     let ledger: Ledger
@@ -276,6 +277,7 @@ func updateLedger(
         let paced: Query = { window, pageOffset in
             await sleep(ledgerQueryPauseMs)
             if stopRequested() { throw QuitRequested() }
+            if tokenExpiresSoon(tokenValidUntil, now: now) { throw TokenExpiresSoon() }
             return try await unpaced(window, pageOffset)
         }
         do {
@@ -287,6 +289,9 @@ func updateLedger(
             }
         } catch is QuitRequested {
             log("ledger stopped: quit")
+            return false
+        } catch is TokenExpiresSoon {
+            log("ledger stopped: token expires soon")
             return false
         } catch {
             log("ledger \(subject.rawValue) stopped: \(errorMessage(error))")

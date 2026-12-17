@@ -151,8 +151,8 @@ public func run(_ options: RunOptions) async -> RunSummary {
                     }
                 }
                 return await updateLedger(
-                    dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested,
-                    onTornLine: {
+                    dataDir: dataDir, query: query, tokenValidUntil: accessToken.validUntil, now: now, sleep: options.sleep, log: log,
+                    stopRequested: options.stopRequested, onTornLine: {
                         let section = "\(reportHeading(startedAt))\n\n\(tornLineNote("ledger.jsonl"))"
                         do {
                             try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: section)
