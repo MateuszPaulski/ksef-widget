@@ -13,6 +13,12 @@ struct LedgerEntry: Decodable, Equatable {
     let netAmount: Double
     let grossAmount: Double
     let vatAmount: Double
+    var permanentStorageDate: String? = nil
+    var invoiceNumber: String? = nil
+    var invoiceHash: String? = nil
+    var counterpartyType: String? = nil
+    var counterpartyId: String? = nil
+    var counterpartyName: String? = nil
 }
 
 /// Whole grosze, or nil for a value with more than two decimals, not finite, or ≥ 10¹⁰ PLN in magnitude.
@@ -30,10 +36,20 @@ func ledgerEntry(_ invoice: InvoiceMetadata, subject: Subject) throws -> LedgerE
           [netAmount, invoice.grossAmount, vatAmount].allSatisfy({ grosze($0) != nil }),
           invoice.issueDate.wholeMatch(of: issueDatePattern) != nil
     else { throw KsefError("Nieprawidłowe metadane faktury \(quoted(invoice.ksefNumber)) do podsumowania roku") }
-    return LedgerEntry(
+    var entry = LedgerEntry(
         ksefNumber: invoice.ksefNumber, subjectType: subject, issueDate: invoice.issueDate, invoiceType: invoiceType,
-        currency: invoice.currency, netAmount: netAmount, grossAmount: invoice.grossAmount, vatAmount: vatAmount
+        currency: invoice.currency, netAmount: netAmount, grossAmount: invoice.grossAmount, vatAmount: vatAmount,
+        permanentStorageDate: invoice.permanentStorageDate, invoiceNumber: invoice.invoiceNumber, invoiceHash: invoice.invoiceHash
     )
+    switch subject {
+    case .buyer:
+        (entry.counterpartyType, entry.counterpartyId, entry.counterpartyName) = ("Nip", invoice.seller.nip, invoice.seller.name)
+    case .seller:
+        if let buyer = invoice.buyer {
+            (entry.counterpartyType, entry.counterpartyId, entry.counterpartyName) = (buyer.identifier.type, buyer.identifier.value, buyer.name)
+        }
+    }
+    return entry
 }
 
 /// An invoice whose metadata the ledger cannot sum; recorded in ledger-state.json so that it is neither retried nor logged again.
@@ -107,7 +123,7 @@ final class Ledger {
 
     /// Not `append`: a method of that name would shadow the free `append(_:to:)`.
     func add(_ entry: LedgerEntry) throws {
-        let line = JSONValue.object([
+        var fields: [(String, JSONValue)] = [
             ("ksefNumber", .string(entry.ksefNumber)),
             ("subjectType", .string(entry.subjectType.rawValue)),
             ("issueDate", .string(entry.issueDate)),
@@ -116,7 +132,14 @@ final class Ledger {
             ("netAmount", .number(entry.netAmount)),
             ("grossAmount", .number(entry.grossAmount)),
             ("vatAmount", .number(entry.vatAmount)),
-        ]).compact() + "\n"
+        ]
+        let optional: [(String, String?)] = [
+            ("permanentStorageDate", entry.permanentStorageDate), ("invoiceNumber", entry.invoiceNumber),
+            ("invoiceHash", entry.invoiceHash), ("counterpartyType", entry.counterpartyType),
+            ("counterpartyId", entry.counterpartyId), ("counterpartyName", entry.counterpartyName),
+        ]
+        for (key, value) in optional { if let value { fields.append((key, .string(value))) } }
+        let line = JSONValue.object(fields).compact() + "\n"
         try append(Data(line.utf8), to: dataDir.appendingPathComponent("ledger.jsonl"))
         entries.append(entry)
         known.insert(Self.key(entry.subjectType, entry.ksefNumber))

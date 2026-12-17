@@ -91,6 +91,28 @@ final class KsefClientTests: XCTestCase {
         XCTAssertEqual(page.invoices[0].invoiceHash, "aGFzaA==")
     }
 
+    func testDecodesTheBuyerLeniently() throws {
+        func invoice(_ number: String, buyer: String) -> String {
+            """
+            {"ksefNumber":"\(number)","invoiceNumber":"FV/1","issueDate":"2026-11-20","permanentStorageDate":"2026-11-20T10:00:00+00:00",\
+            "seller":{"nip":"5265877635","name":"Acme"},"grossAmount":53.63,"currency":"PLN","invoiceHash":"aGFzaA==","buyer":\(buyer)}
+            """
+        }
+        let json = """
+        {"hasMore":false,"isTruncated":false,"permanentStorageHwmDate":null,"invoices":[
+        \(invoice("5265877635-20261120-0123456789AB-CD", buyer: "{\"identifier\":{\"type\":\"VatUe\",\"value\":\"DE123456789\"},\"name\":\"Kunde GmbH\"}")),
+        \(invoice("5265877635-20261120-0123456789AB-CE", buyer: "{\"identifier\":{\"type\":\"None\"}}")),
+        \(invoice("5265877635-20261120-0123456789AB-CF", buyer: "\"x\""))]}
+        """
+
+        let page = try JSONDecoder().decode(MetadataPage.self, from: Data(json.utf8))
+
+        XCTAssertEqual(page.invoices.count, 3)
+        XCTAssertEqual(page.invoices[0].buyer, Buyer(identifier: .init(type: "VatUe", value: "DE123456789"), name: "Kunde GmbH"))
+        XCTAssertEqual(page.invoices[1].buyer, Buyer(identifier: .init(type: "None", value: nil), name: nil))
+        XCTAssertNil(page.invoices[2].buyer)
+    }
+
     func testSendsToVerbatimWhenTheWindowHasOne() async throws {
         let path = "/invoices/query/metadata?sortOrder=Asc&pageOffset=0&pageSize=250"
         let (http, transport) = setup(.json(200, page), path: path, method: "POST")

@@ -597,11 +597,19 @@ final class RunTests: XCTestCase {
         let summary = await KsefCore.run(r.options)
 
         XCTAssertEqual(summary.status, .complete)
+        let purchase = fakeInvoice(1).metadata
+        let sale = fakeInvoice(7).metadata
         XCTAssertEqual(try ledgerLines(r.dataDir), [
             "{\"ksefNumber\":\"5265877635-20261120-000001123456-AB\",\"subjectType\":\"Subject2\",\"issueDate\":\"2026-11-20\","
-                + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":100,\"grossAmount\":100.5,\"vatAmount\":0.5}",
+                + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":100,\"grossAmount\":100.5,\"vatAmount\":0.5,"
+                + "\"permanentStorageDate\":\"2026-11-20T09:01:00.1234567+00:00\",\"invoiceNumber\":\"FV/1\","
+                + "\"invoiceHash\":\"\(purchase.invoiceHash)\",\"counterpartyType\":\"Nip\",\"counterpartyId\":\"1111111111\","
+                + "\"counterpartyName\":\"Sprzedawca 1\"}",
             "{\"ksefNumber\":\"5265877635-20261120-000007123456-AB\",\"subjectType\":\"Subject1\",\"issueDate\":\"2026-11-20\","
-                + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":700,\"grossAmount\":700.5,\"vatAmount\":0.5}",
+                + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":700,\"grossAmount\":700.5,\"vatAmount\":0.5,"
+                + "\"permanentStorageDate\":\"2026-11-20T09:07:00.1234567+00:00\",\"invoiceNumber\":\"FV/7\","
+                + "\"invoiceHash\":\"\(sale.invoiceHash)\",\"counterpartyType\":\"Nip\",\"counterpartyId\":\"2222222222\","
+                + "\"counterpartyName\":\"Nabywca 7\"}",
         ])
         XCTAssertEqual(
             try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json")) as NSDictionary,

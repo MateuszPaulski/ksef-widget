@@ -6,18 +6,21 @@ private let HWM = "2026-11-26T07:00:00.1234567+00:00"
 private let NUMBER = "5265877635-20261120-0123456789AB-CD"
 private let SKIPPED = "5265877635-20261120-0123456789AB-CE"
 private let LATER = "5265877635-20261120-0123456789AB-CF"
-private let PINNED_LINE =
+private let V1_LINE =
     "{\"ksefNumber\":\"\(NUMBER)\",\"subjectType\":\"Subject2\",\"issueDate\":\"2026-11-20\",\"invoiceType\":\"Vat\",\"currency\":\"PLN\","
     + "\"netAmount\":43.6,\"grossAmount\":53.63,\"vatAmount\":10.03}\n"
+private let PINNED_LINE = String(V1_LINE.dropLast(2))
+    + ",\"permanentStorageDate\":\"2026-11-20T09:00:00.1234567+00:00\",\"invoiceNumber\":\"FV/1\",\"invoiceHash\":\"hash\","
+    + "\"counterpartyType\":\"Nip\",\"counterpartyId\":\"1111111111\",\"counterpartyName\":\"Sprzedawca\"}\n"
 
 private func metadata(
     _ ksefNumber: String = NUMBER, issueDate: String = "2026-11-20", storedAt: String = "2026-11-20T09:00:00.1234567+00:00",
-    net: Double? = 43.6, gross: Double = 53.63, vat: Double? = 10.03, type: String? = "Vat"
+    net: Double? = 43.6, gross: Double = 53.63, vat: Double? = 10.03, type: String? = "Vat", buyer: Buyer? = nil
 ) -> InvoiceMetadata {
     InvoiceMetadata(
         ksefNumber: ksefNumber, invoiceNumber: "FV/1", issueDate: issueDate, permanentStorageDate: storedAt,
         seller: Seller(nip: "1111111111", name: "Sprzedawca"), grossAmount: gross, currency: "PLN", invoiceHash: "hash",
-        netAmount: net, vatAmount: vat, invoiceType: type
+        netAmount: net, vatAmount: vat, invoiceType: type, buyer: buyer
     )
 }
 
@@ -61,6 +64,39 @@ final class LedgerTests: XCTestCase {
         try ledger.add(ledgerEntry(metadata(), subject: .buyer))
 
         XCTAssertEqual(try text(dir.appendingPathComponent("ledger.jsonl")), PINNED_LINE)
+    }
+
+    func testASalesLineCarriesTheBuyer() throws {
+        let tail = "\"invoiceHash\":\"hash\""
+        let cases: [(Buyer?, String)] = [
+            (Buyer(identifier: .init(type: "VatUe", value: "DE123456789"), name: "Kunde GmbH"),
+             "\(tail),\"counterpartyType\":\"VatUe\",\"counterpartyId\":\"DE123456789\",\"counterpartyName\":\"Kunde GmbH\"}\n"),
+            (Buyer(identifier: .init(type: "None", value: nil), name: nil), "\(tail),\"counterpartyType\":\"None\"}\n"),
+            (nil, "\(tail)}\n"),
+        ]
+        for (buyer, expectedTail) in cases {
+            let dir = try temporaryDirectory()
+            let ledger = try Ledger.open(dataDir: dir)
+
+            try ledger.add(ledgerEntry(metadata(buyer: buyer), subject: .seller))
+
+            let line = try text(dir.appendingPathComponent("ledger.jsonl"))
+            XCTAssertTrue(line.contains("\"subjectType\":\"Subject1\""))
+            XCTAssertTrue(line.hasSuffix(expectedTail), line)
+        }
+    }
+
+    func testReadsTheFrozenV1Line() throws {
+        let dir = try temporaryDirectory()
+        try Data(try ShapesFixture.load().ledgerLine.utf8).write(to: dir.appendingPathComponent("ledger.jsonl"))
+
+        let entry = try XCTUnwrap(Ledger.open(dataDir: dir).entries.first)
+
+        XCTAssertEqual(entry.ksefNumber, NUMBER)
+        XCTAssertEqual(entry.netAmount, 43.6)
+        for field in [entry.permanentStorageDate, entry.invoiceNumber, entry.invoiceHash, entry.counterpartyType, entry.counterpartyId, entry.counterpartyName] {
+            XCTAssertNil(field)
+        }
     }
 
     func testStateKeepsItsKeyOrder() throws {
