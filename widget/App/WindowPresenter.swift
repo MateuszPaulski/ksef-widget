@@ -57,13 +57,16 @@ final class SummaryWindowController {
 final class WindowPresenter {
     private let settingsWindow: SettingsWindowController
     private let summaryWindow: SummaryWindowController
+    private let invoiceWindow: InvoiceWindowController
 
-    init(settingsWindow: SettingsWindowController, summaryWindow: SummaryWindowController) {
+    init(settingsWindow: SettingsWindowController, summaryWindow: SummaryWindowController, invoiceWindow: InvoiceWindowController) {
         self.settingsWindow = settingsWindow
         self.summaryWindow = summaryWindow
+        self.invoiceWindow = invoiceWindow
     }
 
     func showSettings() { settingsWindow.show() }
     func showSummary() { summaryWindow.show() }
+    func showInvoice(_ refs: [InvoiceRef], at index: Int) { invoiceWindow.show(refs, at: index) }
     func refreshSummaryIfVisible() { summaryWindow.refreshIfVisible() }
 }

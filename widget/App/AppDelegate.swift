@@ -29,7 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             didVerify: { [weak self] in self?.tick("verified") }
         )
         let windows = WindowPresenter(
-            settingsWindow: settingsWindow, summaryWindow: SummaryWindowController(app: model, openLink: { [unowned self] in openLink($0) })
+            settingsWindow: settingsWindow, summaryWindow: SummaryWindowController(app: model, openLink: { [unowned self] in openLink($0) }),
+            invoiceWindow: InvoiceWindowController(
+                openLink: { [unowned self] in openLink($0) }, openFolder: { [unowned self] _ in openInvoiceFolder() },
+                settings: { [unowned self] in model.settingsState.settings }
+            )
         )
         self.windows = windows
         statusMenu = StatusMenu(

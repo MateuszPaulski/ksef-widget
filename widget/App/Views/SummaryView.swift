@@ -4,9 +4,9 @@ import SwiftUI
 // Every string that came from an invoice is shown through Text(verbatim:): a seller can write Markdown or bidi controls.
 // The fixed labels are verbatim too, so the whole file has one rule.
 
-private let amountFont = Font.body.monospacedDigit()
+let amountFont = Font.body.monospacedDigit()
 
-private func noticeColor(_ tone: SummaryTone) -> Color {
+func noticeColor(_ tone: SummaryTone) -> Color {
     switch tone {
     case .secondary: .secondary
     case .warning: .orange

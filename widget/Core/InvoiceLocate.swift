@@ -27,6 +27,15 @@ public struct InvoiceFailure: Equatable, Sendable {
     public let viewUrl: URL?
     public let fileURL: URL?
     public let folderURL: URL
+
+    public init(kind: InvoiceFailureKind, text: String, tone: SummaryTone, viewUrl: URL?, fileURL: URL?, folderURL: URL) {
+        self.kind = kind
+        self.text = text
+        self.tone = tone
+        self.viewUrl = viewUrl
+        self.fileURL = fileURL
+        self.folderURL = folderURL
+    }
 }
 
 public enum InvoiceOpenResult: Equatable, Sendable {
