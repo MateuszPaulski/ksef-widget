@@ -92,6 +92,14 @@ final class HealthTests: XCTestCase {
         XCTAssertFalse(text?.contains("\n") ?? true)
     }
 
+    func testAFailureWithoutAVisibleReasonShowsAPlainBanner() {
+        for reason in [nil, "", " \u{200E}\u{3164}\n"] as [String?] {
+            let snapshot = Fixtures.snapshot(status: .failed, reason: reason)
+
+            XCTAssertEqual(health(.success(snapshot), facts: nil, now: Fixtures.now).first?.text, "Błąd pobierania", reason ?? "nil")
+        }
+    }
+
     func testRunStuck() {
         let snapshot = Fixtures.snapshot()
         let at14 = facts(runStartedAt: Fixtures.now.addingTimeInterval(-14 * 60))

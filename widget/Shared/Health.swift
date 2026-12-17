@@ -50,7 +50,8 @@ func health(_ snapshot: Result<Snapshot, SnapshotLoadError>, facts: HealthFacts?
             add(.stale, "Dane nieaktualne — ostatnia aktualizacja \(warsawDayMonth(snapshot.updatedAt)) \(warsawClock(snapshot.updatedAt))", .error)
         }
         if snapshot.status == .failed {
-            add(.failed, "Błąd pobierania: \(displayText(snapshot.reason ?? "", limit: 200))", .error)
+            let reason = displayText(snapshot.reason ?? "", limit: 200)
+            add(.failed, reason.isEmpty ? "Błąd pobierania" : "Błąd pobierania: \(reason)", .error)
         }
         if snapshot.status == .partial {
             add(.partial, "Pobrano częściowo — reszta przy następnym uruchomieniu.", .warning)
