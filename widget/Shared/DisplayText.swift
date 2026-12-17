@@ -29,6 +29,29 @@ func displayText(_ raw: String, limit: Int) -> String {
     return bounded.count > limit || scalarCut ? String(bounded.prefix(limit - 1)) + "…" : bounded
 }
 
+/// `displayText` and whether it cut the text: a cut result differs from the one made with a limit one larger.
+func displayTextCut(_ raw: String, limit: Int) -> (text: String, cut: Bool) {
+    let text = displayText(raw, limit: limit)
+    return (text, text != displayText(raw, limit: limit + 1))
+}
+
+/// First Strong Isolate: keeps the direction of attacker-controlled text from leaking into the text around it.
+func isolated(_ text: String) -> String { "\u{2068}" + text + "\u{2069}" }
+
+/// Lines split on LF, CR and CRLF; each goes through `displayText`, empty ones are dropped, `maxParagraphs` are kept.
+func displayParagraphs(_ raw: String, limit: Int, maxParagraphs: Int) -> (paragraphs: [String], cut: Bool) {
+    var paragraphs: [String] = []
+    var cut = false
+    for line in raw.components(separatedBy: CharacterSet(charactersIn: "\r\n")) {
+        let shown = displayTextCut(line, limit: limit)
+        guard !shown.text.isEmpty else { continue }
+        if paragraphs.count == maxParagraphs { return (paragraphs, true) }
+        paragraphs.append(shown.text)
+        cut = cut || shown.cut
+    }
+    return (paragraphs, cut)
+}
+
 /// The seller as shown: the sanitised name, or the NIP when nothing visible is left of it.
 func sellerDisplayName(_ raw: String, nip: String?, limit: Int) -> String {
     let name = displayText(raw, limit: limit)

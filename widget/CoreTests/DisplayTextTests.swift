@@ -50,4 +50,23 @@ final class DisplayTextTests: XCTestCase {
         XCTAssertEqual(displayText(String(repeating: "\u{0301}", count: 500), limit: 40), "")
         XCTAssertEqual(displayText("a" + String(repeating: "\u{0301}", count: 100), limit: 40), "a" + String(repeating: "\u{0301}", count: 100))
     }
+
+    func testIsolated() {
+        XCTAssertEqual(isolated("a"), "\u{2068}a\u{2069}")
+    }
+
+    func testDisplayParagraphs() {
+        let footer = displayParagraphs("Dziękujemy za współpracę.\nReklamacje: x\r\n\r\nOstatni", limit: 3500, maxParagraphs: 50)
+        XCTAssertEqual(footer.paragraphs, ["Dziękujemy za współpracę.", "Reklamacje: x", "Ostatni"])
+        XCTAssertFalse(footer.cut)
+
+        let many = displayParagraphs((0..<60).map { "słowo\($0)" }.joined(separator: "\n"), limit: 3500, maxParagraphs: 50)
+        XCTAssertEqual(many.paragraphs.count, 50)
+        XCTAssertTrue(many.cut)
+
+        let long = displayParagraphs(String(repeating: "a", count: 4000), limit: 3500, maxParagraphs: 50)
+        XCTAssertEqual(long.paragraphs.first?.count, 3500)
+        XCTAssertEqual(long.paragraphs.first?.last, "…")
+        XCTAssertTrue(long.cut)
+    }
 }
