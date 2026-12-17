@@ -1,6 +1,8 @@
 import Foundation
 
 let salesDownloadCeiling = 30
+/// A sales invoice that fails this many times in one run ends the step: something is wrong beyond that invoice.
+private let salesFailuresPerRun = 3
 
 /// One line of `sales-index.jsonl` (ADR-0019).
 struct SalesIndexEntry: Decodable, Equatable {
@@ -35,23 +37,35 @@ struct SalesIndexEntry: Decodable, Equatable {
 
 struct SalesOutcome: Equatable {
     let saved: Int
-    /// Set when the step ended on an error or a hash mismatch; a ceiling, a rate limit, a quit or an expiring token are not problems.
+    /// The first error or hash mismatch of the step; a ceiling, a rate limit, a quit or an expiring token are not problems.
     let problem: String?
 }
 
 /// Downloads the XML of `Subject1` ledger lines that have no sales-index entry, oldest first, never past the
-/// ceiling of all downloads in the rolling hour. Never throws; a failure ends the step and is returned (ADR-0019).
+/// ceiling of all downloads in the rolling hour. Never throws. A hash mismatch or a client error (4xx but 401 and 429) skips
+/// that invoice for the run, up to three times; any other failure ends the step. The first problem is returned (ADR-0019).
 func syncSalesXml(
     ledger: Ledger, store: Store, tokenValidUntil: String, download: @Sendable (String) async throws -> Data,
     now: @Sendable () -> Date, sleep: @Sendable (Int) async -> Void, stopRequested: @Sendable () -> Bool,
     log: @Sendable (String) -> Void
 ) async -> SalesOutcome {
     var saved = 0
+    var failures = 0
+    var firstProblem: String?
     func stopped(_ problem: String) -> SalesOutcome {
         log("sales download stopped: \(problem)")
-        return SalesOutcome(saved: saved, problem: problem)
+        return SalesOutcome(saved: saved, problem: firstProblem ?? problem)
     }
     if let problem = store.salesIndexProblem { return stopped(problem) }
+
+    /// Records a failure of one invoice; the outcome is non-nil once the run has had too many.
+    func skip(_ entry: LedgerEntry, _ error: any Error) -> SalesOutcome? {
+        let problem = errorMessage(error)
+        failures += 1
+        firstProblem = firstProblem ?? problem
+        log("sales skipped \(quoted(entry.ksefNumber)): \(problem)")
+        return failures >= salesFailuresPerRun ? stopped(problem) : nil
+    }
 
     func storedAt(_ entry: LedgerEntry) -> Int64 { entry.permanentStorageDate.flatMap(KsefTime.millis) ?? .max }
     let candidates = ledger.entries
@@ -80,16 +94,23 @@ func syncSalesXml(
         lastDownloadAt = KsefTime.millis(now())
         do {
             let bytes = try await download(entry.ksefNumber)
-            try verifyInvoiceHash(bytes, ksefNumber: entry.ksefNumber, expected: entry.invoiceHash ?? "")
+            do {
+                try verifyInvoiceHash(bytes, ksefNumber: entry.ksefNumber, expected: entry.invoiceHash ?? "")
+            } catch {
+                if let outcome = skip(entry, error) { return outcome }
+                continue
+            }
             try store.saveSale(entry, xml: bytes)
             saved += 1
         } catch is RateLimitError {
             // Transient: the next run continues, so it is no health warning.
             log("sales download stopped: rate limited")
-            return SalesOutcome(saved: saved, problem: nil)
+            return SalesOutcome(saved: saved, problem: firstProblem)
+        } catch let error as KsefApiError where (400..<500).contains(error.status) && error.status != 401 {
+            if let outcome = skip(entry, error) { return outcome }
         } catch {
             return stopped(errorMessage(error))
         }
     }
-    return SalesOutcome(saved: saved, problem: nil)
+    return SalesOutcome(saved: saved, problem: firstProblem)
 }

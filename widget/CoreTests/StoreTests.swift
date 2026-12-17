@@ -106,6 +106,18 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.savedSince(instant("2026-11-26T08:00:00Z")), 0)
     }
 
+    func testSavedSinceIgnoresSavesTimestampedInTheFuture() throws {
+        let dir = try dataDir()
+        try open(dir, at: instant("2099-01-01T00:00:00Z")).saveInvoice(invoice, xml: Data("x".utf8))
+        try open(dir, at: instant("2099-01-01T00:00:01Z")).saveSale(try ledgerEntry(fakeInvoice(1).metadata, subject: .seller), xml: fakeInvoice(1).xml)
+        try open(dir, at: instant("2026-11-26T07:30:00Z")).saveInvoice(with("now", of: invoice), xml: Data("y".utf8))
+
+        let store = try open(dir, at: instant("2026-11-26T08:00:00Z"))
+
+        XCTAssertEqual(store.savedSince(instant("2026-11-26T07:00:00Z")), 1)
+        XCTAssertEqual(store.savedSince(instant("2000-01-01T00:00:00Z")), 1)
+    }
+
     func testStoresTheCheckpointVerbatim() throws {
         let dir = try dataDir()
         let store = try open(dir)

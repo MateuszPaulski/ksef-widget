@@ -124,7 +124,9 @@ public func run(_ options: RunOptions) async -> RunSummary {
             now: now,
             sleep: options.sleep,
             onSaved: { saved.append($0) },
-            stopRequested: options.stopRequested
+            stopRequested: options.stopRequested,
+            // The sales downloads of the last hour are unknown: leave their ceiling free so that both sides stay within the limit.
+            hourlyCap: store.salesIndexProblem == nil ? maxDownloadsPerHour : maxDownloadsPerHour - salesDownloadCeiling
         ))
         let (status, reason): (RunStatus, String?) = switch outcome {
         case .complete: (.complete, nil)

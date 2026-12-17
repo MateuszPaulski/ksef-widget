@@ -68,6 +68,8 @@ struct SyncDeps {
     let sleep: @Sendable (Int) async -> Void  // milliseconds
     let onSaved: (InvoiceMetadata) -> Void
     var stopRequested: @Sendable () -> Bool = { false }
+    /// Downloads allowed in the rolling hour, both indexes counted.
+    var hourlyCap = maxDownloadsPerHour
 }
 
 enum SyncOutcome: Equatable {
@@ -143,8 +145,8 @@ func syncInvoices(_ deps: SyncDeps) async throws -> SyncOutcome {
                     if wait > 0 { await deps.sleep(Int(wait)) }
                 }
                 // Counted after the pause, against the current time: KSeF's limit is a rolling hour across runs.
-                if store.savedSince(deps.now().addingTimeInterval(-Double(hourMillis) / 1000)) >= maxDownloadsPerHour {
-                    return .partial("Limit \(maxDownloadsPerHour) pobrań na godzinę.")
+                if store.savedSince(deps.now().addingTimeInterval(-Double(hourMillis) / 1000)) >= deps.hourlyCap {
+                    return .partial("Limit \(deps.hourlyCap) pobrań na godzinę.")
                 }
                 lastDownloadAt = KsefTime.millis(deps.now())
                 let bytes = try await deps.download(invoice.ksefNumber)

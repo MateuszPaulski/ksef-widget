@@ -146,22 +146,95 @@ final class SalesSyncTests: XCTestCase {
         XCTAssertEqual(logs.value, [])
     }
 
-    func testAHashMismatchStopsAndIsReported() async throws {
-        let ledger = try ledger([try saleEntry(1), try saleEntry(2)])
-        let first = fakeInvoice(1).metadata.ksefNumber
+    private func mismatch(_ n: Int) -> String { "Skrót pobranej faktury \(fakeInvoice(n).metadata.ksefNumber) nie zgadza się z metadanymi KSeF" }
 
-        let outcome = await sync(ledger, try store(), tamper: [first])
+    func testAHashMismatchIsSkippedAndTheFirstOneIsReported() async throws {
+        let ledger = try ledger([try saleEntry(1), try saleEntry(2), try saleEntry(3), try saleEntry(4)])
 
-        XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: "Skrót pobranej faktury \(first) nie zgadza się z metadanymi KSeF"))
-        XCTAssertEqual(downloads.value, [first])
-        XCTAssertFalse(exists(dataDir.appendingPathComponent("sales")))
-        XCTAssertFalse(exists(dataDir.appendingPathComponent("sales-index.jsonl")))
-        XCTAssertEqual(logs.value, ["sales download stopped: Skrót pobranej faktury \(first) nie zgadza się z metadanymi KSeF"])
+        let outcome = await sync(ledger, try store(), tamper: Set(numbers([1, 3])))
+
+        XCTAssertEqual(outcome, SalesOutcome(saved: 2, problem: mismatch(1)))
+        XCTAssertEqual(downloads.value, numbers([1, 2, 3, 4]))
+        XCTAssertEqual(try salesIndex().count, 2)
+        XCTAssertFalse(exists(dataDir.appendingPathComponent("sales/2026/11/\(numbers([1])[0]).xml")))
+        XCTAssertEqual(logs.value, ["sales skipped \(quoted(numbers([1])[0])): \(mismatch(1))", "sales skipped \(quoted(numbers([3])[0])): \(mismatch(3))"])
 
         downloads.value = []
         let retry = await sync(ledger, try store())
         XCTAssertEqual(retry, SalesOutcome(saved: 2, problem: nil))
-        XCTAssertEqual(downloads.value, numbers([1, 2]))
+        XCTAssertEqual(downloads.value, numbers([1, 3]))
+    }
+
+    func testTheStepStopsAfterThreeFailuresInOneRun() async throws {
+        let ledger = try ledger((1...6).map { try saleEntry($0) })
+
+        let outcome = await sync(ledger, try store(), tamper: Set(numbers([1, 2, 3, 4])))
+
+        XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: mismatch(1)))
+        XCTAssertEqual(downloads.value, numbers([1, 2, 3]))
+    }
+
+    private func failing(_ ledger: Ledger, _ errors: [Int: any Error]) async throws -> SalesOutcome {
+        let clock = clock!
+        let downloads = downloads!
+        let order = ledger.entries.map(\.ksefNumber).sorted()
+        return await syncSalesXml(
+            ledger: ledger, store: try store(), tokenValidUntil: FAR,
+            download: { number in
+                downloads.update { $0.append(number) }
+                let n = order.firstIndex(of: number)! + 1
+                if let error = errors[n] { throw error }
+                return fakeInvoice(n).xml
+            },
+            now: { clock.now }, sleep: { clock.sleep($0) }, stopRequested: { false }, log: { _ in }
+        )
+    }
+
+    private func apiError(_ status: Int) -> KsefApiError { KsefApiError(status: status, method: "GET", path: "/invoices/ksef/x", body: "b") }
+
+    func testAnApiRejectionOtherThanAuthenticationOrRateLimitIsSkipped() async throws {
+        let ledger = try ledger([try saleEntry(1), try saleEntry(2), try saleEntry(3)])
+
+        let outcome = try await failing(ledger, [1: apiError(404), 2: apiError(400)])
+
+        XCTAssertEqual(outcome.saved, 1)
+        XCTAssertEqual(outcome.problem, apiError(404).errorDescription)
+        XCTAssertEqual(downloads.value.count, 3)
+    }
+
+    func testAServerErrorOrAnExpiredTokenStopsTheStepAtOnce() async throws {
+        for status in [500, 503, 401] {
+            downloads.value = []
+            let dir = try temporaryDirectory().appendingPathComponent("data-\(status)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let local = try Ledger.open(dataDir: dir)
+            for n in 1...3 { try local.add(try saleEntry(n)) }
+            let clock = clock!
+            let downloads = downloads!
+            let (first, second, error) = (numbers([1])[0], numbers([2])[0], apiError(status))
+
+            let outcome = await syncSalesXml(
+                ledger: local, store: try Store.open(dataDir: dir, now: { NOW }), tokenValidUntil: FAR,
+                download: { number in
+                    downloads.update { $0.append(number) }
+                    if number == second { throw error }
+                    return fakeInvoice(number == first ? 1 : 3).xml
+                },
+                now: { clock.now }, sleep: { clock.sleep($0) }, stopRequested: { false }, log: { _ in }
+            )
+
+            XCTAssertEqual(outcome, SalesOutcome(saved: 1, problem: error.errorDescription), "status \(status)")
+            XCTAssertEqual(downloads.value.count, 2, "status \(status)")
+        }
+    }
+
+    func testANetworkErrorAfterASkippedInvoiceStillReportsTheFirstProblem() async throws {
+        let ledger = try ledger([try saleEntry(1), try saleEntry(2)])
+
+        let outcome = try await failing(ledger, [1: apiError(404), 2: KsefError("Brak połączenia z KSeF: x")])
+
+        XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: apiError(404).errorDescription))
+        XCTAssertEqual(downloads.value.count, 2)
     }
 
     func testADownloadErrorStopsAndIsReported() async throws {

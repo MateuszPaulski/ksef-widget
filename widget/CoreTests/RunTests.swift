@@ -1255,6 +1255,28 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(try indexLines(r.dataDir).count, 10)
     }
 
+    func testAnUnreadableSalesIndexLeavesPurchasesHalfTheHourlyCap() async throws {
+        let r = rig(invoices: (1...40).map(fakeInvoice))
+        try writeSalesIndex(r, "{\"ksefNumber\":\"x\"}\n")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .partial)
+        XCTAssertEqual(summary.reason, "Limit 30 pobrań na godzinę.")
+        XCTAssertEqual(summary.saved.count, 30)
+        XCTAssertEqual(try indexLines(r.dataDir).count, 30)
+    }
+
+    func testSalesIndexLinesFromTheFutureDoNotBlockDownloads() async throws {
+        let r = rig(invoices: (1...5).map(fakeInvoice))
+        try writeSalesIndex(r, (1...60).map { salesIndexLine($0, savedAt: START.addingTimeInterval(86_400)) }.joined())
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.saved.count, 5)
+    }
+
     func testASalesDownloadProblemReachesTheSummaryButNeverTheRunOutcome() async throws {
         let sale = fakeInvoice(7).metadata.ksefNumber
         let r = rig(salesInvoices: [fakeInvoice(7)], downloadStatus: { $0 == sale ? FakeDownloadAnswer(status: 200, body: "tampered") : nil })
@@ -1266,7 +1288,7 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(r.notifications.value.count, 0)
         XCTAssertFalse(exists(reportURL(r.dataDir)))
         XCTAssertEqual(try jsonObject(r.snapshotURL)["status"] as? String, "complete")
-        XCTAssertTrue(r.logs.value.contains("sales download stopped: Skrót pobranej faktury \(sale) nie zgadza się z metadanymi KSeF"))
+        XCTAssertTrue(r.logs.value.contains("sales skipped \(quoted(sale)): Skrót pobranej faktury \(sale) nie zgadza się z metadanymi KSeF"))
     }
 
     func testAnUnreadableSalesIndexNeverBlocksPurchases() async throws {

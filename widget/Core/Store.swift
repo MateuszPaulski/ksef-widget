@@ -233,9 +233,10 @@ final class Store {
 
     var lastSavedAtMillis: Int64? { savedAtMillis.max() }
 
+    /// Only saves after `instant` and not after now: a timestamp from the future is no download of the last hour.
     func savedSince(_ instant: Date) -> Int {
-        let threshold = KsefTime.millis(instant)
-        return savedAtMillis.filter { $0 > threshold }.count
+        let (threshold, upper) = (KsefTime.millis(instant), KsefTime.millis(now()))
+        return savedAtMillis.filter { $0 > threshold && $0 <= upper }.count
     }
 
     func saveInvoice(_ invoice: InvoiceMetadata, xml: Data) throws {
