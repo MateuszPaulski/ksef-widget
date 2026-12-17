@@ -355,7 +355,7 @@ final class InvoiceDocumentTests: XCTestCase {
     }
 
     func testUnknownElementNamesThatAreNotPlainAreNotShown() throws {
-        let document = try build("fa3-minimal", [("</Fa>", "<Nowy1/><Nowy\u{3164}/><\u{3164}\u{3164}\u{1160}/><Zażółć/><Nowy2/></Fa>")])
+        let document = try build("fa3-minimal", [("</Fa>", "<Nowy1/><Nowy\u{3164}/><\u{3164}\u{3164}\u{1160}/><Zażółć/><Nowy\u{0301}/><Nowy\u{200D}/><Nowy2/></Fa>")])
         XCTAssertEqual(document.notices, [SummaryNotice(
             text: "Część danych faktury nie jest pokazana (" + iso("Nowy1") + ", nieznany element, " + iso("Nowy2")
                 + ") — pełną treść zobaczysz w KSeF.",
@@ -364,7 +364,7 @@ final class InvoiceDocumentTests: XCTestCase {
     }
 
     func testAnOddSchemaCodeIsNotShown() throws {
-        for code in ["FA\u{202E}(2)", "FA (2)" + String(repeating: "x", count: 20), "FA\u{3164}"] {
+        for code in ["FA\u{202E}(2)", "FA (2)" + String(repeating: "x", count: 20), "FA\u{3164}", "FA (2)\u{200D}", "FA\u{FE0F}", "FA\u{0301}"] {
             let document = try build("fa3-minimal", [("kodSystemowy=\"FA (3)\"", "kodSystemowy=\"\(code)\"")])
             XCTAssertEqual(document.notices.first, SummaryNotice(
                 text: "Inna wersja schematu faktury (nieznana) — podgląd może być niepełny.", tone: .warning
