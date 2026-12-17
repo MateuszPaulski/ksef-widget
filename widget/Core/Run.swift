@@ -58,7 +58,6 @@ public func run(_ options: RunOptions) async -> RunSummary {
         let hasMarker = try checkDataFolder(dataDir, settings: settings)
         folderChecked = true
         if !hasMarker && !options.dryRun { try writeDataFolderMarker(dataDir, settings: settings) }
-        let credentials = try loadCredentials(certificateURL: options.certificateURL, keyURL: options.keyURL, password: options.keyPassword)
         let store = try Store.open(dataDir: dataDir, now: now)
         openedStore = store
         if !options.dryRun, let markURL = options.announceMarkURL {
@@ -69,10 +68,21 @@ public func run(_ options: RunOptions) async -> RunSummary {
                 saveAnnounceMark(indexLines: store.entries.count, dataDir: dataDir, to: markURL, log: log)
             }
         }
+        // After the unannounced entries are read: a wrong key must still announce what an earlier run saved.
+        let credentials = try loadCredentials(certificateURL: options.certificateURL, keyURL: options.keyURL, password: options.keyPassword)
         let http = KsefHTTP(apiBase: settings.environment.apiBase, transport: options.transport, sleep: options.sleep)
-        let accessToken = try await authenticate(
-            http: http, credentials: credentials, nip: settings.nip, environment: settings.environment, now: now, sleep: options.sleep
-        )
+        let accessToken: AccessToken
+        do {
+            accessToken = try await authenticate(
+                http: http, credentials: credentials, nip: settings.nip, environment: settings.environment, now: now, sleep: options.sleep
+            )
+        } catch {
+            if let notAfter = credentials.certificate.notAfter, now() >= notAfter {
+                log("login failed with an expired certificate: \(errorMessage(error))")
+                throw KsefError(expiredCredentialReason(notAfter))
+            }
+            throw error
+        }
         let query: (Subject) -> Query = { subject in
             { window, pageOffset in
                 try await queryMetadata(http: http, token: accessToken.token, subject: subject, window: window, pageOffset: pageOffset)
@@ -162,7 +172,8 @@ public func run(_ options: RunOptions) async -> RunSummary {
         writeSnapshotLogging(
             buildSnapshot(
                 status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
-                yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil
+                yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil,
+                credentialNotice: credentialValidity(certificateURL: options.certificateURL, now: finishedAt).flatMap(credentialSnapshotNotice)
             ),
             to: options.snapshotURL, log: log
         )

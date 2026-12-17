@@ -25,10 +25,10 @@ final class RunTests: XCTestCase {
     private func rig(
         invoices: [FakeInvoice] = [], salesInvoices: [FakeInvoice] = [], authStatus: FakeAuthStatus? = nil, fetchError: (any Error)? = nil,
         downloadStatus: (@Sendable (String) -> FakeDownloadAnswer?)? = nil, metadataAnswer: (@Sendable (String) -> FakeDownloadAnswer?)? = nil,
-        keyPassword: String? = nil, dryRun: Bool = false, notify: (@Sendable (String, String) async throws -> Void)? = nil,
+        keyPassword: String? = nil, start: Date = START, dryRun: Bool = false, notify: (@Sendable (String, String) async throws -> Void)? = nil,
         announceMarkURL: URL? = nil, stopRequested: @escaping @Sendable () -> Bool = { false }
     ) -> Rig {
-        let clock = FakeClock(START)
+        let clock = FakeClock(start)
         let id = UUID().uuidString
         let dataDir = root.appendingPathComponent("data-\(id)")
         let snapshotURL = root.appendingPathComponent("widget-\(id).json")
@@ -47,6 +47,10 @@ final class RunTests: XCTestCase {
             snapshotURL: snapshotURL, dryRun: dryRun, announceMarkURL: announceMarkURL, stopRequested: stopRequested
         )
         return Rig(options: options, fake: fake, clock: clock, dataDir: dataDir, snapshotURL: snapshotURL, notifications: notifications, logs: logs)
+    }
+
+    private func certificateNotAfter() throws -> Date {
+        try XCTUnwrap(Certificate(pem: try text(files.certificateURL)).notAfter)
     }
 
     private func reportURL(_ dataDir: URL) -> URL {
@@ -155,6 +159,62 @@ final class RunTests: XCTestCase {
         let requests = await r.fake.requests.count
         XCTAssertEqual(requests, 0)
         XCTAssertEqual(r.notifications.value.count, 1)
+    }
+
+    func testACredentialCloseToExpiryPutsTheNoticeInTheSnapshot() async throws {
+        let notAfter = try certificateNotAfter()
+        let r = rig(start: notAfter.addingTimeInterval(-10 * 86_400))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        let validity = try XCTUnwrap(credentialValidity(certificateURL: files.certificateURL, now: r.clock.now))
+        let notice = try XCTUnwrap(try jsonObject(r.snapshotURL)["credentialNotice"] as? String)
+        XCTAssertEqual(notice, credentialSnapshotNotice(validity))
+        XCTAssertTrue(notice.hasPrefix("Certyfikat KSeF wygasa "))
+        XCTAssertEqual(r.notifications.value.count, 0)
+    }
+
+    func testAFreshCredentialWritesNoNotice() async throws {
+        let r = rig()
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertNil(try jsonObject(r.snapshotURL)["credentialNotice"])
+    }
+
+    func testALoginRejectedAfterExpiryNamesTheExpiredCertificate() async throws {
+        let notAfter = try certificateNotAfter()
+        let r = rig(authStatus: FakeAuthStatus(code: 460, description: "Nieważny certyfikat."), start: notAfter.addingTimeInterval(3600))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .failed)
+        XCTAssertEqual(summary.reason, expiredCredentialReason(notAfter))
+        XCTAssertEqual(r.notifications.value.count, 1)
+        XCTAssertEqual(r.notifications.value[0].title, "KSeF: błąd pobierania faktur")
+        XCTAssertEqual(r.notifications.value[0].message, expiredCredentialReason(notAfter))
+        XCTAssertTrue(r.logs.value.contains { $0.hasPrefix("login failed with an expired certificate: Uwierzytelnienie w KSeF nieudane (kod 460") })
+        XCTAssertTrue(try XCTUnwrap(try jsonObject(r.snapshotURL)["credentialNotice"] as? String).hasPrefix("Certyfikat KSeF wygasł "))
+    }
+
+    func testAnExpiredCertificateKsefStillAcceptsKeepsFetching() async throws {
+        let notAfter = try certificateNotAfter()
+        let r = rig(invoices: [fakeInvoice(1)], start: notAfter.addingTimeInterval(3600))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.saved.count, 1)
+    }
+
+    func testADryRunNamesAnExpiredCertificate() async throws {
+        let notAfter = try certificateNotAfter()
+        let r = rig(authStatus: FakeAuthStatus(code: 460, description: "Nieważny certyfikat."), start: notAfter.addingTimeInterval(3600), dryRun: true)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(connectionCheckResult(summary).text, "Błąd: " + expiredCredentialReason(notAfter))
     }
 
     func testAnOfflineMacFailsAfterRetries() async {
@@ -917,6 +977,23 @@ final class RunTests: XCTestCase {
         XCTAssertTrue(r.notifications.value[0].message.hasSuffix(" Zapisano wcześniej: 1."))
         XCTAssertTrue(try text(reportURL(r.dataDir)).contains("FV/2"))
         XCTAssertEqual(mark(r)?.indexLines, 2)
+    }
+
+    func testUnannouncedInvoicesAreAnnouncedWhenTheKeyPasswordIsWrong() async throws {
+        let r = rig(keyPassword: "wrong", announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2], markLines: 1)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .failed)
+        XCTAssertTrue(summary.reason?.hasPrefix("Nie można odczytać klucza prywatnego") ?? false)
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/2"])
+        XCTAssertEqual(r.notifications.value.count, 1)
+        XCTAssertTrue(r.notifications.value[0].message.hasSuffix(" Zapisano wcześniej: 1."))
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("FV/2"))
+        XCTAssertEqual(mark(r)?.indexLines, 2)
+        let requests = await r.fake.requests.count
+        XCTAssertEqual(requests, 0)
     }
 
     func testAMarkThatCannotBeWrittenIsLoggedAndTheRunCompletes() async throws {
