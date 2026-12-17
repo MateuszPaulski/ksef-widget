@@ -960,7 +960,7 @@ final class RunTests: XCTestCase {
     /// The rebuild's whole contract in one place: backups untouched, the new files complete, nothing announced twice,
     /// and the next run idle (three queries, no second backup).
     private func assertRebuiltOnceThenIdle(
-        _ r: Rig, backups: (ledger: String, state: String), file: StaticString = #filePath, line: UInt = #line
+        _ r: Rig, backups: (ledger: String, state: String), queriesBefore: Int = 0, file: StaticString = #filePath, line: UInt = #line
     ) async throws {
         let first = await KsefCore.run(r.options)
 
@@ -974,7 +974,7 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(rebuilt.count, 2, file: file, line: line)
         XCTAssertTrue(rebuilt.allSatisfy { $0.contains("\"invoiceHash\":") && $0.contains("\"counterpartyType\":") }, file: file, line: line)
         let firstQueries = await metadataQueries(r)
-        XCTAssertEqual(firstQueries, 17, file: file, line: line)
+        XCTAssertEqual(firstQueries - queriesBefore, 17, file: file, line: line)
         let announcedAfterFirst = r.notifications.value.count
 
         _ = await KsefCore.run(r.options)
@@ -1081,6 +1081,68 @@ final class RunTests: XCTestCase {
         let queries = await metadataQueries(r)
         XCTAssertEqual(queries, 17)
         XCTAssertEqual(try ledgerLines(r.dataDir).count, 2)
+    }
+
+    private let versionOneIdentity = "{\"nip\":\"5265877635\",\"environment\":\"test\"}\n"
+
+    func testAVersionTwoRebuildThatStopsAfterTheStateRenameFinishesAtTheNextRun() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-d.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity, "ledger.jsonl": v1Purchase + v1Sale, "ledger-state.json": v1State,
+        ])
+        let ledgerPath = r.dataDir.appendingPathComponent("ledger.jsonl").path
+        // An immutable ledger makes the second rename fail, which stops the upgrade where a crash would.
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: ledgerPath)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: ledgerPath) }
+
+        let stopped = await KsefCore.run(r.options)
+
+        XCTAssertEqual(stopped.status, .complete)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionOneIdentity)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state.json")))
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger.jsonl")), v1Purchase + v1Sale)
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: ledgerPath)
+        let queriesBefore = await metadataQueries(r)
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State), queriesBefore: queriesBefore)
+    }
+
+    func testARebuildStoppedAfterTheStateRenameWithTheMarkerAlreadyVersionOneFinishes() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-e.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionOneIdentity, "ledger.jsonl": v1Purchase + v1Sale, "ledger-state-v1.json": v1State,
+        ])
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State))
+    }
+
+    func testARebuildStoppedAfterBothRenamesWithTheMarkerAlreadyVersionOneFinishes() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-f.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionOneIdentity, "ledger-v1.jsonl": v1Purchase + v1Sale, "ledger-state-v1.json": v1State,
+        ])
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State))
+    }
+
+    func testDeletingBothLedgerFilesOfAVersionTwoFolderWithBackupsRestartsFromTheCurrentYear() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity, "ledger-v1.jsonl": v1Purchase + v1Sale, "ledger-state-v1.json": v1State,
+        ])
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2026)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1-2.json")))
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 9)
     }
 
     func testTheRebuildOnNewYearsDayStartsAtThePreviousYear() async throws {

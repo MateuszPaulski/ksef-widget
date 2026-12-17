@@ -70,8 +70,10 @@ private func hasLedgerFiles(_ dataDir: URL) -> Bool {
 
 /// Renames the ledger files to `ledger-v1.jsonl` and `ledger-state-v1.json` (`-2`, `-3` … while a name it needs is taken), starts
 /// a new ledger at `since` before any query, then marks the folder version 2. True when it renamed anything (ADR-0018).
-/// The state moves first: a crash between the two renames leaves a ledger without a state, which reads as "w przygotowaniu",
-/// and the next run moves the ledger to the backup name that matches the state.
+/// A version 1 marker is written before the first rename: a version 2 folder rebuilt because its state lost `since` would, after
+/// a stop, have no state to show that, and only a version 1 folder is rebuilt without one. The state moves first: a crash
+/// between the two renames leaves a ledger without a state, which reads as "w przygotowaniu", and the next run moves the
+/// ledger to the backup name that matches the state.
 /// A version 1 folder with a moved-aside backup but no ledger files is an upgrade that stopped before its new state: it gets `since` too.
 func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, since: Int, log: @Sendable (String) -> Void) throws -> Bool {
     let fileManager = FileManager.default
@@ -79,6 +81,7 @@ func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, since: Int, log: @S
     let files = [("ledger-state", "json"), ("ledger", "jsonl")]
     let present = files.filter { fileManager.fileExists(atPath: url($0.0, "", $0.1).path) }
     if !present.isEmpty {
+        try writeDataFolderMarker(dataDir, settings: settings, formatVersion: 1)
         var suffix = ""
         var attempt = 1
         while present.contains(where: { fileManager.fileExists(atPath: url("\($0.0)-v1", suffix, $0.1).path) }) {
