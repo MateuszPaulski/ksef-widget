@@ -8,7 +8,7 @@ A personal macOS tool: `KSeF.app`, a native menu-bar app that every hour fetches
 - `xcodebuild -project widget/KsefWidget.xcodeproj -scheme KsefCoreTests -destination 'platform=macOS,arch=arm64' -derivedDataPath widget/build test` — offline tests of `KsefCore`
 - the same with `-scheme KsefWidgetTests` — widget tests (prefix with `TEST_RUNNER_WIDGET_RENDER_DIR=<dir>` to also write PNG renders)
 - the same with `-scheme KsefAppTests` — settings window tests (prefix with `TEST_RUNNER_SETTINGS_RENDER_DIR=<dir>` to write PNG renders)
-- the same with `-scheme KsefE2ETests` — KSeF TEST only: `-only-testing:KsefE2ETests/AuthE2ETests` (login), `…/FetchE2ETests` (full fetch, both sides, 4–8 minutes) or `…/SummaryProbeE2ETests` (correction and EUR invoice)
+- the same with `-scheme KsefE2ETests` — KSeF TEST only: `-only-testing:KsefE2ETests/AuthE2ETests` (login), `…/FetchE2ETests` (full fetch, both sides, 4–8 minutes), `…/SummaryProbeE2ETests` (correction and EUR invoice) or `…/UpgradeE2ETests` (ledger rebuild from the previous year, one run, 17 to 19 of the 20 metadata queries: run nothing else on TEST in that hour)
 - `scripts/build-app.sh` — the build, signature check and printed designated requirement; agents run it without arguments only, never with `--install` or an identity
 
 ## Rules
