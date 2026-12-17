@@ -124,7 +124,7 @@ func sellerLabel(_ seller: Seller) -> String {
     return "NIP \(seller.nip)"
 }
 
-func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment) -> String {
+func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment, notes: [String] = []) -> String {
     let reason = escapeMarkdown(summary.reason ?? "")
     let status = switch summary.status {
     case .complete: "zakończone"
@@ -149,6 +149,8 @@ func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment) 
                 + " — [podgląd w KSeF](\(url)) — `\(invoice.ksefNumber)`"
         )
     }
+    if !notes.isEmpty { lines.append("") }
+    lines += notes
     return lines.joined(separator: "\n")
 }
 

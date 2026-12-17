@@ -23,7 +23,7 @@ func yearSummary(dataDir: URL, ledgerCompleted: Bool, now: Date) -> YearSummaryL
     let year = warsawYear(now)
     let ledger: Ledger
     do {
-        ledger = try Ledger.open(dataDir: dataDir)
+        ledger = try Ledger.open(dataDir: dataDir, truncate: false)
     } catch {
         return YearSummaryLine(text: "\(year) · podsumowanie niedostępne: \(errorMessage(error))", warning: true)
     }

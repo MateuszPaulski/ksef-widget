@@ -52,20 +52,26 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var folderChecked = false
     var ledgerCompleted = false
     var quitStopped = false
+    var reportNotes: [String] = []
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
 
     do {
         let hasMarker = try checkDataFolder(dataDir, settings: settings)
         folderChecked = true
         if !hasMarker && !options.dryRun { try writeDataFolderMarker(dataDir, settings: settings) }
-        let store = try Store.open(dataDir: dataDir, now: now)
+        let store = try Store.open(dataDir: dataDir, now: now, truncate: !options.dryRun, log: log)
         openedStore = store
+        if store.tornLineDropped && !options.dryRun { reportNotes.append(tornLineNote("index.jsonl")) }
         if !options.dryRun, let markURL = options.announceMarkURL {
-            if let unannounced = unannouncedEntries(store.entries, mark: readAnnounceMark(markURL), dataDir: dataDir, log: log) {
+            let unannounced = unannouncedEntries(
+                store.entries, entryLines: store.entryLines, lineCount: store.indexLineCount, mark: readAnnounceMark(markURL),
+                dataDir: dataDir, log: log
+            )
+            if let unannounced {
                 saved = unannounced.map { InvoiceMetadata($0) }
             } else {
                 // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
-                saveAnnounceMark(indexLines: store.entries.count, dataDir: dataDir, to: markURL, log: log)
+                saveAnnounceMark(indexLines: store.indexLineCount, dataDir: dataDir, to: markURL, log: log)
             }
         }
         // After the unannounced entries are read: a wrong key must still announce what an earlier run saved.
@@ -119,7 +125,15 @@ public func run(_ options: RunOptions) async -> RunSummary {
         if outcome == .complete {
             syncLedgerAfterAnnouncing = {
                 await updateLedger(
-                    dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested
+                    dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested,
+                    onTornLine: {
+                        let section = "## Uruchomienie \(warsawTime(startedAt))\n\n\(tornLineNote("ledger.jsonl"))"
+                        do {
+                            try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: section)
+                        } catch {
+                            log("could not write the report: \(errorMessage(error))")
+                        }
+                    }
                 )
             }
         }
@@ -138,10 +152,12 @@ public func run(_ options: RunOptions) async -> RunSummary {
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
     var announced = summary.saved.isEmpty
-    let quietQuit = quitStopped && summary.saved.isEmpty
-    if !quietQuit, summary.status != .complete || !summary.saved.isEmpty {
+    let quietQuit = quitStopped && summary.saved.isEmpty && reportNotes.isEmpty
+    if !quietQuit, summary.status != .complete || !summary.saved.isEmpty || !reportNotes.isEmpty {
         do {
-            try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment))
+            try appendReport(
+                dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment, notes: reportNotes)
+            )
             announced = true
         } catch {
             log("could not write the report: \(errorMessage(error))")
@@ -153,7 +169,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
         }
     }
     if let markURL = options.announceMarkURL, let openedStore, announced {
-        saveAnnounceMark(indexLines: openedStore.entries.count, dataDir: dataDir, to: markURL, log: log)
+        saveAnnounceMark(indexLines: openedStore.indexLineCount, dataDir: dataDir, to: markURL, log: log)
     }
 
     // After the announcement: the ledger can take minutes when rate-limited, and a quit in that window must not

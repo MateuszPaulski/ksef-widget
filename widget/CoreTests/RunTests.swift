@@ -344,7 +344,7 @@ final class RunTests: XCTestCase {
     func testACorruptIndexStillGivesAFailedSnapshot() async throws {
         let r = rig()
         try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
-        try Data("{\"ksefNumber\":".utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
+        try Data("{\"ksefNumber\":\n".utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
 
         let summary = await KsefCore.run(r.options)
 
@@ -798,7 +798,7 @@ final class RunTests: XCTestCase {
         let r = rig(invoices: [fakeInvoice(1)])
         _ = await KsefCore.run(baseline.options)
         try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
-        try Data("{\"ksefNumber\":".utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
+        try Data("{\"ksefNumber\":\n".utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
 
         let summary = await KsefCore.run(r.options)
 
@@ -1192,6 +1192,87 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(mark(r)?.indexLines, 2)
         let requests = await r.fake.requests.count
         XCTAssertEqual(requests, 0)
+    }
+
+    private func writeIndex(_ r: Rig, _ numbers: [Int], tail: String = "") throws {
+        let lines = try indexLines(r.dataDir)
+        let byInvoice = Dictionary(uniqueKeysWithValues: zip([1, 2, 3, 4], lines))
+        try Data((numbers.map { byInvoice[$0]! + "\n" }.joined() + tail).utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
+    }
+
+    func testAMarkCountsRawLinesSoADuplicateDoesNotHideANewInvoice() async throws {
+        let r = rig(announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2, 3], markLines: nil)
+        try writeIndex(r, [1, 1, 2, 3])
+        try writeAnnounceMark(AnnounceMark(dataDir: r.dataDir.path, indexLines: 3), to: try XCTUnwrap(r.options.announceMarkURL))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/3"])
+        XCTAssertEqual(r.notifications.value.map(\.message), ["Sprzedawca 3: 300,50 PLN"])
+        XCTAssertEqual(mark(r)?.indexLines, 4)
+    }
+
+    func testADuplicateAndANewLineAfterTheMarkAnnounceOnlyTheNewOne() async throws {
+        let r = rig(announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2, 3], markLines: nil)
+        try writeIndex(r, [1, 2, 1, 3])
+        try writeAnnounceMark(AnnounceMark(dataDir: r.dataDir.path, indexLines: 2), to: try XCTUnwrap(r.options.announceMarkURL))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/3"])
+        XCTAssertEqual(r.notifications.value.count, 1)
+        XCTAssertEqual(mark(r)?.indexLines, 4)
+    }
+
+    func testATornTailAfterTheMarkAnnouncesNothingAndKeepsTheMark() async throws {
+        let r = rig(announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2], markLines: 2)
+        try writeIndex(r, [1, 2], tail: "{\"ksefNumber\":")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertEqual(try indexLines(r.dataDir).count, 2)
+        XCTAssertTrue(try text(r.dataDir.appendingPathComponent("index.jsonl")).hasSuffix("\n"))
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Usunięto uszkodzoną ostatnią linię pliku index.jsonl."))
+        XCTAssertEqual(mark(r)?.indexLines, 2)
+    }
+
+    func testATornIndexLineIsNotedInTheReport() async throws {
+        let r = rig()
+        try prepare(r, saved: [1, 2], markLines: nil)
+        try writeIndex(r, [1, 2], tail: "{\"ksefNumber\":")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(r.notifications.value.count, 0)
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("Status: zakończone"))
+        XCTAssertTrue(report.contains("Usunięto uszkodzoną ostatnią linię pliku index.jsonl."))
+        XCTAssertTrue(r.logs.value.contains("dropped a torn last line of index.jsonl"))
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(reportURL(r.dataDir)).components(separatedBy: "Usunięto uszkodzoną").count, 2)
+    }
+
+    func testATornLedgerLineIsNotedInTheReportToo() async throws {
+        let r = rig(invoices: [fakeInvoice(1)])
+        _ = await KsefCore.run(r.options)
+        let ledger = r.dataDir.appendingPathComponent("ledger.jsonl")
+        let intact = try text(ledger)
+        try append(Data("{\"ksefNumber\":".utf8), to: ledger)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(ledger), intact)
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Usunięto uszkodzoną ostatnią linię pliku ledger.jsonl."))
+        XCTAssertTrue(r.logs.value.contains("dropped a torn last line of ledger.jsonl"))
+        XCTAssertEqual(r.notifications.value.count, 1)
     }
 
     func testAMarkThatCannotBeWrittenIsLoggedAndTheRunCompletes() async throws {

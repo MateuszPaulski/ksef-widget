@@ -127,6 +127,25 @@ final class StoreTests: XCTestCase {
         XCTAssertThrowsError(try open(dir)) { XCTAssertEqual(errorMessage($0), "Uszkodzony plik index.jsonl, linia 2") }
     }
 
+    func testTheIndexToleratesATornLastLineAndDuplicates() throws {
+        let golden = try FormatsFixture.load()
+        let dir = try dataDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let index = dir.appendingPathComponent("index.jsonl")
+        let kept = golden.indexLines.joined() + golden.indexLines[0]
+        try Data((kept + "{\"ksefNumber\":").utf8).write(to: index)
+
+        let entries = try readIndex(dataDir: dir)
+
+        XCTAssertEqual(entries.map(\.ksefNumber), golden.invoices.map(\.ksefNumber))
+        XCTAssertEqual(try text(index), kept)
+        let store = try open(dir)
+        XCTAssertEqual(store.entries.count, 3)
+        XCTAssertEqual(store.indexLineCount, 4)
+        XCTAssertEqual(store.entryLines, [0, 1, 2])
+        XCTAssertFalse(store.tornLineDropped)
+    }
+
     func testReadIndexReturnsEntriesInFileOrder() throws {
         let dir = try dataDir()
         let store = try open(dir)

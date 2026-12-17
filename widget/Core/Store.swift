@@ -85,19 +85,61 @@ func append(_ data: Data, to url: URL) throws {
     try handle.write(contentsOf: data)
 }
 
-func readIndex(dataDir: URL) throws -> [IndexEntry] {
-    guard let data = try readIfExists(dataDir.appendingPathComponent("index.jsonl")) else { return [] }
-    var entries: [IndexEntry] = []
-    let decoder = JSONDecoder()
-    // Split on the newline byte only: Character-based line splitting also breaks at an unescaped U+2028 inside a JSON string.
-    for (offset, line) in data.split(separator: newline, omittingEmptySubsequences: false).enumerated() where !line.isEmpty {
-        guard let entry = try? decoder.decode(IndexEntry.self, from: Data(line)) else {
-            throw KsefError("Uszkodzony plik index.jsonl, linia \(offset + 1)")
-        }
-        entries.append(entry)
-    }
-    return entries
+/// `positions[i]` is where `items[i]` first occurs among the file's complete non-empty lines; `rawLineCount` counts all of them.
+struct JsonLines<T> {
+    let items: [T]
+    let positions: [Int]
+    let rawLineCount: Int
+    let duplicates: Int
+    let tornLineDropped: Bool
 }
+
+/// Splits on the newline byte only: Character-based line splitting also breaks at an unescaped U+2028 inside a JSON string.
+/// A final line without "\n" that does not decode is dropped (and, when `truncate`, cut from the file); any other
+/// undecodable line throws. Keeps the first item per key. Nil when the file does not exist.
+func readJsonLines<T: Decodable>(_ url: URL, name: String, key: (T) -> String, truncate: Bool) throws -> JsonLines<T>? {
+    guard let data = try readIfExists(url) else { return nil }
+    let decoder = JSONDecoder()
+    let lines = data.split(separator: newline, omittingEmptySubsequences: false)
+    var items: [T] = []
+    var positions: [Int] = []
+    var seen = Set<String>()
+    var rawLineCount = 0
+    var duplicates = 0
+    var tornLineDropped = false
+    for (offset, line) in lines.enumerated() where !line.isEmpty {
+        guard let item = try? decoder.decode(T.self, from: Data(line)) else {
+            guard offset == lines.count - 1, data.last != newline else { throw KsefError("Uszkodzony plik \(name), linia \(offset + 1)") }
+            tornLineDropped = true
+            break
+        }
+        if seen.insert(key(item)).inserted {
+            items.append(item)
+            positions.append(rawLineCount)
+        } else {
+            duplicates += 1
+        }
+        rawLineCount += 1
+    }
+    if tornLineDropped, truncate {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(data.lastIndex(of: newline).map { $0 + 1 } ?? 0))
+    }
+    return JsonLines(
+        items: items, positions: positions, rawLineCount: rawLineCount, duplicates: duplicates, tornLineDropped: tornLineDropped
+    )
+}
+
+func readIndexLines(dataDir: URL, truncate: Bool) throws -> JsonLines<IndexEntry>? {
+    try readJsonLines(dataDir.appendingPathComponent("index.jsonl"), name: "index.jsonl", key: \.ksefNumber, truncate: truncate)
+}
+
+func readIndex(dataDir: URL, truncate: Bool = true) throws -> [IndexEntry] {
+    try readIndexLines(dataDir: dataDir, truncate: truncate)?.items ?? []
+}
+
+func tornLineNote(_ file: String) -> String { "Usunięto uszkodzoną ostatnią linię pliku \(file)." }
 
 func appendReport(dataDir: URL, day: String, section: String) throws {
     let directory = dataDir.appendingPathComponent("reports")
@@ -119,17 +161,29 @@ final class Store {
     private var savedAtMillis: [Int64]
     private(set) var checkpoint: String?
     private(set) var entries: [IndexEntry]
+    /// Per entry, the position of its first line in `index.jsonl`; the announce mark counts those lines, duplicates included.
+    private(set) var entryLines: [Int]
+    private(set) var indexLineCount: Int
+    let duplicates: Int
+    let tornLineDropped: Bool
 
-    private init(dataDir: URL, now: @escaping @Sendable () -> Date, checkpoint: String?, entries: [IndexEntry]) {
+    private init(dataDir: URL, now: @escaping @Sendable () -> Date, checkpoint: String?, index: JsonLines<IndexEntry>?) {
         self.dataDir = dataDir
         self.now = now
         self.checkpoint = checkpoint
-        self.entries = entries
+        entries = index?.items ?? []
+        entryLines = index?.positions ?? []
+        indexLineCount = index?.rawLineCount ?? 0
+        duplicates = index?.duplicates ?? 0
+        tornLineDropped = index?.tornLineDropped ?? false
         saved = Set(entries.map(\.ksefNumber))
         savedAtMillis = entries.compactMap { KsefTime.millis($0.savedAt) }
     }
 
-    static func open(dataDir: URL, now: @escaping @Sendable () -> Date) throws -> Store {
+    /// `truncate` false never writes: a dropped torn last line stays in the file.
+    static func open(
+        dataDir: URL, now: @escaping @Sendable () -> Date, truncate: Bool = true, log: @Sendable (String) -> Void = { _ in }
+    ) throws -> Store {
         var checkpoint: String?
         if let state = try readIfExists(dataDir.appendingPathComponent("state.json")) {
             guard let decoded = try? JSONDecoder().decode(State.self, from: state) else {
@@ -137,7 +191,10 @@ final class Store {
             }
             checkpoint = decoded.checkpoint
         }
-        return Store(dataDir: dataDir, now: now, checkpoint: checkpoint, entries: try readIndex(dataDir: dataDir))
+        let index = try readIndexLines(dataDir: dataDir, truncate: truncate)
+        if index?.tornLineDropped == true { log("dropped a torn last line of index.jsonl") }
+        if let duplicates = index?.duplicates, duplicates > 0 { log("\(duplicates) duplicate lines in index.jsonl") }
+        return Store(dataDir: dataDir, now: now, checkpoint: checkpoint, index: index)
     }
 
     func has(_ ksefNumber: String) -> Bool { saved.contains(ksefNumber) }
@@ -163,6 +220,8 @@ final class Store {
         saved.insert(invoice.ksefNumber)
         savedAtMillis.append(KsefTime.millis(savedAt))
         entries.append(entry)
+        entryLines.append(indexLineCount)
+        indexLineCount += 1
     }
 
     func writeCheckpoint(_ value: String) throws {

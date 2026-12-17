@@ -77,31 +77,30 @@ final class Ledger {
     private(set) var entries: [LedgerEntry]
     private(set) var completeAt: String?
     private(set) var skipped: [SkippedInvoice]
+    let duplicates: Int
+    let tornLineDropped: Bool
 
     private init(
-        dataDir: URL, entries: [LedgerEntry], checkpoints: [Subject: String], completeAt: String?, skipped: [SkippedInvoice]
+        dataDir: URL, entries: [LedgerEntry], checkpoints: [Subject: String], completeAt: String?, skipped: [SkippedInvoice],
+        duplicates: Int, tornLineDropped: Bool
     ) {
         self.dataDir = dataDir
         self.entries = entries
         self.checkpoints = checkpoints
         self.completeAt = completeAt
         self.skipped = skipped
+        self.duplicates = duplicates
+        self.tornLineDropped = tornLineDropped
         known = Set(entries.map { Self.key($0.subjectType, $0.ksefNumber) })
             .union(skipped.map { Self.key($0.subjectType, $0.ksefNumber) })
     }
 
-    static func open(dataDir: URL) throws -> Ledger {
-        var entries: [LedgerEntry] = []
-        if let data = try readIfExists(dataDir.appendingPathComponent("ledger.jsonl")) {
-            let decoder = JSONDecoder()
-            // Split on the newline byte only, as readIndex does.
-            for (offset, line) in data.split(separator: newline, omittingEmptySubsequences: false).enumerated() where !line.isEmpty {
-                guard let entry = try? decoder.decode(LedgerEntry.self, from: Data(line)) else {
-                    throw KsefError("Uszkodzony plik ledger.jsonl, linia \(offset + 1)")
-                }
-                entries.append(entry)
-            }
-        }
+    /// `truncate` false never writes: a dropped torn last line stays in the file.
+    static func open(dataDir: URL, truncate: Bool = true) throws -> Ledger {
+        let lines: JsonLines<LedgerEntry>? = try readJsonLines(
+            dataDir.appendingPathComponent("ledger.jsonl"), name: "ledger.jsonl", key: { Self.key($0.subjectType, $0.ksefNumber) }, truncate: truncate
+        )
+        let entries = lines?.items ?? []
         var checkpoints: [Subject: String] = [:]
         var completeAt: String?
         var skipped: [SkippedInvoice] = []
@@ -114,7 +113,10 @@ final class Ledger {
             completeAt = state.completeAt
             skipped = state.skipped ?? []
         }
-        return Ledger(dataDir: dataDir, entries: entries, checkpoints: checkpoints, completeAt: completeAt, skipped: skipped)
+        return Ledger(
+            dataDir: dataDir, entries: entries, checkpoints: checkpoints, completeAt: completeAt, skipped: skipped,
+            duplicates: lines?.duplicates ?? 0, tornLineDropped: lines?.tornLineDropped ?? false
+        )
     }
 
     func checkpoint(_ subject: Subject) -> String? { checkpoints[subject] }
@@ -225,7 +227,8 @@ private struct QuitRequested: Error {}
 /// Pauses before every metadata query, the first included, so that it stays under KSeF's 8 queries per second.
 func updateLedger(
     dataDir: URL, query: (Subject) -> Query, now: @Sendable () -> Date, sleep: @escaping @Sendable (Int) async -> Void,
-    log: @Sendable (String) -> Void, rebuildFrom: Int? = nil, stopRequested: @escaping @Sendable () -> Bool = { false }
+    log: @Sendable (String) -> Void, stopRequested: @escaping @Sendable () -> Bool = { false },
+    onTornLine: @Sendable () -> Void = {}
 ) async -> Bool {
     let ledger: Ledger
     do {
@@ -234,6 +237,11 @@ func updateLedger(
         log("ledger stopped: \(errorMessage(error))")
         return false
     }
+    if ledger.tornLineDropped {
+        log("dropped a torn last line of ledger.jsonl")
+        onTornLine()
+    }
+    if ledger.duplicates > 0 { log("\(ledger.duplicates) duplicate lines in ledger.jsonl") }
     let year = warsawYear(now())
     for subject in [Subject.buyer, .seller] {
         let unpaced = query(subject)
@@ -244,7 +252,7 @@ func updateLedger(
         }
         do {
             if case .partial(let reason) = try await syncLedger(
-                subject, ledger: ledger, query: paced, year: year, floorYear: rebuildFrom, now: now, log: log
+                subject, ledger: ledger, query: paced, year: year, now: now, log: log
             ) {
                 log("ledger \(subject.rawValue) stopped: \(reason)")
                 return false

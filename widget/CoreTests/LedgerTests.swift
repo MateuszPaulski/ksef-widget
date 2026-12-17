@@ -99,6 +99,55 @@ final class LedgerTests: XCTestCase {
         }
     }
 
+    private var otherLine: String { PINNED_LINE.replacingOccurrences(of: NUMBER, with: LATER) }
+
+    func testDuplicatesAreCountedOnce() throws {
+        let dir = try temporaryDirectory()
+        try Data((PINNED_LINE + PINNED_LINE + otherLine).utf8).write(to: dir.appendingPathComponent("ledger.jsonl"))
+        try Data("{\"completeAt\":\"2026-11-26T07:00:00.000Z\"}\n".utf8).write(to: dir.appendingPathComponent("ledger-state.json"))
+
+        let ledger = try Ledger.open(dataDir: dir)
+
+        XCTAssertEqual(ledger.entries.map(\.ksefNumber), [NUMBER, LATER])
+        XCTAssertEqual(ledger.duplicates, 1)
+        XCTAssertEqual(
+            yearSummary(dataDir: dir, ledgerCompleted: true, now: NOW).text, "2026 netto · wydatki 87,20 PLN · przychody 0,00 PLN"
+        )
+    }
+
+    func testATornLastLineIsDroppedAndCut() throws {
+        let dir = try temporaryDirectory()
+        let file = dir.appendingPathComponent("ledger.jsonl")
+        try Data((PINNED_LINE + otherLine + "{\"ksefNumber\":").utf8).write(to: file)
+
+        let ledger = try Ledger.open(dataDir: dir)
+
+        XCTAssertEqual(ledger.entries.count, 2)
+        XCTAssertTrue(ledger.tornLineDropped)
+        XCTAssertEqual(try text(file), PINNED_LINE + otherLine)
+        XCTAssertFalse(try Ledger.open(dataDir: dir).tornLineDropped)
+    }
+
+    func testABadMiddleLineStillStops() throws {
+        let dir = try temporaryDirectory()
+        try Data((PINNED_LINE + "{\"ksefNumber\":\n" + otherLine).utf8).write(to: dir.appendingPathComponent("ledger.jsonl"))
+
+        XCTAssertEqual(thrown { try Ledger.open(dataDir: dir) }, "Uszkodzony plik ledger.jsonl, linia 2")
+    }
+
+    func testTheReadOnlyLoaderNeverWrites() throws {
+        let dir = try temporaryDirectory()
+        let file = dir.appendingPathComponent("ledger.jsonl")
+        let torn = Data((PINNED_LINE + otherLine + "{\"ksefNumber\":").utf8)
+        try torn.write(to: file)
+
+        let ledger = try Ledger.open(dataDir: dir, truncate: false)
+
+        XCTAssertEqual(ledger.entries.count, 2)
+        XCTAssertTrue(ledger.tornLineDropped)
+        XCTAssertEqual(try Data(contentsOf: file), torn)
+    }
+
     func testStateKeepsItsKeyOrder() throws {
         let dir = try temporaryDirectory()
         let ledger = try Ledger.open(dataDir: dir)
@@ -124,7 +173,7 @@ final class LedgerTests: XCTestCase {
     func testUnreadableFilesFailLoudly() throws {
         let ledgerFile: (URL) -> URL = { $0.appendingPathComponent("ledger.jsonl") }
         let truncated = try temporaryDirectory()
-        try Data((PINNED_LINE + "{\"ksefNumber\":").utf8).write(to: ledgerFile(truncated))
+        try Data((PINNED_LINE + "{\"ksefNumber\":\n").utf8).write(to: ledgerFile(truncated))
         XCTAssertEqual(thrown { try Ledger.open(dataDir: truncated) }, "Uszkodzony plik ledger.jsonl, linia 2")
 
         let otherSubject = try temporaryDirectory()

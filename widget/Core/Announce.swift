@@ -1,6 +1,6 @@
 import Foundation
 
-/// How many `index.jsonl` entries of `dataDir` have been announced (ADR-0014).
+/// How many complete lines of `index.jsonl` (duplicates included) have been announced for `dataDir` (ADR-0014).
 struct AnnounceMark: Equatable, Decodable {
     let dataDir: String
     let indexLines: Int
@@ -21,17 +21,17 @@ func writeAnnounceMark(_ mark: AnnounceMark, to url: URL) throws {
     try writePrivately(Data(json.utf8), to: url)
 }
 
-/// The entries saved but never announced; nil when the mark is a baseline. A mark that is missing, for another folder
-/// or beyond the index is a baseline: nothing older is announced, so installing this version or switching folders does
-/// not flood the owner.
+/// The entries first written at or after the mark; nil when the mark is a baseline. A mark that is missing, for another
+/// folder or beyond the index is a baseline: nothing older is announced, so installing this version or switching folders
+/// does not flood the owner. `entryLines` and `lineCount` are the store's raw line positions, so duplicate lines shift nothing.
 func unannouncedEntries(
-    _ entries: [IndexEntry], mark: AnnounceMark?, dataDir: URL, log: @Sendable (String) -> Void
+    _ entries: [IndexEntry], entryLines: [Int], lineCount: Int, mark: AnnounceMark?, dataDir: URL, log: @Sendable (String) -> Void
 ) -> [IndexEntry]? {
-    guard let mark, mark.dataDir == dataDir.path, mark.indexLines <= entries.count else {
-        log("announce mark reset to \(entries.count)")
+    guard let mark, mark.dataDir == dataDir.path, mark.indexLines <= lineCount else {
+        log("announce mark reset to \(lineCount)")
         return nil
     }
-    return Array(entries[mark.indexLines...])
+    return zip(entries, entryLines).filter { $0.1 >= mark.indexLines }.map(\.0)
 }
 
 extension InvoiceMetadata {
