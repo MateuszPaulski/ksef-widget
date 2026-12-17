@@ -42,10 +42,10 @@ func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> Widge
 /// `invoices` are in index order, oldest first.
 func buildSnapshot(
     status: RunStatus, reason: String?, failureKey: String?, invoices: [WidgetInvoice], now: Date, yearSummary: YearSummaryLine? = nil,
-    credentialNotice: String? = nil, credentialExpired: Bool = false
+    credentialNotice: String? = nil, credentialExpired: Bool = false, savedToday carriedSavedToday: Int? = nil
 ) -> WidgetSnapshot {
     let today = warsawDay(now)
-    let savedToday = invoices.filter { invoice in
+    let savedToday = carriedSavedToday ?? invoices.filter { invoice in
         KsefTime.millis(invoice.savedAt).map { warsawDay(KsefTime.date(millis: $0)) == today } ?? false
     }.count
     return WidgetSnapshot(
@@ -104,14 +104,16 @@ func readPreviousFailure(_ url: URL) -> (failureKey: String, today: String)? {
 
 struct PreviousRows {
     var invoices: [WidgetInvoice] = []
+    var today: String?
+    var savedToday: Int?
     var yearSummary: YearSummaryLine?
     var credentialNotice: String?
     var credentialExpired = false
 }
 
 /// What a failure that never reached the invoice folder keeps from the snapshot on disk: its rows in index order (as
-/// `buildSnapshot` takes them), the year summary and the credential notice. A missing or malformed file, field or
-/// row yields nothing for it.
+/// `buildSnapshot` takes them), its day and the count saved that day (the rows hold at most `snapshotInvoices`), the
+/// year summary and the credential notice. A missing or malformed file, field or row yields nothing for it.
 func readPreviousRows(_ url: URL) -> PreviousRows {
     guard let object = readSnapshotObject(url) else { return PreviousRows() }
     let invoices = (object["invoices"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).flatMap(previousInvoice) }
@@ -120,7 +122,8 @@ func readPreviousRows(_ url: URL) -> PreviousRows {
         return YearSummaryLine(text: text, warning: warning)
     }
     return PreviousRows(
-        invoices: invoices.reversed(), yearSummary: summary, credentialNotice: object["credentialNotice"] as? String,
+        invoices: invoices.reversed(), today: object["today"] as? String, savedToday: object["savedToday"] as? Int,
+        yearSummary: summary, credentialNotice: object["credentialNotice"] as? String,
         credentialExpired: object["credentialExpired"] as? Bool ?? false
     )
 }

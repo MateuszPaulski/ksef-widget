@@ -200,7 +200,8 @@ public func reportSetupFailure(
         buildSnapshot(
             status: .failed, reason: message, failureKey: message, invoices: previous.invoices, now: now,
             yearSummary: previous.yearSummary, credentialNotice: previous.credentialNotice,
-            credentialExpired: previous.credentialExpired
+            credentialExpired: previous.credentialExpired,
+            savedToday: previous.today == warsawDay(now) ? previous.savedToday : nil
         ),
         to: snapshotURL, log: log
     )

@@ -916,6 +916,46 @@ final class RunTests: XCTestCase {
         XCTAssertNotNil(decoded.credentialNotice)
     }
 
+    private func previousSnapshotWithTwelveSavedToday(at url: URL) throws {
+        let entries = (1...12).map { n in
+            IndexEntry(
+                ksefNumber: "K\(n)", invoiceNumber: "FV/\(n)", issueDate: "2026-11-20", sellerNip: "1111111111", sellerName: "Sprzedawca \(n)",
+                grossAmount: 1230, currency: "PLN", permanentStorageDate: "2026-11-20T09:00:00.1234567+00:00",
+                invoiceHash: "UtQp9Gpc51y+u3xApZjIjgkpZ01js+J8KflSPW8WzIE=", file: "invoices/2026/11/K\(n).xml", savedAt: "2026-11-26T05:00:00.000Z"
+            )
+        }
+        try writeSnapshot(
+            buildSnapshot(
+                status: .complete, reason: nil, failureKey: nil, invoices: entries.map { widgetInvoice($0, .test) },
+                now: START.addingTimeInterval(-3600)
+            ),
+            to: url
+        )
+        let written = try jsonObject(url)
+        XCTAssertEqual(written["savedToday"] as? Int, 12)
+        XCTAssertEqual((written["invoices"] as? [Any])?.count, 8)
+    }
+
+    func testASetupFailureOnTheSameDayKeepsTheSavedTodayCount() async throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        try previousSnapshotWithTwelveSavedToday(at: url)
+
+        await reportSetupFailure(setupMessage, snapshotURL: url, now: START, notify: { _, _ in }, log: { _ in })
+
+        XCTAssertEqual(try jsonObject(url)["savedToday"] as? Int, 12)
+    }
+
+    func testASetupFailureOnTheNextDayRecountsSavedToday() async throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        try previousSnapshotWithTwelveSavedToday(at: url)
+
+        await reportSetupFailure(setupMessage, snapshotURL: url, now: START.addingTimeInterval(86_400), notify: { _, _ in }, log: { _ in })
+
+        let written = try jsonObject(url)
+        XCTAssertEqual(written["today"] as? String, warsawDay(START.addingTimeInterval(86_400)))
+        XCTAssertEqual(written["savedToday"] as? Int, 0)
+    }
+
     func testASetupFailureWithoutAUsablePreviousSnapshotWritesNoRows() async throws {
         let folder = try temporaryDirectory()
         for previous in [nil, "{\"status\":\"complete\"", "null", "[1,2]", "{\"invoices\":\"x\",\"yearSummary\":3,\"credentialNotice\":4}"] {
