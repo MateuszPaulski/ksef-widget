@@ -7,3 +7,5 @@ They are frozen: never regenerate or hand-edit them.
 - `xades-rsa.json`, `xades-ec.json`, `xades-awkward-issuer.json`, `xades-organization-identifier.json` pin the XAdES signer; the RSA signature must stay byte-identical.
 - `keys.json` pins the key reader.
 - `formats.json` pins the on-disk and display formats the owner's existing data uses: index lines, `state.json`, the report, notifications, the snapshot and amounts.
+
+`shapes-2026-12.json` freezes the real file shapes the app wrote as of 2026-12-15 (settings, identity, state, ledger line and state, snapshot), captured once from the writers. Every reader must keep loading it (ADR-0015). The data-format parts of `formats.json` (index lines, `state.json`, the snapshot) are read-compatibility goldens in the same way; its display formats (amounts, notifications, the report) stay byte-pinned.

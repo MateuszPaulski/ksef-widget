@@ -118,11 +118,13 @@ final class Store {
     private var saved: Set<String>
     private var savedAtMillis: [Int64]
     private(set) var checkpoint: String?
+    private(set) var entries: [IndexEntry]
 
     private init(dataDir: URL, now: @escaping @Sendable () -> Date, checkpoint: String?, entries: [IndexEntry]) {
         self.dataDir = dataDir
         self.now = now
         self.checkpoint = checkpoint
+        self.entries = entries
         saved = Set(entries.map(\.ksefNumber))
         savedAtMillis = entries.compactMap { KsefTime.millis($0.savedAt) }
     }
@@ -160,6 +162,7 @@ final class Store {
         try append(Data(entry.jsonLine.utf8), to: dataDir.appendingPathComponent("index.jsonl"))
         saved.insert(invoice.ksefNumber)
         savedAtMillis.append(KsefTime.millis(savedAt))
+        entries.append(entry)
     }
 
     func writeCheckpoint(_ value: String) throws {

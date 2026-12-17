@@ -51,7 +51,11 @@ targets:
   KsefAppTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [AppTests, App/SettingsView.swift]
+    sources:
+      - AppTests
+      - path: App
+        excludes: ["main.swift"]
+      - Shared/KsefLink.swift
     dependencies:
       - target: KsefCore
   KsefWidget:

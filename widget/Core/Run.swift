@@ -12,12 +12,16 @@ public struct RunOptions: Sendable {
     public var log: @Sendable (String) -> Void
     public var snapshotURL: URL
     public var dryRun: Bool
+    /// Where the announce mark lives; nil announces without remembering.
+    public var announceMarkURL: URL?
+    public var stopRequested: @Sendable () -> Bool
 
     public init(
         settings: Settings, certificateURL: URL, keyURL: URL, keyPassword: String, transport: any HTTPTransport,
         sleep: @escaping @Sendable (Int) async -> Void, now: @escaping @Sendable () -> Date,
         notify: @escaping @Sendable (String, String) async throws -> Void, log: @escaping @Sendable (String) -> Void,
-        snapshotURL: URL, dryRun: Bool = false
+        snapshotURL: URL, dryRun: Bool = false, announceMarkURL: URL? = nil,
+        stopRequested: @escaping @Sendable () -> Bool = { false }
     ) {
         self.settings = settings
         self.certificateURL = certificateURL
@@ -30,6 +34,8 @@ public struct RunOptions: Sendable {
         self.log = log
         self.snapshotURL = snapshotURL
         self.dryRun = dryRun
+        self.announceMarkURL = announceMarkURL
+        self.stopRequested = stopRequested
     }
 }
 
@@ -42,8 +48,10 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let startedAt = now()
     var saved: [InvoiceMetadata] = []
     var summary: RunSummary
+    var openedStore: Store?
     var folderChecked = false
     var ledgerCompleted = false
+    var quitStopped = false
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
 
     do {
@@ -52,6 +60,15 @@ public func run(_ options: RunOptions) async -> RunSummary {
         if !hasMarker && !options.dryRun { try writeDataFolderMarker(dataDir, settings: settings) }
         let credentials = try loadCredentials(certificateURL: options.certificateURL, keyURL: options.keyURL, password: options.keyPassword)
         let store = try Store.open(dataDir: dataDir, now: now)
+        openedStore = store
+        if !options.dryRun, let markURL = options.announceMarkURL {
+            if let unannounced = unannouncedEntries(store.entries, mark: readAnnounceMark(markURL), dataDir: dataDir, log: log) {
+                saved = unannounced.map { InvoiceMetadata($0) }
+            } else {
+                // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
+                saveAnnounceMark(indexLines: store.entries.count, dataDir: dataDir, to: markURL, log: log)
+            }
+        }
         let http = KsefHTTP(apiBase: settings.environment.apiBase, transport: options.transport, sleep: options.sleep)
         let accessToken = try await authenticate(
             http: http, credentials: credentials, nip: settings.nip, environment: settings.environment, now: now, sleep: options.sleep
@@ -81,14 +98,20 @@ public func run(_ options: RunOptions) async -> RunSummary {
             tokenValidUntil: accessToken.validUntil,
             now: now,
             sleep: options.sleep,
-            onSaved: { saved.append($0) }
+            onSaved: { saved.append($0) },
+            stopRequested: options.stopRequested
         ))
         let (status, reason): (RunStatus, String?) = switch outcome {
         case .complete: (.complete, nil)
         case .partial(let reason): (.partial, reason)
         }
+        quitStopped = outcome == .partial(quitStopReason)
         if outcome == .complete {
-            syncLedgerAfterAnnouncing = { await updateLedger(dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log) }
+            syncLedgerAfterAnnouncing = {
+                await updateLedger(
+                    dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested
+                )
+            }
         }
         summary = RunSummary(startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved, checked: nil)
     } catch {
@@ -104,36 +127,46 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let repeatedFailure = summary.status == .failed && summary.saved.isEmpty
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
-    if summary.status != .complete || !summary.saved.isEmpty {
+    var announced = summary.saved.isEmpty
+    let quietQuit = quitStopped && summary.saved.isEmpty
+    if !quietQuit, summary.status != .complete || !summary.saved.isEmpty {
         do {
             try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment))
+            announced = true
         } catch {
             log("could not write the report: \(errorMessage(error))")
         }
         if repeatedFailure { log("repeated failure, notification skipped") }
-        if !repeatedFailure, let notification = formatNotification(summary) {
-            await notifyLogging(notification.title, notification.message, notify: options.notify, log: log)
+        if !repeatedFailure, let notification = formatNotification(summary),
+           await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
+            announced = true
         }
+    }
+    if let markURL = options.announceMarkURL, let openedStore, announced {
+        saveAnnounceMark(indexLines: openedStore.entries.count, dataDir: dataDir, to: markURL, log: log)
     }
 
     // After the announcement: the ledger can take minutes when rate-limited, and a quit in that window must not
     // leave saved invoices unannounced.
     if let syncLedgerAfterAnnouncing { ledgerCompleted = await syncLedgerAfterAnnouncing() }
-    let finishedAt = now()
 
-    var invoices: [WidgetInvoice] = []
-    do {
-        invoices = try readIndex(dataDir: dataDir).map { widgetInvoice($0, settings.environment) }
-    } catch {
-        log("could not read the index for the widget: \(errorMessage(error))")
+    // A fresh updatedAt would make the relaunch after a reinstall wait an hour (RunSchedule.lastRunAt).
+    if !quitStopped {
+        let finishedAt = now()
+        var invoices: [WidgetInvoice] = []
+        do {
+            invoices = try readIndex(dataDir: dataDir).map { widgetInvoice($0, settings.environment) }
+        } catch {
+            log("could not read the index for the widget: \(errorMessage(error))")
+        }
+        writeSnapshotLogging(
+            buildSnapshot(
+                status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
+                yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil
+            ),
+            to: options.snapshotURL, log: log
+        )
     }
-    writeSnapshotLogging(
-        buildSnapshot(
-            status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
-            yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil
-        ),
-        to: options.snapshotURL, log: log
-    )
     log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }
@@ -155,18 +188,29 @@ public func reportSetupFailure(
     )
 }
 
+private func saveAnnounceMark(indexLines: Int, dataDir: URL, to url: URL, log: @Sendable (String) -> Void) {
+    do {
+        try writeAnnounceMark(AnnounceMark(dataDir: dataDir.path, indexLines: indexLines), to: url)
+    } catch {
+        log("could not save the announce mark: \(errorMessage(error))")
+    }
+}
+
 private func isRepeatedFailure(_ failureKey: String?, snapshotURL: URL, now: Date) -> Bool {
     guard let previous = readPreviousFailure(snapshotURL) else { return false }
     return previous.failureKey == failureKey && previous.today == warsawDay(now)
 }
 
+@discardableResult
 private func notifyLogging(
     _ title: String, _ message: String, notify: @Sendable (String, String) async throws -> Void, log: @Sendable (String) -> Void
-) async {
+) async -> Bool {
     do {
         try await notify(title, message)
+        return true
     } catch {
         log("could not show the notification: \(errorMessage(error))")
+        return false
     }
 }
 

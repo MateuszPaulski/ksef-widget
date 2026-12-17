@@ -2,7 +2,7 @@
 
 ## What it does
 
-The owner is a Polish sole proprietor whose purchase invoices now arrive through KSeF (Krajowy System e-Faktur, API 2.0) instead of e-mail. Nobody announces a new invoice there, and the legal date of receipt is the date KSeF assigns its number. `KSeF.app` is a macOS menu-bar app that, every hour, authenticates with a KSeF certificate, pulls every purchase invoice that is new since the last run, and saves each original XML byte for byte into an invoice folder (default `~/Documents/KSeF`). It uses the KSeF metadata query with a high-water mark checkpoint and downloads invoices one by one, so nothing is lost and nothing is fetched twice. A native macOS desktop widget, embedded in the same app, shows the newest saved invoices from a snapshot file that every run writes.
+The owner is a Polish sole proprietor whose purchase invoices now arrive through KSeF (Krajowy System e-Faktur, API 2.0) instead of e-mail. Nobody announces a new invoice there, and the legal date of receipt is the date KSeF assigns its number. `KSeF.app` is a macOS menu-bar app that, every hour, authenticates with a KSeF certificate, pulls every purchase invoice that is new since the last run, and saves each original XML byte for byte into an invoice folder (default `~/Documents/KSeF`). It uses the KSeF metadata query with a high-water mark checkpoint and downloads invoices one by one, so nothing is lost and nothing is fetched twice. A native macOS desktop widget, embedded in the same app, shows the newest saved invoices from a snapshot file that the app rewrites after a run (the one exception is described under "Where things live").
 
 After a run that found something, the owner gets one macOS notification, for example `KSeF: 2 nowe faktury` with a body like `Acme Sp. z o.o.: 1230,00 PLN; Beta S.A.: 53,63 EUR`, and a section appended to `reports/YYYY-MM-DD.md` in the invoice folder: for each invoice the seller, NIP, invoice number, gross amount with currency, issue date, a link to view it in KSeF and the KSeF number. A run with nothing new is silent. A partial or failed run notifies with the reason and appends it to the day's report; a failure that repeats the previous run's failure on the same day notifies only once, but the report and the widget still show it, so a failure is never silent. The one thing the app cannot do is announce that it is not running: then only the widget's stale banner shows it.
 
@@ -14,6 +14,7 @@ The widget also shows a one-line summary of the current year at the bottom: net 
 - Correcting invoices count with the sign KSeF reports for them.
 - Advance and settlement invoices may count twice, if the issuer entered the full value on both; KSeF's documentation does not say how it fills the net amount for them, so compare the totals with the owner's own books.
 - The first run after the update reads the year from 1 January, so until it completes the line shows `podsumowanie w przygotowaniu`. `stan na …` means the last refresh did not complete (see Desktop widget).
+- The first run of a new year also records the invoices stored late on 31 December, after the old year's last run (`syncLedger()`, `LedgerTests.testResumesFromAPreviousYearCheckpointAfterNewYear`).
 
 Everything is set up in a settings window, with no terminal, no Node and no `config.json`.
 
@@ -46,7 +47,9 @@ With a Developer ID certificate the script can re-sign the app, so macOS recogni
 scripts/build-app.sh --install "<signing identity: full name or SHA-1>"
 ```
 
-The identity is never stored anywhere; `security find-identity -v -p codesigning` lists the ones on the Mac. What changes (ADR-0012): ad hoc, after every rebuild expect one Keychain prompt for the key password (type the login password, choose **Always Allow**) and one Documents-folder prompt at the next launch; with a Developer ID signature macOS keeps both answers. Everything works either way.
+The identity is never stored anywhere; `security find-identity -v -p codesigning` lists the ones on the Mac. Never sign this personal app with an employer's or a client's signing identity. What changes (ADR-0012): ad hoc, after every rebuild expect one Keychain prompt for the key password (type the login password, choose **Always Allow**) and one Documents-folder prompt at the next launch; with a Developer ID signature macOS keeps both answers. Everything works either way.
+
+The first launch after every ad-hoc rebuild asks once for Keychain access to the key password; allow it.
 
 ## Set up
 
@@ -74,16 +77,20 @@ Then:
 
 Where things live (the widget can read only the snapshot, the last item):
 
-- `~/Library/Application Support/local.ksef-daily-fetch.KsefWidget/`, folder mode 0700: `settings.json`, `ksef-auth.crt` and `ksef-auth.key` (still encrypted), mode 0600.
+- `~/Library/Application Support/local.ksef-daily-fetch.KsefWidget/`, folder mode 0700: `settings.json`, `announced.json` (the announce mark: `{"dataDir", "indexLines"}`, how many entries of that folder's `index.jsonl` have been announced; see Running), `ksef-auth.crt` and `ksef-auth.key` (still encrypted), mode 0600.
 - Login Keychain: one item, service `local.ksef-daily-fetch.KsefWidget`, account `key-password`, label `KSeF — hasło klucza prywatnego`.
 - The invoice folder: `state.json` (checkpoint), `index.jsonl` (one line per saved invoice, also the dedup set), `invoices/YYYY/MM/<ksefNumber>.xml` and `reports/YYYY-MM-DD.md`, plus the year summary's two files: `ledger.jsonl` (append-only, one line per purchase or sales invoice of the year with its KSeF number, side, issue date, type, currency and net, gross and VAT amounts) and `ledger-state.json` (the checkpoint of each side, the time of the last complete refresh and the `skipped` invoices, see Desktop widget). The app adds `identity.json` (`{"nip", "environment"}`): a folder belongs to one NIP and environment, and a run or a check against another is refused with `Folder faktur zawiera dane innego podatnika lub środowiska`; a folder without the file (new, or written by an earlier version) is adopted.
-- `~/Library/Application Support/ksef-daily-fetch/widget.json`: the widget snapshot, rewritten after every run.
+- `~/Library/Application Support/ksef-daily-fetch/widget.json`: the widget snapshot, rewritten by every run except one stopped by a quit during the download (a quit during the year summary of an otherwise completed run still rewrites it).
 
 ## Running
 
 The app fetches when the last run is an hour or more old. A background tick every 15 minutes checks that, and so does every launch and every wake from sleep, so a Mac that slept through an hour catches up when it wakes; relaunching within the hour of the last run does not fetch again. Only one run happens at a time. The menu-bar icon shows the status line and offers **Pobierz teraz** (a manual fetch, regardless of the hour), **Ustawienia…**, **Otwórz folder faktur** and **Zakończ**.
 
 Notification rules: nothing for a quiet complete run, one per run for new invoices (`KSeF: 2 nowe faktury`), partial or failed; a failed run with the same failure as the previous failed run on the same Europe/Warsaw day (a KSeF API error counts by its HTTP status alone, any other error by its message) does not notify again, so a lasting failure notifies once a day, not every hour. The notification and the report section for new invoices are written as soon as the download ends, before the year summary is updated, so they never wait for it. A problem that stops a run before it starts (damaged settings, unreadable credential files, missing Keychain item) is reported the same way and also writes a failed snapshot.
+
+Every invoice saved to the index is announced at least once. A run announces the index entries that an earlier run saved but did not announce, together with its own new invoices, and then records the number of announced entries in `announced.json` in the app folder, so an app that quits, crashes or is reinstalled in the middle of a run announces what was saved at the next run (`run()`, `RunTests.testInvoicesSavedButNotAnnouncedAreAnnouncedByTheNextRun`). The first run after installing this version announces nothing old: a missing mark, a mark for another invoice folder or one beyond the index is a baseline, logged as `announce mark reset to <n>` and written at once, before the download (`run()`, `RunTests.testAFirstRunWithoutAMarkAnnouncesNothingOld`, `RunTests.testAMarkForAnotherFolderOrBeyondTheIndexIsABaseline`, `RunTests.testTheBaselineMarkIsWrittenBeforeTheDownloadSoACrashStillAnnouncesWhatWasSaved`). The mark advances only when the report or the notification was written, so a run that could write neither tries again next time (`run()`, `RunTests.testTheMarkStaysWhenNothingCouldBeAnnounced`). After a crash at an unlucky moment, between the announcement and the mark, both the notification and the report section can repeat; an invoice is never left unannounced (`run()`, `RunTests.testInvoicesSavedButNotAnnouncedAreAnnouncedByTheNextRun`).
+
+A quit during a run waits at most 8 seconds. The download stops at the next invoice (`syncInvoices()`, `SyncTests.testAStopRequestEndsTheDownloadAtTheNextInvoice`) and the year summary update before its next query (`updateLedger()`, `RunTests.testAQuitStopsTheLedgerBeforeItsNextQuery`); what was saved is announced as a partial run (`run()`, `RunTests.testAQuitDuringARunAnnouncesWhatWasSaved`), and a run stopped before it saved anything stays silent and does not rewrite the widget snapshot (`run()`, `RunTests.testAQuitBeforeAnythingWasSavedStaysQuiet`). The 8-second wait itself is in the app shell (`applicationShouldTerminate`), which the tests only compile; the owner checks it (see After updating to the safety release).
 
 KSeF allows 64 single-invoice downloads per hour, so the app never saves more than 60 invoices in any rolling hour, counting earlier runs too (from `savedAt` in `index.jsonl`). A large backfill that ends with a message ending in `pobrań na godzinę.` simply continues at the next hourly run.
 
@@ -99,7 +106,7 @@ Logs go to the unified log; run lines look like `run finished trigger=… status
 
 ## Desktop widget
 
-A medium or large widget on the desktop lists the newest saved invoices (seller, gross amount, issue date) under `KSeF · zaktualizowano HH:mm`, with `N nowe dziś` for the invoices saved today, and the year summary as a line at the bottom. It reads only `~/Library/Application Support/ksef-daily-fetch/widget.json`, which every run writes; it never talks to KSeF, has no network access and can read nothing else. One banner can appear above the list:
+A medium or large widget on the desktop lists the newest saved invoices (seller, gross amount, issue date) under `KSeF · zaktualizowano HH:mm`, with `N nowe dziś` for the invoices saved today, and the year summary as a line at the bottom. It reads only `~/Library/Application Support/ksef-daily-fetch/widget.json`, which the app rewrites after a run (except one stopped by a quit during the download, see "Where things live"); it never talks to KSeF, has no network access and can read nothing else. One banner can appear above the list:
 
 - `Brak danych`: no snapshot yet (nothing has been fetched since the widget was set up).
 - `Nie można odczytać danych widżetu`: the snapshot cannot be read or decoded.
@@ -160,6 +167,15 @@ The year summary and the removal of the TypeScript fetcher are installed by buil
 4. After a run that hits a limit or fails, the line shows `(stan na …)` in orange and clears at the next complete run.
 5. On 1 January the line switches to the new year at the first run.
 6. Delete the leftovers of the old setup that are no longer needed (Leftovers of the old setup, above).
+
+## After updating to the safety release (before 31 December)
+
+Install by building again after merging: `scripts/build-app.sh --install`. Only the owner can verify these; the tests run offline against a fake KSeF and temporary folders, never against production or the real app.
+
+1. The first run after installing announces nothing old, and the unified log has `announce mark reset to <n>`. The app otherwise behaves as before.
+2. Quitting during **Pobierz teraz** (menu, **Zakończ**) quits within about 8 seconds. Invoices saved before the quit are announced then, or by the next run.
+3. On 1 January the first run adds the invoices stored late on 31 December to `ledger.jsonl` (issue date up to 2026-12-31, stored after the last run of 2026).
+4. After the ad-hoc install the first launch asks once for Keychain access to the key password; allow it. The widget still loads.
 
 ## Troubleshooting
 

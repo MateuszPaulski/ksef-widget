@@ -138,6 +138,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(paths.settings.path, "\(appFolder)/settings.json")
         XCTAssertEqual(paths.certificate.path, "\(appFolder)/ksef-auth.crt")
         XCTAssertEqual(paths.key.path, "\(appFolder)/ksef-auth.key")
+        XCTAssertEqual(paths.announceMark.path, "\(appFolder)/announced.json")
         XCTAssertEqual(paths.snapshot.path, "/tmp/home/Library/Application Support/ksef-daily-fetch/widget.json")
         XCTAssertEqual(paths.defaultDataDir.path, "/tmp/home/Documents/KSeF")
     }

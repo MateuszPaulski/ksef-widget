@@ -75,7 +75,7 @@ private final class Harness {
     init(
         query: @escaping Query, invoices: [FakeInvoice] = [], alreadySaved: [String] = [], earlierSaves: [Int64] = [],
         from: String = defaultFrom, tokenValidUntil: String? = nil,
-        download: (@Sendable (String) async throws -> Data)? = nil
+        download: (@Sendable (String) async throws -> Data)? = nil, stopRequested: @escaping @Sendable () -> Bool = { false }
     ) {
         let clock = clock
         let store = FakeSyncStore(alreadySaved: alreadySaved, now: { clock.now }, earlierSaves: earlierSaves)
@@ -100,7 +100,8 @@ private final class Harness {
             tokenValidUntil: tokenValidUntil ?? KsefTime.iso(millis: KsefTime.millis(NOW) + 15 * 60_000),
             now: { clock.now },
             sleep: { clock.sleep($0) },
-            onSaved: { invoice in onSaved.update { $0.append(invoice.ksefNumber) } }
+            onSaved: { invoice in onSaved.update { $0.append(invoice.ksefNumber) } },
+            stopRequested: stopRequested
         )
     }
 }
@@ -273,6 +274,26 @@ final class SyncTests: XCTestCase {
         let outcome = try await syncInvoices(h.deps)
 
         XCTAssertEqual(outcome, .partial("Limit zapytań KSeF — trzeba odczekać 600 s."))
+        XCTAssertEqual(h.saves, [all[0].metadata.ksefNumber])
+        XCTAssertEqual(h.checkpoints, [])
+    }
+
+    func testAStopRequestEndsTheDownloadAtTheNextInvoice() async throws {
+        let all = [1, 2, 3].map { makeInvoice($0) }
+        let stop = Locked(false)
+        let firstXml = all[0].xml
+        let h = Harness(
+            query: { _, _ in page(all.map(\.metadata)) }, invoices: all,
+            download: { _ in
+                stop.value = true
+                return firstXml
+            },
+            stopRequested: { stop.value }
+        )
+
+        let outcome = try await syncInvoices(h.deps)
+
+        XCTAssertEqual(outcome, .partial(quitStopReason))
         XCTAssertEqual(h.saves, [all[0].metadata.ksefNumber])
         XCTAssertEqual(h.checkpoints, [])
     }

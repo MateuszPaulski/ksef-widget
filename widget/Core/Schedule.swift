@@ -19,16 +19,29 @@ public enum RunSchedule {
     }
 }
 
+/// Set once by the app when a quit is requested; read by the run at invoice and query boundaries.
+public final class StopSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requested = false
+
+    public init() {}
+
+    public func request() { lock.withLock { requested = true } }
+
+    public var isRequested: Bool { lock.withLock { requested } }
+}
+
 /// Main actor because the menu reads `isRunning` synchronously.
 @MainActor
 public final class RunGate {
     public private(set) var isRunning = false
+    public let stopSignal = StopSignal()
 
     public init() {}
 
-    /// False when another body is running; `body` is then not called.
+    /// False when another body is running or a stop was requested; `body` is then not called.
     public func runIfIdle(_ body: () async -> Void) async -> Bool {
-        guard !isRunning else { return false }
+        guard !isRunning, !stopSignal.isRequested else { return false }
         isRunning = true
         defer { isRunning = false }
         await body()

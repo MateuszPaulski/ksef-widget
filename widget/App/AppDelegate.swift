@@ -1,6 +1,8 @@
 import AppKit
 import KsefCore
 
+private let quitWaitTenths = 80
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
@@ -8,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private var scheduler: NSBackgroundActivityScheduler?
     private var wakeObserver: NSObjectProtocol?
+    private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installEditMenu()
@@ -38,6 +41,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Task { await prepareConfiguredLaunch(state) }
+    }
+
+    // A run in progress is asked to stop at its next invoice, and the app quits when it has, or after 8 seconds: the
+    // installer waits 10. What was saved but not announced by then is announced by the next run (the announce mark).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.gate.isRunning else { return .terminateNow }
+        guard !quitting else { return .terminateLater }
+        quitting = true
+        logger.notice("quit requested during a run")
+        model.gate.stopSignal.request()
+        Task {
+            var tenths = 0
+            while model.gate.isRunning, tenths < quitWaitTenths {
+                try? await Task.sleep(for: .milliseconds(100))
+                tenths += 1
+            }
+            logger.notice("quit after waiting \(Double(tenths) / 10, format: .fixed(precision: 1), privacy: .public) s for the run")
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     // A widget click starts the app with the row's URL. Only allow-listed KSeF links are opened. Logs never carry

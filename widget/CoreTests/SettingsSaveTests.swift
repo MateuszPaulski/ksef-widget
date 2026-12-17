@@ -176,6 +176,20 @@ final class SettingsSaveTests: XCTestCase {
         XCTAssertEqual(secrets.saved.count, 1)
     }
 
+    func testSaveStartsFromThePreviousSettings() throws {
+        let secrets = FakeSecretStore()
+        var previous = try save(draft(), secrets: secrets)
+        previous.verified = true
+
+        let saved = try save(draft(startDate: "2026-03-01", withFiles: false), previous: previous, secrets: secrets)
+
+        var expected = previous
+        expected.startDate = "2026-03-01"
+        XCTAssertEqual(saved, expected)
+        XCTAssertTrue(saved.verified)
+        XCTAssertEqual(try SettingsFile.load(paths.settings), expected)
+    }
+
     func testChangingNipEnvironmentOrCredentialsResetsVerified() throws {
         let secrets = FakeSecretStore()
         var verified = try save(draft(), secrets: secrets)
