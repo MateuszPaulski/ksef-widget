@@ -1,5 +1,8 @@
 import Foundation
 
+nonisolated(unsafe) private let elementNamePattern = /[A-Za-z0-9_]{1,40}/
+nonisolated(unsafe) private let schemaCodePattern = /[A-Za-z0-9 ()_.\-]{1,20}/
+
 public enum InvoiceSectionStyle: Sendable { case plain, ksef, issuer }
 
 public struct InvoiceField: Equatable, Sendable {
@@ -36,6 +39,7 @@ public struct InvoiceDocument: Equatable, Sendable {
     public let lines: [InvoiceLine]
     public let orderLines: [InvoiceLine]
     public let vatCurrency: String
+    public let vatTitle: String
     public let vatRows: [InvoiceVatRow]
     public let showsPlnVat: Bool
     public let total: [InvoiceField]
@@ -425,7 +429,9 @@ private final class Reader {
             case .noticed(let name)?:
                 if name == attachmentName { hasAttachment = true } else { names.add(name) }
             case nil:
-                if !names.isFull { names.add(isolated(displayText(child.name, limit: 40))) }
+                if !names.isFull {
+                    names.add(child.name.wholeMatch(of: elementNamePattern) == nil ? "nieznany element" : isolated(child.name))
+                }
             }
         }
     }
@@ -673,7 +679,7 @@ private final class Reader {
     func technical(versionCode: String?) -> InvoiceSection? {
         let header = root.child("Naglowek")
         var fields = Fields()
-        fields.add("Schemat", versionCode.map { $0.isEmpty ? [.text("nieznana")] : [.issuer($0)] } ?? [.text("FA (3)")])
+        fields.add("Schemat", versionCode.map { $0.isEmpty ? [.text("nieznany")] : [.issuer($0)] } ?? [.text("FA (3)")])
         fields.add("Wytworzono", dateTime(header.child("DataWytworzeniaFa")))
         fields.add("Program wystawcy", issuer(header.child("SystemInfo")))
         return section("Dane techniczne", fields)
@@ -727,7 +733,10 @@ private final class Reader {
         total.add("Wartość zamówienia", amount(fa.child("Zamowienie").child("WartoscZamowienia")))
 
         var versionCode: String?
-        if case .otherVersion(let code) = schema { versionCode = displayText(code ?? "", limit: 40) }
+        if case .otherVersion(let code) = schema {
+            let plain = code?.trimmingCharacters(in: .whitespacesAndNewlines)
+            versionCode = plain?.wholeMatch(of: schemaCodePattern) == nil ? "" : plain
+        }
         if case .unsupported = schema { versionCode = "" }
         let tail = [notes(fa), payment(fa), terms(fa), issuerNotes(fa), registers(), technical(versionCode: versionCode)]
 
@@ -758,7 +767,8 @@ private final class Reader {
 
         return InvoiceDocument(
             title: title, notices: notices, head: head.compactMap { $0 }, grossBased: grossBased, lines: lines, orderLines: orders,
-            vatCurrency: currency, vatRows: vatRows, showsPlnVat: vatRows.contains { $0.vatPln != nil }, total: total.items,
+            vatCurrency: currency, vatTitle: isCode ? "Podsumowanie VAT (\(currency))" : "Podsumowanie VAT", vatRows: vatRows,
+            showsPlnVat: vatRows.contains { $0.vatPln != nil }, total: total.items,
             tail: tail.compactMap { $0 }, viewUrl: facts.viewUrl, fileURL: facts.fileURL, ksefNumber: facts.ksefNumber,
             issueDate: facts.issueDate, invoiceNumber: displayText(facts.invoiceNumber, limit: 256)
         )

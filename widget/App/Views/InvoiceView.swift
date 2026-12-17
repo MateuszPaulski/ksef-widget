@@ -225,7 +225,7 @@ private struct InvoiceVatTable: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: "Podsumowanie VAT (\(document.vatCurrency))").font(.headline)
+            Text(verbatim: document.vatTitle).font(.headline)
             Grid(alignment: .topTrailing, horizontalSpacing: 28, verticalSpacing: 4) {
                 GridRow {
                     header("Stawka").gridColumnAlignment(.leading)
