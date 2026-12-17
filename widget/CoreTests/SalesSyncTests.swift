@@ -33,7 +33,8 @@ final class SalesSyncTests: XCTestCase {
 
     private func sync(
         _ ledger: Ledger, _ store: Store, tamper: Set<String> = [], stopAfter: Int? = nil,
-        tokenValidUntil: String = FAR, nowValue: (@Sendable () -> Date)? = nil
+        tokenValidUntil: String = FAR, nowValue: (@Sendable () -> Date)? = nil,
+        download: (@Sendable (String) async throws -> Data)? = nil
     ) async -> SalesOutcome {
         let clock = clock!
         let downloads = downloads!
@@ -43,6 +44,7 @@ final class SalesSyncTests: XCTestCase {
             ledger: ledger, store: store, tokenValidUntil: tokenValidUntil,
             download: { number in
                 downloads.update { $0.append(number) }
+                if let download { return try await download(number) }
                 return tamper.contains(number) ? Data("tampered".utf8) : xml[number]!
             },
             now: nowValue ?? { clock.now }, sleep: { clock.sleep($0) },
@@ -175,19 +177,12 @@ final class SalesSyncTests: XCTestCase {
     }
 
     private func failing(_ ledger: Ledger, _ errors: [Int: any Error]) async throws -> SalesOutcome {
-        let clock = clock!
-        let downloads = downloads!
         let order = ledger.entries.map(\.ksefNumber).sorted()
-        return await syncSalesXml(
-            ledger: ledger, store: try store(), tokenValidUntil: FAR,
-            download: { number in
-                downloads.update { $0.append(number) }
-                let n = order.firstIndex(of: number)! + 1
-                if let error = errors[n] { throw error }
-                return fakeInvoice(n).xml
-            },
-            now: { clock.now }, sleep: { clock.sleep($0) }, stopRequested: { false }, log: { _ in }
-        )
+        return await sync(ledger, try store(), download: { number in
+            let n = order.firstIndex(of: number)! + 1
+            if let error = errors[n] { throw error }
+            return fakeInvoice(n).xml
+        })
     }
 
     private func apiError(_ status: Int) -> KsefApiError { KsefApiError(status: status, method: "GET", path: "/invoices/ksef/x", body: "b") }
@@ -209,19 +204,12 @@ final class SalesSyncTests: XCTestCase {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let local = try Ledger.open(dataDir: dir)
             for n in 1...3 { try local.add(try saleEntry(n)) }
-            let clock = clock!
-            let downloads = downloads!
             let (first, second, error) = (numbers([1])[0], numbers([2])[0], apiError(status))
 
-            let outcome = await syncSalesXml(
-                ledger: local, store: try Store.open(dataDir: dir, now: { NOW }), tokenValidUntil: FAR,
-                download: { number in
-                    downloads.update { $0.append(number) }
-                    if number == second { throw error }
-                    return fakeInvoice(number == first ? 1 : 3).xml
-                },
-                now: { clock.now }, sleep: { clock.sleep($0) }, stopRequested: { false }, log: { _ in }
-            )
+            let outcome = await sync(local, try Store.open(dataDir: dir, now: { NOW }), download: { number in
+                if number == second { throw error }
+                return fakeInvoice(number == first ? 1 : 3).xml
+            })
 
             XCTAssertEqual(outcome, SalesOutcome(saved: 1, problem: error.errorDescription), "status \(status)")
             XCTAssertEqual(downloads.value.count, 2, "status \(status)")
@@ -239,32 +227,21 @@ final class SalesSyncTests: XCTestCase {
 
     func testADownloadErrorStopsAndIsReported() async throws {
         let ledger = try ledger([try saleEntry(1)])
-        let clock = clock!
-        let outcome = await syncSalesXml(
-            ledger: ledger, store: try store(), tokenValidUntil: FAR, download: { _ in throw KsefError("Brak połączenia z KSeF: x") },
-            now: { clock.now }, sleep: { clock.sleep($0) }, stopRequested: { false }, log: { _ in }
-        )
+        let outcome = await sync(ledger, try store(), download: { _ in throw KsefError("Brak połączenia z KSeF: x") })
 
         XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: "Brak połączenia z KSeF: x"))
     }
 
     func testARateLimitStopsTheStepQuietlyAndTheNextCallContinues() async throws {
         let ledger = try ledger([try saleEntry(1), try saleEntry(2)])
-        let clock = clock!
-        let logs = logs!
         let second = fakeInvoice(2).metadata.ksefNumber
         let limited = Locked(true)
 
         func attempt() async throws -> SalesOutcome {
-            await syncSalesXml(
-                ledger: ledger, store: try store(), tokenValidUntil: FAR,
-                download: { number in
-                    if number == second, limited.value { throw RateLimitError(retryAfterSeconds: 900) }
-                    return fakeInvoice(number == second ? 2 : 1).xml
-                },
-                now: { clock.now }, sleep: { clock.sleep($0) }, stopRequested: { false },
-                log: { line in logs.update { $0.append(line) } }
-            )
+            await sync(ledger, try store(), download: { number in
+                if number == second, limited.value { throw RateLimitError(retryAfterSeconds: 900) }
+                return fakeInvoice(number == second ? 2 : 1).xml
+            })
         }
 
         let outcome = try await attempt()

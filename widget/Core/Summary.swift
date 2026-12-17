@@ -83,9 +83,8 @@ nonisolated(unsafe) private let invoiceHashPattern = /[A-Za-z0-9+\/]{43}=/  // S
 
 /// The noun after the count: 1 faktura, 2–4 faktury (not 12–14), else faktur.
 func invoicesLabel(_ n: Int) -> String {
-    let lastTwo = n % 100
     if n == 1 { return "faktura" }
-    return n % 10 >= 2 && n % 10 <= 4 && (lastTwo < 12 || lastTwo > 14) ? "faktury" : "faktur"
+    return takesFewForm(n) ? "faktury" : "faktur"
 }
 
 private struct PricedEntry {
@@ -116,8 +115,8 @@ private struct MonthSums {
     }
 
     mutating func add(_ other: MonthSums) throws {
-        for (currency, sum) in other.expenses.sums { try expenses.addGrosze(sum, currency) }
-        for (currency, sum) in other.incomes.sums { try incomes.addGrosze(sum, currency) }
+        try expenses.add(other.expenses)
+        try incomes.add(other.incomes)
         inputVat = try checked(inputVat.addingReportingOverflow(other.inputVat))
         outputVat = try checked(outputVat.addingReportingOverflow(other.outputVat))
         excludedPurchases += other.excludedPurchases
@@ -166,16 +165,12 @@ private struct PartyAccumulator {
     var invoices: [(order: String, row: InvoiceRow)] = []
 }
 
-private func polishDate(_ issueDate: String) -> String {
-    issueDate.split(separator: "-", omittingEmptySubsequences: false).reversed().joined(separator: ".")
-}
-
 private func invoiceRow(_ priced: PricedEntry, settings: Settings, excluded: Set<String>) -> InvoiceRow {
     let entry = priced.entry
     var number = displayText(entry.invoiceNumber ?? "", limit: invoiceNumberLimit)
     if number.isEmpty { number = displayText(entry.ksefNumber, limit: invoiceNumberLimit) }
     let dateIsValid = entry.issueDate.wholeMatch(of: issueDatePattern) != nil
-    var text = "\(dateIsValid ? polishDate(entry.issueDate) : displayText(entry.issueDate, limit: 20)) · \(number)"
+    var text = "\(dateIsValid ? reverseDate(entry.issueDate, separator: ".") : displayText(entry.issueDate, limit: 20)) · \(number)"
     if entry.invoiceType != "Vat" { text += " · " + displayText(entry.invoiceType, limit: 20) }
     let sellerNip = entry.subjectType == .buyer ? entry.counterpartyId : settings.nip
     var url: String?
@@ -199,7 +194,7 @@ private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: 
         case .unidentified: ("none", nil, "Nabywcy bez identyfikatora")
         case .unknown: ("unknown", nil, "Kontrahent nieznany")
         }
-        var party = accumulators[key] ?? PartyAccumulator(label: nil, identifier: identifier, fallback: fallback)
+        var party = accumulators.removeValue(forKey: key) ?? PartyAccumulator(label: nil, identifier: identifier, fallback: fallback)
         if identifier != nil {
             let name = displayText(entry.counterpartyName ?? "", limit: nameLimit)
             if !name.isEmpty { party.label = name }
@@ -224,7 +219,7 @@ private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: 
     let rest = ranked.dropFirst(topPartyCount)
     if !rest.isEmpty {
         var totals = Totals()
-        for item in rest { for (currency, sum) in item.party.totals.sums { try totals.addGrosze(sum, currency) } }
+        for item in rest { try totals.add(item.party.totals) }
         let count = rest.reduce(0) { $0 + $1.party.count }
         rows.append(PartyRow(
             id: "remainder", name: remainderName, identifier: nil, amount: formatTotals(totals),
@@ -375,8 +370,7 @@ public func loadSummary(settings: Settings, now: Date, exclusionsURL: URL?, sale
         notices.append(SummaryNotice(text: "Pominięte powtórzone wpisy w pliku ledger.jsonl: \(ledger.duplicates).", tone: .warning))
     }
     if let salesProblem {
-        let reason = displayText(salesProblem, limit: 200)
-        notices.append(SummaryNotice(text: reason.isEmpty ? "Nie pobrano faktur sprzedaży." : "Nie pobrano faktur sprzedaży: \(reason)", tone: .warning))
+        notices.append(SummaryNotice(text: salesProblemText(salesProblem), tone: .warning))
     }
 
     let today = warsawDay(now)

@@ -74,8 +74,7 @@ func health(_ snapshot: Result<Snapshot, SnapshotLoadError>, facts: HealthFacts?
             add(credential.expired ? .credentialExpired : .credentialExpiring, credential.menuLine, credential.expired ? .error : .warning)
         }
         if let problem = facts.salesProblem {
-            let reason = displayText(problem, limit: 200)
-            add(.salesDownload, reason.isEmpty ? "Nie pobrano faktur sprzedaży." : "Nie pobrano faktur sprzedaży: \(reason)", .warning)
+            add(.salesDownload, salesProblemText(problem), .warning)
         }
         if facts.notificationsAllowed == false {
             add(.notificationsOff, "Powiadomienia są wyłączone — włącz je w Ustawieniach systemowych", .error)

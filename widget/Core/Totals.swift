@@ -31,12 +31,14 @@ struct Totals: Equatable, ExpressibleByDictionaryLiteral {
         sums[currency] = try checked(sums[currency, default: 0].addingReportingOverflow(value))
     }
 
+    mutating func add(_ other: Totals) throws {
+        for (currency, sum) in other.sums { try addGrosze(sum, currency) }
+    }
+
     var pln: Int64 { sums["PLN", default: 0] }
 
     /// Every other currency with a non-zero sum, codes ascending.
     var others: [(String, Int64)] { sums.filter { $0.key != "PLN" && $0.value != 0 }.sorted { $0.key < $1.key }.map { ($0.key, $0.value) } }
-
-    var isZero: Bool { sums.values.allSatisfy { $0 == 0 } }
 }
 
 /// A currency from the ledger is shown as is only when it is three capitals; anything else is cut down like any other text.

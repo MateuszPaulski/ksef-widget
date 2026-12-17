@@ -36,3 +36,9 @@ func sellerDisplayName(_ raw: String, nip: String?, limit: Int) -> String {
     let nip = nip.map { displayText($0, limit: 20) } ?? ""
     return nip.isEmpty ? "Sprzedawca bez nazwy" : "NIP \(nip)"
 }
+
+/// The same line in the menu and the summary window.
+func salesProblemText(_ problem: String) -> String {
+    let reason = displayText(problem, limit: 200)
+    return reason.isEmpty ? "Nie pobrano faktur sprzedaży." : "Nie pobrano faktur sprzedaży: \(reason)"
+}

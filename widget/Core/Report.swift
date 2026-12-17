@@ -33,7 +33,7 @@ func formatAmount(_ amount: Double, _ currency: String) -> String {
     return amount.formatted(style) + " " + currency
 }
 
-private func reverseDate(_ issueDate: String, separator: String) -> String {
+func reverseDate(_ issueDate: String, separator: String) -> String {
     issueDate.split(separator: "-", omittingEmptySubsequences: false).reversed().joined(separator: separator)
 }
 
@@ -51,11 +51,15 @@ func invoiceViewUrl(_ environment: KsefEnvironment, sellerNip: String, issueDate
     return "\(environment.qrBase)/invoice/\(encodePathSegment(sellerNip))/\(reverseDate(issueDate, separator: "-"))/\(hash)"
 }
 
+/// The Polish plural for 2–4, 22–24 and so on, but not 12–14.
+func takesFewForm(_ n: Int) -> Bool {
+    let lastTwo = n % 100
+    return n % 10 >= 2 && n % 10 <= 4 && (lastTwo < 12 || lastTwo > 14)
+}
+
 func invoiceCountLabel(_ n: Int) -> String {
     if n == 1 { return "1 nowa faktura" }
-    let lastTwo = n % 100
-    let isFew = n % 10 >= 2 && n % 10 <= 4 && (lastTwo < 12 || lastTwo > 14)
-    return isFew ? "\(n) nowe faktury" : "\(n) nowych faktur"
+    return takesFewForm(n) ? "\(n) nowe faktury" : "\(n) nowych faktur"
 }
 
 /// Scalar-level on purpose: "\r\n" is one Character, U+2028 must stay as it is, and a combining mark after "/" must not
@@ -126,6 +130,8 @@ func sellerLabel(_ seller: Seller) -> String {
     return "NIP \(seller.nip)"
 }
 
+func reportHeading(_ startedAt: Date) -> String { "## Uruchomienie \(warsawTime(startedAt))" }
+
 func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment, notes: [String] = []) -> String {
     let reason = escapeMarkdown(summary.reason ?? "")
     let status = switch summary.status {
@@ -134,7 +140,7 @@ func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment, 
     case .failed: "BŁĄD — \(reason)"
     }
     var lines = [
-        "## Uruchomienie \(warsawTime(summary.startedAt))",
+        reportHeading(summary.startedAt),
         "",
         "Status: \(status)",
         "Nowe faktury: \(summary.saved.count)",

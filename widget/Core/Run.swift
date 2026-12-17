@@ -143,10 +143,10 @@ public func run(_ options: RunOptions) async -> RunSummary {
                         return false
                     }
                 }
-                let completed = await updateLedger(
+                return await updateLedger(
                     dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested,
                     onTornLine: {
-                        let section = "## Uruchomienie \(warsawTime(startedAt))\n\n\(tornLineNote("ledger.jsonl"))"
+                        let section = "\(reportHeading(startedAt))\n\n\(tornLineNote("ledger.jsonl"))"
                         do {
                             try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: section)
                         } catch {
@@ -154,7 +154,6 @@ public func run(_ options: RunOptions) async -> RunSummary {
                         }
                     }
                 )
-                return completed
             }
             syncSalesAfterSnapshot = {
                 do {

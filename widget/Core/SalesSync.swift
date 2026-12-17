@@ -84,8 +84,8 @@ func syncSalesXml(
             log("sales skipped \(quoted(entry.ksefNumber)): invalid issue date")
             continue
         }
-        if store.savedSince(now().addingTimeInterval(-Double(hourMillis) / 1000)) >= salesDownloadCeiling { break }
-        if let validUntil = KsefTime.millis(tokenValidUntil), validUntil - KsefTime.millis(now()) < tokenMarginMs { break }
+        if downloadsInLastHour(store, now: now()) >= salesDownloadCeiling { break }
+        if tokenExpiresSoon(tokenValidUntil, now: now) { break }
         if let last = lastDownloadAt {
             let wait = min(Int64(minDownloadIntervalMs), Int64(minDownloadIntervalMs) - (KsefTime.millis(now()) - last))
             if wait > 0 { await sleep(Int(wait)) }

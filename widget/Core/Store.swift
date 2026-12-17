@@ -96,8 +96,8 @@ struct JsonLines<T> {
     let items: [T]
     let positions: [Int]
     let rawLineCount: Int
-    let duplicates: Int
     let tornLineDropped: Bool
+    var duplicates: Int { rawLineCount - items.count }
 }
 
 /// Splits on the newline byte only: Character-based line splitting also breaks at an unescaped U+2028 inside a JSON string.
@@ -111,7 +111,6 @@ func readJsonLines<T: Decodable>(_ url: URL, name: String, key: (T) -> String, t
     var positions: [Int] = []
     var seen = Set<String>()
     var rawLineCount = 0
-    var duplicates = 0
     var tornLineDropped = false
     for (offset, line) in lines.enumerated() where !line.isEmpty {
         guard let item = try? decoder.decode(T.self, from: Data(line)) else {
@@ -122,8 +121,6 @@ func readJsonLines<T: Decodable>(_ url: URL, name: String, key: (T) -> String, t
         if seen.insert(key(item)).inserted {
             items.append(item)
             positions.append(rawLineCount)
-        } else {
-            duplicates += 1
         }
         rawLineCount += 1
     }
@@ -132,9 +129,7 @@ func readJsonLines<T: Decodable>(_ url: URL, name: String, key: (T) -> String, t
         defer { try? handle.close() }
         try handle.truncate(atOffset: UInt64(data.lastIndex(of: newline).map { $0 + 1 } ?? 0))
     }
-    return JsonLines(
-        items: items, positions: positions, rawLineCount: rawLineCount, duplicates: duplicates, tornLineDropped: tornLineDropped
-    )
+    return JsonLines(items: items, positions: positions, rawLineCount: rawLineCount, tornLineDropped: tornLineDropped)
 }
 
 func readIndexLines(dataDir: URL, truncate: Bool) throws -> JsonLines<IndexEntry>? {
@@ -171,7 +166,6 @@ final class Store {
     /// Per entry, the position of its first line in `index.jsonl`; the announce mark counts those lines, duplicates included.
     private(set) var entryLines: [Int]
     private(set) var indexLineCount: Int
-    let duplicates: Int
     let tornLineDropped: Bool
     private var salesSaved: Set<String>
     /// Why `sales-index.jsonl` could not be read; the sales step then stops and purchases are not affected.
@@ -188,7 +182,6 @@ final class Store {
         entries = index?.items ?? []
         entryLines = index?.positions ?? []
         indexLineCount = index?.rawLineCount ?? 0
-        duplicates = index?.duplicates ?? 0
         tornLineDropped = index?.tornLineDropped ?? false
         saved = Set(entries.map(\.ksefNumber))
         salesSaved = Set((salesIndex?.items ?? []).map(\.ksefNumber))
@@ -208,9 +201,12 @@ final class Store {
             }
             checkpoint = decoded.checkpoint
         }
+        func logAnomalies<T>(_ lines: JsonLines<T>?, _ name: String) {
+            if lines?.tornLineDropped == true { log("dropped a torn last line of \(name)") }
+            if let duplicates = lines?.duplicates, duplicates > 0 { log("\(duplicates) duplicate lines in \(name)") }
+        }
         let index = try readIndexLines(dataDir: dataDir, truncate: truncate)
-        if index?.tornLineDropped == true { log("dropped a torn last line of index.jsonl") }
-        if let duplicates = index?.duplicates, duplicates > 0 { log("\(duplicates) duplicate lines in index.jsonl") }
+        logAnomalies(index, "index.jsonl")
         var salesIndex: JsonLines<SalesIndexEntry>?
         var salesIndexProblem: String?
         do {
@@ -220,8 +216,7 @@ final class Store {
         } catch {
             salesIndexProblem = errorMessage(error)
         }
-        if salesIndex?.tornLineDropped == true { log("dropped a torn last line of \(salesIndexName)") }
-        if let duplicates = salesIndex?.duplicates, duplicates > 0 { log("\(duplicates) duplicate lines in \(salesIndexName)") }
+        logAnomalies(salesIndex, salesIndexName)
         return Store(
             dataDir: dataDir, now: now, checkpoint: checkpoint, index: index, salesIndex: salesIndex, salesIndexProblem: salesIndexProblem
         )
@@ -239,10 +234,14 @@ final class Store {
         return savedAtMillis.filter { $0 > threshold && $0 <= upper }.count
     }
 
-    func saveInvoice(_ invoice: InvoiceMetadata, xml: Data) throws {
-        let dateParts = invoice.issueDate.split(separator: "-")
+    private func monthFile(_ folder: String, issueDate: String, ksefNumber: String) throws -> String {
+        let dateParts = issueDate.split(separator: "-")
         guard dateParts.count >= 2 else { throw KsefError("Nieprawidłowa data wystawienia faktury") }
-        let file = "invoices/\(dateParts[0])/\(dateParts[1])/\(invoice.ksefNumber).xml"
+        return "\(folder)/\(dateParts[0])/\(dateParts[1])/\(ksefNumber).xml"
+    }
+
+    func saveInvoice(_ invoice: InvoiceMetadata, xml: Data) throws {
+        let file = try monthFile("invoices", issueDate: invoice.issueDate, ksefNumber: invoice.ksefNumber)
         try writeAtomic(xml, to: dataDir.appendingPathComponent(file))
         let savedAt = now()
         let entry = IndexEntry(
@@ -261,9 +260,7 @@ final class Store {
 
     /// The caller has checked the KSeF number and the issue date against their patterns: they become the path.
     func saveSale(_ invoice: LedgerEntry, xml: Data) throws {
-        let dateParts = invoice.issueDate.split(separator: "-")
-        guard dateParts.count >= 2 else { throw KsefError("Nieprawidłowa data wystawienia faktury") }
-        let file = "sales/\(dateParts[0])/\(dateParts[1])/\(invoice.ksefNumber).xml"
+        let file = try monthFile("sales", issueDate: invoice.issueDate, ksefNumber: invoice.ksefNumber)
         try writeAtomic(xml, to: dataDir.appendingPathComponent(file))
         let savedAt = now()
         let entry = SalesIndexEntry(

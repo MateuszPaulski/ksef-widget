@@ -274,7 +274,6 @@ private struct InvoiceLine: View {
     }
 }
 
-/// The window's root: the cached content from the app state in a scroll view.
 struct SummaryView: View {
     let state: AppState
     let toggleExclusion: (InvoiceRow, Bool) -> Void

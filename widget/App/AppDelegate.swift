@@ -160,7 +160,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if !ran { logger.notice("fetch skipped trigger=\(trigger, privacy: .public) busy=true") }
             statusMenu?.refreshIcon()
-            // The finished run changes what the summary shows.
             windows?.refreshSummaryIfVisible()
         }
     }
@@ -175,8 +174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func menuContent() -> MenuContent {
         let now = Date()
         let snapshot = SnapshotFile.load(from: model.paths.snapshot)
+        let state = model.settingsState
         let status = menuStatus(
-            state: model.settingsState, gateRunning: model.gate.isRunning, snapshot: readSnapshotStatus(model.paths.snapshot)
+            state: state, gateRunning: model.gate.isRunning, snapshot: readSnapshotStatus(model.paths.snapshot)
         )
         let facts = model.healthFacts(now: now)
         return MenuContent(
@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu: MenuModel.make(snapshot, facts: facts, now: now, showsOutcome: status.showsOutcome),
             iconWarns: iconWarns(health(snapshot, facts: facts, now: now)),
             version: versionLine(Bundle.main.infoDictionary),
-            canOpenSummary: canOpenSummary(state: model.settingsState)
+            canOpenSummary: canOpenSummary(state: state)
         )
     }
 }

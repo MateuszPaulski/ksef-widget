@@ -78,11 +78,6 @@ func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, since: Int, log: @S
     func url(_ name: String, _ suffix: String, _ ext: String) -> URL { dataDir.appendingPathComponent("\(name)\(suffix).\(ext)") }
     let files = [("ledger-state", "json"), ("ledger", "jsonl")]
     let present = files.filter { fileManager.fileExists(atPath: url($0.0, "", $0.1).path) }
-    let interrupted = present.isEmpty && hasMovedAsideLedger(dataDir)
-    if interrupted {
-        try Ledger.open(dataDir: dataDir).setSince(since)
-        log("ledger upgrade was interrupted; rebuilding from \(since)")
-    }
     if !present.isEmpty {
         var suffix = ""
         var attempt = 1
@@ -93,6 +88,9 @@ func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, since: Int, log: @S
         for (name, ext) in present { try fileManager.moveItem(at: url(name, "", ext), to: url("\(name)-v1", suffix, ext)) }
         try Ledger.open(dataDir: dataDir).setSince(since)
         log("ledger moved aside as ledger-v1\(suffix); rebuilding from \(since)")
+    } else if hasMovedAsideLedger(dataDir) {
+        try Ledger.open(dataDir: dataDir).setSince(since)
+        log("ledger upgrade was interrupted; rebuilding from \(since)")
     }
     try writeDataFolderMarker(dataDir, settings: settings)
     return !present.isEmpty

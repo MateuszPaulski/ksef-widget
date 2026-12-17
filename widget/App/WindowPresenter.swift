@@ -53,7 +53,6 @@ final class SummaryWindowController {
     }
 }
 
-/// One window per kind, built on first use and reused.
 @MainActor
 final class WindowPresenter {
     private let settingsWindow: SettingsWindowController
