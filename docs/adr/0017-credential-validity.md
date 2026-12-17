@@ -1,7 +1,7 @@
 # ADR-0017 — Credential validity: reminders keyed by certificate fingerprint, sanitised snapshot text, the cause named after a failed login
 
 Date: 2026-12-15
-Status: proposed
+Status: accepted
 
 ## Context
 
