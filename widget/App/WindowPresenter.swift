@@ -39,6 +39,7 @@ final class SummaryWindowController {
         window.title = "Podsumowanie KSeF"
         window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
         window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 720, height: 420)
         window.setContentSize(NSSize(width: 760, height: 640))
         window.center()
         self.window = window
