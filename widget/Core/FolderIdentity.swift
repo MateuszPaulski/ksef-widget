@@ -49,11 +49,17 @@ public func adoptDataFolder(_ settings: Settings) throws {
 
 /// Renames the ledger files to `ledger-v1.jsonl` and `ledger-state-v1.json` (`-2`, `-3` … while either name is taken), starts
 /// a new ledger at `since` before any query, then marks the folder version 2. True when it renamed anything (ADR-0018).
+/// A version 1 folder with a moved-aside backup but no ledger files is an upgrade that stopped before its new state: it gets `since` too.
 func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, since: Int, log: @Sendable (String) -> Void) throws -> Bool {
     let fileManager = FileManager.default
     func url(_ name: String, _ suffix: String, _ ext: String) -> URL { dataDir.appendingPathComponent("\(name)\(suffix).\(ext)") }
     let files = [("ledger", "jsonl"), ("ledger-state", "json")]
     let present = files.filter { fileManager.fileExists(atPath: url($0.0, "", $0.1).path) }
+    let interrupted = present.isEmpty && hasMovedAsideLedger(dataDir)
+    if interrupted {
+        try Ledger.open(dataDir: dataDir).setSince(since)
+        log("ledger upgrade was interrupted; rebuilding from \(since)")
+    }
     if !present.isEmpty {
         var suffix = ""
         var attempt = 1
@@ -67,4 +73,9 @@ func upgradeLedgerFolder(_ dataDir: URL, settings: Settings, since: Int, log: @S
     }
     try writeDataFolderMarker(dataDir, settings: settings)
     return !present.isEmpty
+}
+
+private func hasMovedAsideLedger(_ dataDir: URL) -> Bool {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: dataDir.path)) ?? []
+    return names.contains { ($0.hasPrefix("ledger-v1") && $0.hasSuffix(".jsonl")) || ($0.hasPrefix("ledger-state-v1") && $0.hasSuffix(".json")) }
 }

@@ -937,6 +937,25 @@ final class RunTests: XCTestCase {
         )
     }
 
+    func testAnInterruptedUpgradeStillRebuildsFromThePreviousYear() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try writeIdentity(r.dataDir, nip: "5265877635", environment: "test")
+        try Data("{\"checkpoint\":\"\(HWM)\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        try Data((v1Purchase + v1Sale).utf8).write(to: r.dataDir.appendingPathComponent("ledger-v1.jsonl"))
+        try Data(v1State.utf8).write(to: r.dataDir.appendingPathComponent("ledger-state-v1.json"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 17)
+    }
+
     func testNoUpgradeAfterAFailedLoginOrInADryRun() async throws {
         let failed = rig(authStatus: FakeAuthStatus(code: 460, description: "Błąd certyfikatu"))
         let dry = rig(invoices: [fakeInvoice(1)], dryRun: true)
