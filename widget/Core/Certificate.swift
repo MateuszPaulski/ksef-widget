@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -28,6 +29,8 @@ struct Certificate: @unchecked Sendable {
     let issuerName: String
     let serialNumber: String
     let publicKey: SecKey
+    let notAfter: Date?
+    let fingerprint: String
 
     init(pem: String) throws {
         guard let body = pemBody(pem, label: "CERTIFICATE") else {
@@ -35,6 +38,7 @@ struct Certificate: @unchecked Sendable {
         }
         let serial: DERElement
         let issuerText: String
+        let expiry: Date?
         do {
             var reader = DERReader(body)
             let certificate = try reader.next()
@@ -47,6 +51,8 @@ struct Certificate: @unchecked Sendable {
             else { throw DERError() }
             serial = serialField
             issuerText = try Self.format(issuer: issuerField)
+            let validity = fields.popFirst().flatMap { try? $0.children() }
+            expiry = validity.flatMap { $0.count == 2 ? derTime(tag: $0[1].tag, body: $0[1].body) : nil }
         } catch is DERError {
             throw unreadable("uszkodzona struktura")
         }
@@ -59,6 +65,8 @@ struct Certificate: @unchecked Sendable {
         self.issuerName = issuerText
         self.serialNumber = Self.decimal(serial.body)
         self.publicKey = key
+        self.notAfter = expiry
+        self.fingerprint = SHA256.hash(data: self.der).map { String(format: "%02x", $0) }.joined()
     }
 
     // Matches Node's X509Certificate.issuer: RDNs reversed, multi-valued RDNs joined with " + ", RFC 2253 escaping.
@@ -114,4 +122,23 @@ struct Certificate: @unchecked Sendable {
         }
         return digits.isEmpty ? "0" : String(digits.reversed())
     }
+}
+
+/// UTCTime (0x17, "YYMMDDHHMMSSZ", YY >= 50 means 19YY) or GeneralizedTime (0x18, "YYYYMMDDHHMMSSZ"); nil otherwise.
+func derTime(tag: UInt8, body: [UInt8]) -> Date? {
+    guard body.last == UInt8(ascii: "Z"), body.dropLast().allSatisfy({ (48...57).contains($0) }) else { return nil }
+    let digits = String(decoding: body.dropLast(), as: UTF8.self)
+    let full: String
+    switch (tag, digits.count) {
+    case (0x17, 12):
+        full = (Int(digits.prefix(2))! >= 50 ? "19" : "20") + digits
+    case (0x18, 14):
+        full = digits
+    default:
+        return nil
+    }
+    let chars = Array(full)
+    func part(_ range: Range<Int>) -> String { String(chars[range]) }
+    let iso = "\(part(0..<4))-\(part(4..<6))-\(part(6..<8))T\(part(8..<10)):\(part(10..<12)):\(part(12..<14))Z"
+    return KsefTime.millis(iso).map(KsefTime.date(millis:))
 }
