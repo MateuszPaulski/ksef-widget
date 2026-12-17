@@ -190,7 +190,7 @@ public func openInvoice(_ ref: InvoiceRef, settings: Settings, now: Date) -> Inv
     do {
         try verifyInvoiceHash(bytes, ksefNumber: ref.ksefNumber, expected: entry.invoiceHash)
     } catch {
-        return fail(.hash, "Plik faktury różni się od wersji z KSeF (inny skrót SHA-256) — podgląd wyłączony.", viewUrl: viewUrl, fileURL: fileURL)
+        return fail(.hash, "Plik faktury ma inny skrót SHA-256 niż zapisany przy pobraniu — podgląd wyłączony.", viewUrl: viewUrl, fileURL: fileURL)
     }
 
     let facts = InvoiceFacts(

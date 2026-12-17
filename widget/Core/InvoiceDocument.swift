@@ -702,7 +702,7 @@ private final class Reader {
         var ksef = Fields()
         ksef.add("Numer KSeF", issuer(facts.ksefNumber, 50))
         ksef.add("Przyjęta w KSeF", warsawDateTime(facts.permanentStorageDate).map { [.text($0)] } ?? issuer(facts.permanentStorageDate, 40))
-        ksef.add("Zgodność", [.text("plik zgodny z KSeF (SHA-256)")])
+        ksef.add("Zgodność", [.text("plik zgodny ze skrótem zapisanym przy pobraniu (SHA-256)")])
         ksef.add("Link weryfikacyjny", facts.viewUrl.map { [.text($0.absoluteString)] } ?? [])
         var head = [section("Dane z KSeF", ksef, .ksef), dates(fa, kind: kind), party(root.child("Podmiot1"), .seller), party(root.child("Podmiot2"), .buyer)]
         head += capped(root.children("Podmiot3"), "Podmiot trzeci").map { party($0, .third) }

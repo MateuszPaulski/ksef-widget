@@ -96,7 +96,7 @@ final class InvoiceRenderTests: XCTestCase {
 
     func testRenderHashMismatch() throws {
         try render(
-            .failure(failure(.hash, "Plik faktury różni się od wersji z KSeF (inny skrót SHA-256) — podgląd wyłączony.")),
+            .failure(failure(.hash, "Plik faktury ma inny skrót SHA-256 niż zapisany przy pobraniu — podgląd wyłączony.")),
             name: "invoice-hash-mismatch", height: 500
         )
     }

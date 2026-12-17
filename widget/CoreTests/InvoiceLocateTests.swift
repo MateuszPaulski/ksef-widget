@@ -225,7 +225,7 @@ final class InvoiceLocateTests: XCTestCase {
         try purchase(Data("<!DOCTYPE x>".utf8) + original, hashOf: original)
         let result = try failure(open(purchaseRef()))
         XCTAssertEqual(result.kind, .hash)
-        XCTAssertEqual(result.text, "Plik faktury różni się od wersji z KSeF (inny skrót SHA-256) — podgląd wyłączony.")
+        XCTAssertEqual(result.text, "Plik faktury ma inny skrót SHA-256 niż zapisany przy pobraniu — podgląd wyłączony.")
     }
 
     func testAnUnsupportedRootFailsWithBothFallbacks() throws {

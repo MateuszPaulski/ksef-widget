@@ -30,7 +30,7 @@ private func vat(_ label: String, _ net: String, _ vat: String, _ pln: String? =
 
 private let ksefNumber = "1234567890-20261210-ABCDEF012345-01"
 private let ksefSection = S("Dane z KSeF", [
-    F("Numer KSeF", ksefNumber), F("Przyjęta w KSeF", "10.12.2026 10:15"), F("Zgodność", "plik zgodny z KSeF (SHA-256)"),
+    F("Numer KSeF", ksefNumber), F("Przyjęta w KSeF", "10.12.2026 10:15"), F("Zgodność", "plik zgodny ze skrótem zapisanym przy pobraniu (SHA-256)"),
 ], style: .ksef)
 private let schemaSection = S("Dane techniczne", [F("Schemat", "FA (3)"), F("Wytworzono", "10.12.2026 09:30")])
 private let namespaceFa3 = "http://crd.gov.pl/wzor/2025/06/25/13775/"
