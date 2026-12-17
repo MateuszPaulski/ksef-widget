@@ -258,6 +258,51 @@ final class InvoicePDFTests: XCTestCase {
         }
     }
 
+    // MARK: width
+
+    private func vatDocument(_ amount: String, thirteenRows: Bool) throws -> InvoiceDocument {
+        var rows = "<P_13_1>\(amount)</P_13_1><P_14_1>\(amount)</P_14_1><P_14_1W>\(amount)</P_14_1W>"
+        if thirteenRows {
+            for suffix in ["2", "3", "4", "5", "6_1", "6_2", "6_3", "7", "8", "9", "10", "11"] {
+                rows += "<P_13_\(suffix)>\(amount)</P_13_\(suffix)>"
+                if ["2", "3", "4", "5"].contains(suffix) { rows += "<P_14_\(suffix)>\(amount)</P_14_\(suffix)>" }
+                if ["2", "3", "4"].contains(suffix) { rows += "<P_14_\(suffix)W>\(amount)</P_14_\(suffix)W>" }
+            }
+        }
+        return try document("fa3-eur", [
+            ("<P_13_1>100.00</P_13_1>", rows), ("<P_14_1>23.00</P_14_1><P_14_1W>98.42</P_14_1W>", ""),
+        ])
+    }
+
+    func testABlockWiderThanThePageFailsInsteadOfBeingCutOff() throws {
+        let wide = try vatDocument("1234567890123456789012.12345678", thirteenRows: false)
+        XCTAssertEqual(wide.vatRows.count, 1)
+        XCTAssertThrowsError(try InvoicePDF.make(wide)) { XCTAssertEqual($0 as? InvoicePDF.Failure, .doesNotFit) }
+        XCTAssertNil(InvoicePDF.pageBreaks(for: wide))
+    }
+
+    func testTheWidestBlocksStillFit() throws {
+        let limit = Double(InvoicePDF.pageSize.width - 2 * InvoicePDF.margin)
+        for name in ["fa3-full", "fa3-eur"] {
+            let layout = try XCTUnwrap(InvoicePDF.layout(for: document(name)))
+            XCTAssertNotNil(layout.breaks, name)
+            print("widest block of \(name): \(layout.widestBlock) pt of \(limit)")
+        }
+        let thirteen = try vatDocument("9999999999999999.99", thirteenRows: true)
+        XCTAssertEqual(thirteen.vatRows.count, 13)
+        let layout = try XCTUnwrap(InvoicePDF.layout(for: thirteen))
+        print("widest block of the 13-row VAT table: \(layout.widestBlock) pt of \(limit)")
+        var vatWidth: CGFloat = 0
+        let renderer = ImageRenderer(content: InvoiceBlockView(document: thirteen, block: .vat))
+        renderer.proposedSize = ProposedViewSize(width: 10, height: nil)
+        renderer.render { size, _ in vatWidth = size.width }
+        let natural = Double(vatWidth * InvoicePDF.scale)
+        print("13-row VAT table: \(natural) pt wide, \(limit - natural) pt from the right margin")
+        XCTAssertLessThanOrEqual(natural, limit)
+        XCTAssertNotNil(layout.breaks)
+        XCTAssertNoThrow(try InvoicePDF.make(thirteen))
+    }
+
     func testEveryPageFitsItsBudget() throws {
         for document in [try document("fa3-full"), try fiveHundredLines()] {
             let layout = try XCTUnwrap(InvoicePDF.layout(for: document))

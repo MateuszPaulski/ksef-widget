@@ -43,6 +43,8 @@ enum InvoicePDF {
         let gaps: [CGFloat]
         let headers: [Int: ClosedRange<Int>]
         let breaks: PageBreaks?
+        /// The widest block as drawn on the page, in points. Nil `breaks` also means a block that is wider than the page.
+        let widestBlock: Double
     }
 
     /// `ambient` exists for the dark-mode test: the pages are always drawn light inside it.
@@ -76,9 +78,12 @@ enum InvoicePDF {
             while last + 1 < blocks.count, block.heads(blocks[last + 1]) { last += 1 }
             if last > index { headers[index] = (index + 1)...last }
         }
-        let heights = blocks.indices.map { Double(measure(blockView(document, blocks[$0], gap: gaps[$0]))) * Double(scale) }
-        let breaks = paginate(heights: heights, pageHeight: pageHeight, headers: headers)
-        return Layout(document: document, blocks: blocks, gaps: gaps, headers: headers, breaks: breaks)
+        let sizes = blocks.indices.map { measure(InvoiceBlockView(document: document, block: blocks[$0]).padding(.bottom, gaps[$0])) }
+        let heights = sizes.map { Double($0.height) * Double(scale) }
+        let widest = (sizes.map { Double($0.width) }.max() ?? 0) * Double(scale)
+        let fitsWidth = widest <= Double(layoutWidth * scale) + 0.5
+        let breaks = fitsWidth ? paginate(heights: heights, pageHeight: pageHeight, headers: headers) : nil
+        return Layout(document: document, blocks: blocks, gaps: gaps, headers: headers, breaks: breaks, widestBlock: widest)
     }
 
     /// The blocks of a page, with the lines header repeated first when the page continues a table: no footer, at layout width.
@@ -113,10 +118,13 @@ enum InvoicePDF {
             .frame(width: layoutWidth, alignment: .topLeading)
     }
 
-    private static func measure(_ view: some View) -> CGFloat {
-        var height: CGFloat = 0
-        ImageRenderer(content: view).render { size, _ in height = size.height }
-        return height
+    /// The block's own size when it is offered the layout width: a block that cannot shrink to it reports more.
+    private static func measure(_ view: some View) -> CGSize {
+        var measured = CGSize.zero
+        let renderer = ImageRenderer(content: view)
+        renderer.proposedSize = ProposedViewSize(width: layoutWidth, height: nil)
+        renderer.render { size, _ in measured = size }
+        return measured
     }
 
     /// The spacing the screen has between these blocks; the space between blocks belongs to the block above it.
