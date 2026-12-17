@@ -75,3 +75,17 @@ Design: `docs/superpowers/specs/2026-12-17-ksef-invoice-viewer-design.md`.
 - Unknown element names, schema codes and currency codes that are not plain ASCII of a bounded length are never placed in the app's own notices and titles.
 - `displayText` keeps at most four combining marks per character and collapses runs of blank characters, for every caller.
 - The PDF and notification parts of decisions 4 and 5 are delivered by PR C2; this record is amended again with the outcome of its text-extraction check.
+
+## Amendment (2026-12-17, PR C2: the PDF as built)
+
+- **The fallback was not needed.** The text-extraction check passed (`InvoicePDFTests.testImageRendererPdfTextIsExtractable`), so the main path of decision 4 stands: one `ImageRenderer` per page, drawn into one Quartz PDF context over in-memory data.
+- **Document keys.** Quartz adds only `Producer`, `CreationDate` and `ModDate`. The test allows exactly those and fails on any other key (`testQuartzDocumentAttributes`, `testPdfCarriesNoInvoiceMetadata`). The producer string names the macOS version, which is accepted.
+- **Layout.** The pages are laid out at a 756 pt width and drawn scaled by 9/13, so that the screen's views fit A4 with a 9 pt body. Captions and the title keep the screen's ratio; the footer is a real 7 pt. The issuer's free text carries a dashed rule on its left edge instead of a box, because a page break cannot cut a frame.
+- **Decision 2 overstated the parser.** "Aborts on any DTD callback" is too strong: the byte check before parsing is the layer that refuses a DOCTYPE. The hardened parser alone reports no callback for an external entity declaration and returns empty text without reading anything (found by a review probe; `InvoiceXmlTests.testTheParserNeverReadsAnExternalEntity`).
+- **Notification clicks (decision 5).**
+  - The new-invoice, partial and recovery notifications carry at most 50 KSeF numbers of new invoices in `userInfo` (`RunTests.testRunPassesTheAnnouncedNumbers`, `testAPartialRunPassesTheNumbersItSaved`, `testTheRecoveryNotificationCarriesOnlyNewNumbers`, `testNumbersAreCappedAtFifty`).
+  - The failure notification carries none, also when it says `Zapisano wcześniej: n.` (`testAFailureNotificationCarriesNoNumbers`, `testAFailureAfterSavingCarriesNoNumbersEither`).
+  - A click re-validates every number and opens each invoice through the normal path (`InvoiceLocateTests.testInvoiceRefsFromUserInfoKeepOnlyValidNumbers`).
+- **Accepted limits.**
+  - Making the PDF runs on the main thread: about half a second for 500 lines and 10 to 11 seconds for the 10 000-line cap (measured in `InvoicePDFTests.testMakeDurationOnLongInvoices`). Meanwhile the window shows `Przygotowywanie PDF…` and does not respond.
+  - A failed run that saved invoices earlier gives no click path to them.
