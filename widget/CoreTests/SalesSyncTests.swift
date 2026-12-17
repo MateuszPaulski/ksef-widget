@@ -175,6 +175,37 @@ final class SalesSyncTests: XCTestCase {
         XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: "Brak połączenia z KSeF: x"))
     }
 
+    func testARateLimitStopsTheStepQuietlyAndTheNextCallContinues() async throws {
+        let ledger = try ledger([try saleEntry(1), try saleEntry(2)])
+        let clock = clock!
+        let logs = logs!
+        let second = fakeInvoice(2).metadata.ksefNumber
+        let limited = Locked(true)
+
+        func attempt() async throws -> SalesOutcome {
+            await syncSalesXml(
+                ledger: ledger, store: try store(), tokenValidUntil: FAR,
+                download: { number in
+                    if number == second, limited.value { throw RateLimitError(retryAfterSeconds: 900) }
+                    return fakeInvoice(number == second ? 2 : 1).xml
+                },
+                now: { clock.now }, sleep: { clock.sleep($0) }, stopRequested: { false },
+                log: { line in logs.update { $0.append(line) } }
+            )
+        }
+
+        let outcome = try await attempt()
+
+        XCTAssertEqual(outcome, SalesOutcome(saved: 1, problem: nil))
+        XCTAssertEqual(logs.value, ["sales download stopped: rate limited"])
+        XCTAssertEqual(try salesIndex().count, 1)
+
+        limited.value = false
+        let next = try await attempt()
+        XCTAssertEqual(next, SalesOutcome(saved: 1, problem: nil))
+        XCTAssertEqual(try salesIndex().count, 2)
+    }
+
     func testAQuitStopsTheSalesStep() async throws {
         let ledger = try ledger([try saleEntry(1), try saleEntry(2), try saleEntry(3)])
 

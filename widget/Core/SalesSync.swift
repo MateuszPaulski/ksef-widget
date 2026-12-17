@@ -35,7 +35,7 @@ struct SalesIndexEntry: Decodable, Equatable {
 
 struct SalesOutcome: Equatable {
     let saved: Int
-    /// Set when the step ended on an error or a hash mismatch; a ceiling, a quit or an expiring token are not problems.
+    /// Set when the step ended on an error or a hash mismatch; a ceiling, a rate limit, a quit or an expiring token are not problems.
     let problem: String?
 }
 
@@ -83,6 +83,10 @@ func syncSalesXml(
             try verifyInvoiceHash(bytes, ksefNumber: entry.ksefNumber, expected: entry.invoiceHash ?? "")
             try store.saveSale(entry, xml: bytes)
             saved += 1
+        } catch is RateLimitError {
+            // Transient: the next run continues, so it is no health warning.
+            log("sales download stopped: rate limited")
+            return SalesOutcome(saved: saved, problem: nil)
         } catch {
             return stopped(errorMessage(error))
         }
