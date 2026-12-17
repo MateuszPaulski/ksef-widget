@@ -552,7 +552,7 @@ final class RunTests: XCTestCase {
         return written
     }
 
-    private let shrinkNote = "Plik index.jsonl ma mniej faktur (1) niż przy ostatnim zapisie stanu (3) — pobieranie wznowiono od 20.11.2026 10:01."
+    private let shrinkNote = "Plik index.jsonl ma mniej faktur (1) niż przy ostatnim zapisie stanu (3) — pobieranie wznowiono od 20.11.2026 10:01. Faktury usunięte ze środka pliku nie zostaną pobrane ponownie — pełne ponowne pobranie: usuń razem pliki state.json i index.jsonl."
 
     func testAShrunkIndexIsRedownloadedAndAnnouncedAsOneSummaryLine() async throws {
         let r = rig(invoices: [fakeInvoice(1), fakeInvoice(2), fakeInvoice(3)], announceMarkURL: root.appendingPathComponent("mark-shrink.json"))

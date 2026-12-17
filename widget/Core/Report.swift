@@ -212,6 +212,7 @@ func formatRecoveryNotification(
 func indexShrinkNote(_ shrink: IndexShrink) -> String {
     "Plik index.jsonl ma mniej faktur (\(shrink.found)) niż przy ostatnim zapisie stanu (\(shrink.expected))"
         + " — pobieranie wznowiono od \(warsawDateTime(shrink.resumeFrom) ?? shrink.resumeFrom)."
+        + " Faktury usunięte ze środka pliku nie zostaną pobrane ponownie — pełne ponowne pobranie: usuń razem pliki state.json i index.jsonl."
 }
 
 func recoveredNote(_ count: Int) -> String {
