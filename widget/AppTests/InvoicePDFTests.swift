@@ -49,13 +49,13 @@ final class InvoicePDFTests: XCTestCase {
         try document(xml: fixture(name, edits))
     }
 
-    private func hostile() throws -> InvoiceDocument {
-        try document("fa3-minimal", [
+    private func hostile(viewUrl: URL? = nil) throws -> InvoiceDocument {
+        try document(xml: fixture("fa3-minimal", [
             ("<P_2>FV/2026/12/0002</P_2>", "<P_2>**x** [y](https://e.example)&#x202E;abc</P_2>"),
             ("<Nazwa>Dostawca Przykładowy Sp. z o.o.</Nazwa>", "<Nazwa>https://evil.example/" + String(repeating: "A", count: 600) + "</Nazwa>"),
             ("<P_1>2026-12-10</P_1>", "<P_1>2026-12-10</P_1><P_1M>a&#10;b</P_1M>"),
             ("</RodzajFaktury>", "</RodzajFaktury><DodatkowyOpis><Klucz>Do zapłaty</Klucz><Wartosc>https://pay.example/x 0,00 PLN</Wartosc></DodatkowyOpis>"),
-        ])
+        ]), viewUrl: viewUrl)
     }
 
     private func lines(_ count: Int) throws -> InvoiceDocument {
@@ -210,6 +210,42 @@ final class InvoicePDFTests: XCTestCase {
         let forbidden: [PDFDocumentAttribute] = [.titleAttribute, .authorAttribute, .subjectAttribute, .keywordsAttribute, .creatorAttribute]
         for key in forbidden { XCTAssertFalse(keys.contains(key.rawValue), key.rawValue) }
         XCTAssertTrue(keys.isSubset(of: quartzKeys), "\(keys.subtracting(quartzKeys).sorted())")
+    }
+
+    // An explicit allow-list: a key that Quartz adds on another macOS version fails here, and the reviewer decides whether it is inert.
+    func testTheRawPdfHasNoActiveContent() throws {
+        let url = try XCTUnwrap(URL(string: "https://qr-test.ksef.mf.gov.pl/invoice/1234567890/10-12-2026/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"))
+        let data = try InvoicePDF.make(hostile(viewUrl: url))
+        XCTAssertTrue(strings(try pdf(data)).joined().contains("Link weryfikacyjny"))
+
+        let raw = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(raw.contains("/ObjStm"), "object streams would hide keys from the byte search")
+        for forbidden in ["/URI", "/JS", "/JavaScript", "/Launch", "/EmbeddedFile", "/AcroForm", "/OpenAction", "/Annots"] {
+            XCTAssertFalse(raw.contains(forbidden), forbidden)
+        }
+
+        let document = try XCTUnwrap(CGDataProvider(data: data as CFData).flatMap { CGPDFDocument($0) })
+        func keys(_ dictionary: CGPDFDictionaryRef?) throws -> Set<String> {
+            final class Box { var keys = Set<String>() }
+            let box = Box()
+            let dictionary = try XCTUnwrap(dictionary)
+            CGPDFDictionaryApplyBlock(dictionary, { key, _, info in
+                if let info { Unmanaged<Box>.fromOpaque(info).takeUnretainedValue().keys.insert(String(cString: key)) }
+                return true
+            }, Unmanaged.passUnretained(box).toOpaque())
+            return box.keys
+        }
+        let catalog = try keys(document.catalog)
+        let info = try keys(document.info)
+        print("PDF catalog keys: \(catalog.sorted()), info keys: \(info.sorted())")
+        XCTAssertTrue(catalog.isSubset(of: ["Pages", "Type", "Version"]), "\(catalog.sorted())")
+        XCTAssertTrue(info.isSubset(of: ["CreationDate", "ModDate", "Producer"]), "\(info.sorted())")
+        XCTAssertGreaterThanOrEqual(document.numberOfPages, 1)
+        for number in 1...document.numberOfPages {
+            let page = try keys(document.page(at: number)?.dictionary)
+            print("PDF page \(number) keys: \(page.sorted())")
+            XCTAssertTrue(page.isSubset(of: ["Contents", "Parent", "Resources", "Type", "MediaBox"]), "\(page.sorted())")
+        }
     }
 
     func testHostileTextHasNoBidiOverrideAndStaysLiteral() throws {

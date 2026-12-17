@@ -2323,6 +2323,51 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(mark(r)?.indexLines, 2)
     }
 
+    // The same scenario as testTheMarkStaysWhenNothingCouldBeAnnounced, once with a throwing `notify` and once with a throwing
+    // `notifyInvoices`: nothing may differ.
+    func testAThrowingInvoiceNotificationLeavesTheMarkLikeAThrowingNotification() async throws {
+        struct Outcome: Equatable {
+            var status: RunStatus
+            var markAfterFailure: Int?
+            var markAfterRetry: Int?
+            var announcedMessages: [String]
+            var report: String
+        }
+        func scenario(throwingInvoiceNotification: Bool) async throws -> Outcome {
+            let failing: @Sendable (String, String) async throws -> Void = { _, _ in throw KsefError("Powiadomienia są wyłączone") }
+            let r = rig(notify: throwingInvoiceNotification ? nil : failing, announceMarkURL: markURL())
+            try prepare(r, saved: [1, 2], markLines: 1)
+            try Data().write(to: r.dataDir.appendingPathComponent("reports"))
+            var broken = r.options
+            if throwingInvoiceNotification { broken.notifyInvoices = { _, _, _ in throw KsefError("Powiadomienia są wyłączone") } }
+            let summary = await KsefCore.run(broken)
+            let afterFailure = mark(r)?.indexLines
+
+            try FileManager.default.removeItem(at: r.dataDir.appendingPathComponent("reports"))
+            let messages = Locked<[String]>([])
+            var working = broken
+            working.notify = { _, message in messages.update { $0.append(message) } }
+            if throwingInvoiceNotification {
+                working.notifyInvoices = { @Sendable _, message, _ in messages.update { $0.append(message) } }
+            } else {
+                working.notifyInvoices = nil
+            }
+            _ = await KsefCore.run(working)
+            return Outcome(
+                status: summary.status, markAfterFailure: afterFailure, markAfterRetry: mark(r)?.indexLines,
+                announcedMessages: messages.value, report: try text(reportURL(r.dataDir))
+            )
+        }
+
+        let plain = try await scenario(throwingInvoiceNotification: false)
+        let invoices = try await scenario(throwingInvoiceNotification: true)
+
+        XCTAssertEqual(plain.markAfterFailure, 1)
+        XCTAssertEqual(plain.markAfterRetry, 2)
+        XCTAssertEqual(plain.announcedMessages, ["Sprzedawca 2: 200,50 PLN"])
+        XCTAssertEqual(invoices, plain)
+    }
+
     func testAQuitDuringARunAnnouncesWhatWasSaved() async throws {
         let quit = Locked(false)
         let first = fakeInvoice(1).metadata.ksefNumber
