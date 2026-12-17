@@ -54,6 +54,13 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let dataDir = URL(fileURLWithPath: settings.dataDir)
     let startedAt = now()
     var saved: [InvoiceMetadata] = []
+    var downloaded: [InvoiceMetadata] = []
+    var recoverUntilMillis: Int64?
+    var shrink: IndexShrink?
+    func isRecovered(_ invoice: InvoiceMetadata) -> Bool {
+        guard let cutoff = recoverUntilMillis, let stored = KsefTime.millis(invoice.permanentStorageDate) else { return false }
+        return stored <= cutoff
+    }
     var summary: RunSummary
     var openedStore: Store?
     var folderChecked = false
@@ -77,6 +84,14 @@ public func run(_ options: RunOptions) async -> RunSummary {
         openedStore = store
         if store.tornLineDropped && !options.dryRun { reportNotes.append(tornLineNote("index.jsonl")) }
         if store.salesTornLineDropped && !options.dryRun { reportNotes.append(tornLineNote(salesIndexName)) }
+        if !options.dryRun {
+            shrink = try store.rewindIfIndexShrank(start: "\(settings.startDate)T00:00:00Z")
+            if let shrink {
+                log("index has \(shrink.found) entries, state expects \(shrink.expected): checkpoint rewound")
+                reportNotes.append(indexShrinkNote(shrink))
+            }
+            recoverUntilMillis = store.recoverUntil.flatMap(KsefTime.millis)
+        }
         if !options.dryRun, let markURL = options.announceMarkURL {
             let unannounced = unannouncedEntries(
                 store.entries, entryLines: store.entryLines, lineCount: store.indexLineCount, mark: readAnnounceMark(markURL),
@@ -129,7 +144,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
             tokenValidUntil: accessToken.validUntil,
             now: now,
             sleep: options.sleep,
-            onSaved: { saved.append($0) },
+            onSaved: { downloaded.append($0) },
             stopRequested: options.stopRequested,
             // The sales downloads of the last hour are unknown: leave their ceiling free so that both sides stay within the limit.
             hourlyCap: store.salesIndexProblem == nil ? maxDownloadsPerHour : maxDownloadsPerHour - salesDownloadCeiling
@@ -179,14 +194,24 @@ public func run(_ options: RunOptions) async -> RunSummary {
                 }
             }
         }
-        summary = RunSummary(startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved, checked: nil)
+        summary = RunSummary(
+            startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved + downloaded.filter { !isRecovered($0) },
+            checked: nil
+        )
     } catch {
         // An API error message embeds volatile response text; the status alone identifies the failure.
         let failureKey = (error as? KsefApiError).map { "KSeF \($0.status)" } ?? errorMessage(error)
-        summary = RunSummary(startedAt: startedAt, status: .failed, reason: errorMessage(error), failureKey: failureKey, saved: saved, checked: nil)
+        summary = RunSummary(
+            startedAt: startedAt, status: .failed, reason: errorMessage(error), failureKey: failureKey,
+            saved: saved + downloaded.filter { !isRecovered($0) }, checked: nil
+        )
     }
 
     if options.dryRun { return summary }
+
+    let recovered = downloaded.filter(isRecovered).count
+    if recovered > 0 { reportNotes.append(recoveredNote(recovered)) }
+    let recoveryNotifies = (shrink != nil || recovered > 0) && summary.status != .failed
 
     // A lasting failure would otherwise notify at every hourly run: stay quiet when the snapshot on disk already
     // holds the same failure from today. New invoices saved by this run are always announced.
@@ -194,8 +219,8 @@ public func run(_ options: RunOptions) async -> RunSummary {
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
     var announced = summary.saved.isEmpty
-    let quietQuit = quitStopped && summary.saved.isEmpty
-    let notifies = !quietQuit && (summary.status != .complete || !summary.saved.isEmpty)
+    let quietQuit = quitStopped && summary.saved.isEmpty && recovered == 0
+    let notifies = !quietQuit && (summary.status != .complete || !summary.saved.isEmpty || recoveryNotifies)
     if notifies || !reportNotes.isEmpty {
         do {
             try appendReport(
@@ -207,7 +232,12 @@ public func run(_ options: RunOptions) async -> RunSummary {
         }
         if notifies {
             if repeatedFailure { log("repeated failure, notification skipped") }
-            if !repeatedFailure, let notification = formatNotification(summary),
+            let notification = recoveryNotifies
+                ? formatRecoveryNotification(
+                    shrink: shrink, recovered: recovered, newInvoices: summary.saved.count, status: summary.status, reason: summary.reason
+                )
+                : formatNotification(summary)
+            if !repeatedFailure, let notification,
                await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
                 announced = true
             }
@@ -248,7 +278,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     summary.salesSkipped = salesSkipped
     summary.ledgerProblem = ledgerProblem
     summary.ledgerCompleted = ledgerCompleted
-    log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
+    log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(recovered > 0 ? " recovered=\(recovered)" : "")\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }
 

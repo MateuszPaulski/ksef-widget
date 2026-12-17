@@ -201,7 +201,122 @@ final class StoreTests: XCTestCase {
         try store.writeCheckpoint("2026-11-26T07:00:00.1234567+00:00")
 
         XCTAssertEqual(try text(dir.appendingPathComponent("index.jsonl")), golden.indexLines.joined())
+        XCTAssertEqual(
+            try text(dir.appendingPathComponent("state.json")),
+            "{\"checkpoint\":\"2026-11-26T07:00:00.1234567+00:00\",\"indexEntries\":3}\n"
+        )
+    }
+
+    private let checkpointValue = "2026-11-26T07:00:00.1234567+00:00"
+    private let goldenStorageDate = "2026-11-20T09:00:00.1234567+00:00"
+
+    private func plant(_ dir: URL, state: String?, index: [String] = []) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let state { try Data(state.utf8).write(to: dir.appendingPathComponent("state.json")) }
+        if !index.isEmpty { try Data(index.joined().utf8).write(to: dir.appendingPathComponent("index.jsonl")) }
+    }
+
+    func testTheCheckpointRecordsTheIndexEntryCount() throws {
+        let dir = try dataDir()
+        let store = try open(dir)
+        try store.saveInvoice(invoice, xml: Data("x".utf8))
+        try store.saveInvoice(with("second", of: invoice), xml: Data("y".utf8))
+
+        try store.writeCheckpoint("2026-11-26T07:00:00Z")
+
+        XCTAssertEqual(try text(dir.appendingPathComponent("state.json")), "{\"checkpoint\":\"2026-11-26T07:00:00Z\",\"indexEntries\":2}\n")
+        XCTAssertEqual(try open(dir).checkpoint, "2026-11-26T07:00:00Z")
+    }
+
+    func testAShorterIndexRewindsToTheNewestSurvivorAndPersistsIt() throws {
+        let golden = try FormatsFixture.load()
+        let dir = try dataDir()
+        try plant(dir, state: "{\"checkpoint\":\"\(checkpointValue)\",\"indexEntries\":5}", index: golden.indexLines)
+        let store = try open(dir)
+
+        let shrink = try store.rewindIfIndexShrank(start: "2026-11-01T00:00:00Z")
+
+        XCTAssertEqual(shrink, IndexShrink(expected: 5, found: 3, resumeFrom: goldenStorageDate))
+        XCTAssertEqual(store.checkpoint, goldenStorageDate)
+        XCTAssertEqual(
+            try text(dir.appendingPathComponent("state.json")),
+            "{\"checkpoint\":\"\(goldenStorageDate)\",\"indexEntries\":3,\"recoverUntil\":\"\(checkpointValue)\"}\n"
+        )
+    }
+
+    func testAnEmptiedIndexRewindsToTheStart() throws {
+        let dir = try dataDir()
+        try plant(dir, state: "{\"checkpoint\":\"\(checkpointValue)\",\"indexEntries\":2}")
+        let store = try open(dir)
+
+        let shrink = try store.rewindIfIndexShrank(start: "2026-11-01T00:00:00Z")
+
+        XCTAssertEqual(shrink, IndexShrink(expected: 2, found: 0, resumeFrom: "2026-11-01T00:00:00Z"))
+        XCTAssertEqual(
+            try text(dir.appendingPathComponent("state.json")),
+            "{\"checkpoint\":\"2026-11-01T00:00:00Z\",\"indexEntries\":0,\"recoverUntil\":\"\(checkpointValue)\"}\n"
+        )
+    }
+
+    func testDuplicatesAndATornTailNeverRewind() throws {
+        let golden = try FormatsFixture.load()
+        let dir = try dataDir()
+        let state = "{\"checkpoint\":\"\(checkpointValue)\",\"indexEntries\":3}\n"
+        try plant(dir, state: state, index: golden.indexLines + [golden.indexLines[0], "{\"ksefNumber\":"])
+        let store = try open(dir)
+
+        XCTAssertNil(try store.rewindIfIndexShrank(start: "2026-11-01T00:00:00Z"))
+        XCTAssertEqual(try text(dir.appendingPathComponent("state.json")), state)
+    }
+
+    func testAStateWithoutIndexEntriesIsNeverChecked() throws {
+        let golden = try FormatsFixture.load()
+        let dir = try dataDir()
+        try plant(dir, state: golden.stateJson, index: [golden.indexLines[0]])
+        let store = try open(dir)
+
+        XCTAssertNil(try store.rewindIfIndexShrank(start: "2026-11-01T00:00:00Z"))
         XCTAssertEqual(try text(dir.appendingPathComponent("state.json")), golden.stateJson)
+    }
+
+    func testRecoverUntilStaysUntilTheCheckpointPassesIt() throws {
+        let golden = try FormatsFixture.load()
+        let dir = try dataDir()
+        try plant(
+            dir, state: "{\"checkpoint\":\"\(goldenStorageDate)\",\"indexEntries\":3,\"recoverUntil\":\"\(checkpointValue)\"}\n",
+            index: golden.indexLines
+        )
+        let store = try open(dir)
+        XCTAssertEqual(store.recoverUntil, checkpointValue)
+
+        try store.writeCheckpoint("2026-11-25T00:00:00Z")
+        XCTAssertEqual(
+            try text(dir.appendingPathComponent("state.json")),
+            "{\"checkpoint\":\"2026-11-25T00:00:00Z\",\"indexEntries\":3,\"recoverUntil\":\"\(checkpointValue)\"}\n"
+        )
+
+        try store.writeCheckpoint(checkpointValue)
+        XCTAssertEqual(try text(dir.appendingPathComponent("state.json")), "{\"checkpoint\":\"\(checkpointValue)\",\"indexEntries\":3}\n")
+        XCTAssertNil(store.recoverUntil)
+    }
+
+    func testASecondShrinkKeepsTheLaterRecoverUntil() throws {
+        let golden = try FormatsFixture.load()
+        let dir = try dataDir()
+        try plant(
+            dir, state: "{\"checkpoint\":\"2026-11-21T00:00:00Z\",\"indexEntries\":5,\"recoverUntil\":\"\(checkpointValue)\"}\n",
+            index: golden.indexLines
+        )
+        let store = try open(dir)
+
+        _ = try store.rewindIfIndexShrank(start: "2026-11-01T00:00:00Z")
+
+        XCTAssertEqual(store.checkpoint, goldenStorageDate)
+        XCTAssertEqual(store.recoverUntil, checkpointValue)
+        XCTAssertEqual(
+            try text(dir.appendingPathComponent("state.json")),
+            "{\"checkpoint\":\"\(goldenStorageDate)\",\"indexEntries\":3,\"recoverUntil\":\"\(checkpointValue)\"}\n"
+        )
     }
 
     func testReadsATypeScriptDataFolder() throws {

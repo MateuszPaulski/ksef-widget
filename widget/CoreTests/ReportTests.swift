@@ -160,6 +160,23 @@ final class ReportTests: XCTestCase {
         XCTAssertTrue(message.hasSuffix("…"))
     }
 
+    func testRecoveryNotificationParts() {
+        let shrink = IndexShrink(expected: 3, found: 1, resumeFrom: "x")
+        let partial = formatRecoveryNotification(
+            shrink: shrink, recovered: 2, newInvoices: 0, status: .partial, reason: "Limit 60 pobrań na godzinę."
+        )
+        XCTAssertEqual(partial.title, "KSeF: uzupełnianie pliku index.jsonl")
+        XCTAssertEqual(
+            partial.message,
+            "W pliku index.jsonl brakowało faktur: 2 z 3. Ponownie pobrane: 2. Limit 60 pobrań na godzinę. Reszta przy następnym uruchomieniu. Szczegóły w raporcie."
+        )
+        let clipped = formatRecoveryNotification(
+            shrink: shrink, recovered: 2, newInvoices: 0, status: .partial, reason: String(repeating: "x", count: 300)
+        )
+        XCTAssertEqual(clipped.message.count, 240)
+        XCTAssertTrue(clipped.message.hasSuffix("…"))
+    }
+
     func testMatchesTheTypeScriptGoldenFormats() throws {
         let golden = try FormatsFixture.load()
         for amount in golden.amounts {
