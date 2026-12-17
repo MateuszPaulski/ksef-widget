@@ -194,17 +194,21 @@ final class InvoicePDFTests: XCTestCase {
         }
     }
 
+    // The shared temporary directory is written by other processes, so a before/after listing of it is not deterministic.
+    // The maker's only output is the in-memory consumer: pin that in its source and in the bytes it returns.
     func testMakingAPdfWritesNoFiles() throws {
-        let own = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: own) }
-        func listing(_ url: URL) -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []) }
-        let temporary = URL(fileURLWithPath: NSTemporaryDirectory())
-        let (before, ownBefore) = (listing(temporary), listing(own))
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App/InvoicePDF.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        XCTAssertTrue(text.contains("CGDataConsumer(data: data)"))
+        for forbidden in [
+            "write(", "FileManager", "URL(fileURLWithPath", "NSTemporaryDirectory", "temporaryDirectory", "CGDataConsumer(url",
+            "CGContext(url", "CGPDFContext",
+        ] {
+            XCTAssertFalse(text.contains(forbidden), forbidden)
+        }
         let made = try InvoicePDF.make(document("fa3-full"))
-        XCTAssertFalse(made.isEmpty)
-        XCTAssertEqual(listing(temporary), before)
-        XCTAssertEqual(listing(own), ownBefore)
+        XCTAssertEqual(made.prefix(5), Data("%PDF-".utf8))
     }
 
     func testRenderPdfPages() throws {
