@@ -14,6 +14,8 @@ struct InvoiceActions {
     let openLink: (URL) -> Void
     let showInFinder: (URL) -> Void
     let openFolder: (URL) -> Void
+    var savePdf: (InvoiceDocument) -> Void = { _ in }
+    var printPdf: (InvoiceDocument) -> Void = { _ in }
 }
 
 private func actionButton(_ title: String, _ action: @escaping () -> Void) -> some View {
@@ -44,8 +46,14 @@ struct InvoiceView: View {
     private func toolbar(_ document: InvoiceDocument) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if let url = document.viewUrl { actionButton("Otwórz w KSeF") { actions.openLink(url) } }
-                actionButton("Pokaż w Finderze") { actions.showInFinder(document.fileURL) }
+                HStack(spacing: 8) {
+                    if let url = document.viewUrl { actionButton("Otwórz w KSeF") { actions.openLink(url) } }
+                    actionButton("Pokaż w Finderze") { actions.showInFinder(document.fileURL) }
+                    actionButton("Zapisz PDF…") { actions.savePdf(document) }.keyboardShortcut("s")
+                    actionButton("Drukuj…") { actions.printPdf(document) }.keyboardShortcut("p")
+                }
+                .disabled(state.preparingPdf)
+                if state.preparingPdf { Text(verbatim: "Przygotowywanie PDF…").foregroundStyle(.secondary) }
             }
             Text(verbatim: invoiceNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

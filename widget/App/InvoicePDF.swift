@@ -19,6 +19,14 @@ enum InvoicePDF {
         var errorDescription: String? { "Nie można przygotować PDF: część faktury nie mieści się na stronie." }
     }
 
+    /// The maker's own text is the whole message; any other error comes from writing the file.
+    static func alertText(for error: any Error) -> (title: String, detail: String?) {
+        if let failure = error as? Failure { return (failure.localizedDescription, nil) }
+        return ("Nie można zapisać PDF", error.localizedDescription)
+    }
+
+    static func printJobTitle(ksefNumber: String) -> String { "Faktura \(ksefNumber)" }
+
     struct Layout {
         let document: InvoiceDocument
         let blocks: [InvoiceBlock]

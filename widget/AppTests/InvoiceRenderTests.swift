@@ -135,17 +135,33 @@ final class InvoiceRenderTests: XCTestCase {
         try render(.failure(failure(read.kind, read.text)), name: "invoice-doctype", height: 500)
     }
 
+    func testRenderToolbarWithDocument() throws {
+        let document = try document("fa3-full")
+        try render(state: InvoiceViewState(phase: .document(document)), name: "invoice-toolbar", height: 500)
+    }
+
+    func testRenderToolbarWhilePreparingThePdf() throws {
+        let document = try document("fa3-full")
+        try render(state: InvoiceViewState(phase: .document(document), preparingPdf: true), name: "invoice-toolbar-preparing", height: 500)
+    }
+
     // MARK: helper
 
     /// Hosts the whole window content at a fixed height: a lazy stack outside a live scroll view cannot report its own.
     private func render(
         _ phase: InvoiceViewState.Phase, name: String, appearance: NSAppearance.Name = .aqua, height: CGFloat
     ) throws {
+        try render(state: InvoiceViewState(phase: phase), name: name, appearance: appearance, height: height)
+    }
+
+    private func render(
+        state: InvoiceViewState, name: String, appearance: NSAppearance.Name = .aqua, height: CGFloat
+    ) throws {
         let size = NSSize(width: width, height: height)
         guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
             throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PNGs")
         }
-        let content = InvoiceView(state: InvoiceViewState(phase: phase), actions: noActions)
+        let content = InvoiceView(state: state, actions: noActions)
             .frame(width: size.width, height: size.height)
             .background(Color(nsColor: .windowBackgroundColor))
         let view = NSHostingView(rootView: content)

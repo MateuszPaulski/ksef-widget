@@ -36,10 +36,10 @@ final class InvoicePDFTests: XCTestCase {
         return text
     }
 
-    private func document(xml text: String) throws -> InvoiceDocument {
+    private func document(xml text: String, viewUrl: URL? = nil) throws -> InvoiceDocument {
         let facts = InvoiceFacts(
             ksefNumber: number, issueDate: "2026-12-10", invoiceNumber: "FV/2026/12/0101",
-            permanentStorageDate: "2026-12-10T09:15:00.1234567+00:00", viewUrl: nil,
+            permanentStorageDate: "2026-12-10T09:15:00.1234567+00:00", viewUrl: viewUrl,
             fileURL: URL(fileURLWithPath: "/tmp/ksef-render/invoices/2026/12/\(number).xml")
         )
         return try invoiceDocument(xml: Data(text.utf8), facts: facts).get()
@@ -58,14 +58,16 @@ final class InvoicePDFTests: XCTestCase {
         ])
     }
 
-    private func fiveHundredLines() throws -> InvoiceDocument {
+    private func lines(_ count: Int) throws -> InvoiceDocument {
         let text = try fixture("fa3-minimal")
         let start = try XCTUnwrap(text.range(of: "<FaWiersz>"))
         let end = try XCTUnwrap(text.range(of: "</FaWiersz>"))
         let row = String(text[start.lowerBound..<end.upperBound])
-        let rows = (1...500).map { row.replacingOccurrences(of: "<NrWierszaFa>1</NrWierszaFa>", with: "<NrWierszaFa>\($0)</NrWierszaFa>") }
+        let rows = (1...count).map { row.replacingOccurrences(of: "<NrWierszaFa>1</NrWierszaFa>", with: "<NrWierszaFa>\($0)</NrWierszaFa>") }
         return try document(xml: text.replacingOccurrences(of: row, with: rows.joined()))
     }
+
+    private func fiveHundredLines() throws -> InvoiceDocument { try lines(500) }
 
     private func pdf(_ data: Data) throws -> PDFDocument { try XCTUnwrap(PDFDocument(data: data)) }
 
@@ -217,6 +219,42 @@ final class InvoicePDFTests: XCTestCase {
                 let png = try XCTUnwrap(bitmap(try XCTUnwrap(made.page(at: index)), scale: 2).representation(using: .png, properties: [:]))
                 try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("pdf-\(name)-page-\(index + 1).png"))
             }
+        }
+    }
+
+    // MARK: save and print
+
+    func testTheAlertTextsArePinned() {
+        let write = InvoicePDF.alertText(for: CocoaError(.fileWriteNoPermission))
+        XCTAssertEqual(write.title, "Nie można zapisać PDF")
+        XCTAssertEqual(write.detail, CocoaError(.fileWriteNoPermission).localizedDescription)
+        let tooTall = InvoicePDF.alertText(for: InvoicePDF.Failure.doesNotFit)
+        XCTAssertEqual(tooTall.title, "Nie można przygotować PDF: część faktury nie mieści się na stronie.")
+        XCTAssertNil(tooTall.detail)
+        XCTAssertEqual(InvoicePDF.printJobTitle(ksefNumber: number), "Faktura " + number)
+    }
+
+    // The sample documents above have no view URL, so their pages show no verification row; with one, the row is plain text.
+    func testTheVerificationLinkIsPlainTextInThePdf() throws {
+        let url = try XCTUnwrap(URL(string: "https://qr-test.ksef.mf.gov.pl/invoice/1234567890/10-12-2026/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"))
+        let without = try pdf(InvoicePDF.make(document("fa3-full")))
+        XCTAssertFalse(strings(without).joined().contains("Link weryfikacyjny"))
+        let made = try pdf(InvoicePDF.make(document(xml: fixture("fa3-full"), viewUrl: url)))
+        let text = strings(made).joined()
+        XCTAssertTrue(text.contains("Link weryfikacyjny"), text)
+        XCTAssertTrue(text.contains("qr-test.ksef.mf.gov.pl"), text)
+        for index in 0..<made.pageCount { XCTAssertTrue(made.page(at: index)?.annotations.isEmpty == true) }
+    }
+
+    // How long the main thread is held: printed for the report, bounded generously.
+    func testMakeDurationOnLongInvoices() throws {
+        for count in [500, 10_000] {
+            let document = try lines(count)
+            let start = ContinuousClock.now
+            let made = try pdf(InvoicePDF.make(document))
+            let seconds = start.duration(to: .now)
+            print("InvoicePDF.make \(count) lines: \(seconds), \(made.pageCount) pages")
+            XCTAssertLessThan(seconds, .seconds(120))
         }
     }
 
