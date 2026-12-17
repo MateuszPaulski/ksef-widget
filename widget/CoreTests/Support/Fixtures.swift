@@ -13,6 +13,18 @@ enum Fixtures {
     }
 }
 
+/// First Strong Isolate around `s`, as the display model wraps composed values.
+func iso(_ s: String) -> String { "\u{2068}" + s + "\u{2069}" }
+
+func invoiceFixture(_ name: String) throws -> Data {
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("InvoiceFixtures")
+        .appendingPathComponent("\(name).xml")
+    return try Data(contentsOf: url)
+}
+
 struct XadesVector: Decodable {
     let certificatePem: String
     let keyPem: String
