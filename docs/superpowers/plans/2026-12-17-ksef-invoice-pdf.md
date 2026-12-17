@@ -77,7 +77,7 @@
 - Every issuer value is already display-safe in the model; views use `Text(verbatim:)` only. No `Link` in any page view. `SourceCheckTests` (C1) must stay green.
 - Regenerate after adding files: `xcodegen generate --spec widget/project.yml --project widget`.
 - `CORE_TESTS`, `WIDGET_TESTS`, `APP_TESTS`, `E2E_BUILD` and `GREEN` are as in the PR 0 plan. App renders use `TEST_RUNNER_SETTINGS_RENDER_DIR`.
-- **Counts at the start.** Run `GREEN` once before Task 1 and write down the counts (after C1, per its plan: C1 start + 63 / + 1 / + 12). All deltas below are from those counts.
+- **Counts at the start.** Run `GREEN` once before Task 1 and write down the counts (C1 ended at `KsefCoreTests` 582 executed with 1 skipped, `KsefWidgetTests` 80, `KsefAppTests` 45). All deltas below are from those counts.
 
 **Copy:** Polish, exactly as pinned below and in spec 7.11, character for character. English for code, comments, logs and docs.
 

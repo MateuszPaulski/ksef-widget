@@ -217,7 +217,7 @@ public func openInvoice(_ ref: InvoiceRef, settings: Settings) -> InvoiceOpenRes
    - Any other errno → `Nie można otworzyć pliku faktury.`
    - At most 5 MiB + 1 byte (5 242 881) is read from that descriptor. A size above 5 MiB (5 242 880 bytes), by `st_size` or by the bytes read, → `Plik faktury jest za duży do podglądu (<x,y> MB, limit 5 MB).`
      - `<x,y>` is max(`st_size`, bytes read) / 1 048 576, with one decimal and a comma; a 10 485 760-byte file shows `10,0`.
-6. **Hash.** `verifyInvoiceHash(bytes, ksefNumber:, expected: entry.invoiceHash)`. If it throws → `Plik faktury różni się od wersji z KSeF (inny skrót SHA-256) — podgląd wyłączony.` Nothing is parsed.
+6. **Hash.** `verifyInvoiceHash(bytes, ksefNumber:, expected: entry.invoiceHash)`. If it throws → `Plik faktury ma inny skrót SHA-256 niż zapisany przy pobraniu — podgląd wyłączony.` Nothing is parsed.
 7. **Read** the XML (7.3), then **build** the model (7.4–7.6). This step is one public function, also used by the app's render tests:
    ```swift
    public struct InvoiceReadFailure: Error, Equatable { public let kind: InvoiceFailureKind; public let text: String }
@@ -400,7 +400,7 @@ Values are display-safe strings, and labels are app constants.
    - **`Dane z KSeF`** (style `.ksef`; the only section built from KSeF metadata, not the XML):
      - `Numer KSeF`;
      - `Przyjęta w KSeF` (`warsawDateTime(permanentStorageDate)`);
-     - `Zgodność` = `plik zgodny z KSeF (SHA-256)`;
+     - `Zgodność` = `plik zgodny ze skrótem zapisanym przy pobraniu (SHA-256)`;
      - `Link weryfikacyjny` = `viewUrl.absoluteString`, plain text, when set.
    - **`Daty`:**
      - `Data wystawienia` (`P_1`) and `Miejsce wystawienia` (`P_1M`);
@@ -662,7 +662,7 @@ public struct InvoiceDocument: Equatable, Sendable {
 
 **Rule.**
 1. **Field.** `writeCheckpoint` writes `{"checkpoint":"<v>","indexEntries":<n>}` plus `\n`, where `<n>` is `entries.count`: the distinct entries after dedupe and torn-line truncation. Duplicates, or a torn tail, therefore never look like a shrink.
-2. **Check** (`Store.rewindIfIndexShrank(start:)`). It is called by `run()` right after `Store.open` and only when not a dry run. When `state.json` has `indexEntries` and `entries.count < indexEntries`:
+2. **Check** (`Store.rewindIfIndexShrank(start:)`). It is called by `run()` after `Store.open` and the read of the entries beyond the announce mark, and only when not a dry run. When `state.json` has `indexEntries` and `entries.count < indexEntries`:
    - `resumeFrom` = the earliest of the stored checkpoint and the newest surviving `permanentStorageDate` (by `KsefTime.millis`). With no survivors, it is `start` (`"<startDate>T00:00:00Z"`).
    - `recoverUntil` = the later of the stored checkpoint and any `recoverUntil` already stored.
    - Both are **persisted immediately**, as `{"checkpoint":resumeFrom,"indexEntries":found,"recoverUntil":…}`, so a run that fails afterwards loses nothing.

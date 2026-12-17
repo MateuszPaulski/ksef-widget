@@ -376,7 +376,7 @@ Spec 7.4–7.7 and appendix A. Size: large. Verified headlessly: every fixture's
     5. cut;
     6. caps, in section order.
   - The tests below use `facts(…)` = `InvoiceFacts(ksefNumber: "1234567890-20261210-ABCDEF012345-01", issueDate: <fixture P_1>, invoiceNumber: <fixture P_2>, permanentStorageDate: "2026-12-10T09:15:00.1234567+00:00", viewUrl: nil, fileURL: URL(fileURLWithPath: "/tmp/x.xml"))`.
-  - So every document's first section is `Dane z KSeF` = [(`Numer KSeF`, `1234567890-20261210-ABCDEF012345-01`), (`Przyjęta w KSeF`, `10.12.2026 10:15`), (`Zgodność`, `plik zgodny z KSeF (SHA-256)`)], called `ksef` below.
+  - So every document's first section is `Dane z KSeF` = [(`Numer KSeF`, `1234567890-20261210-ABCDEF012345-01`), (`Przyjęta w KSeF`, `10.12.2026 10:15`), (`Zgodność`, `plik zgodny ze skrótem zapisanym przy pobraniu (SHA-256)`)], called `ksef` below.
   - `F(l, v)` means `InvoiceField(label: l, value: v, monospaced: false)`; `M(l, v)` is the monospaced form.
   - Line tuples are `(number, name, details, quantity, unit, unitPrice, discount, rate, value)`.
 
@@ -616,7 +616,7 @@ Spec 7.1. Size: medium. Verified headlessly: fully, in temp folders.
   7. `testRefusesAFileOverFiveMebibytes`:
      - a 10 485 760-byte file (`Data(count:)`) at the derived path → `.tooLarge`, text `Plik faktury jest za duży do podglądu (10,0 MB, limit 5 MB).`;
      - exactly 5 242 880 bytes → not `.tooLarge` (it fails `.hash`, because the hash is of other bytes).
-  8. `testAChangedByteFailsTheHashAndIsNeverParsed`: the index hash is of `fa3-vat`; the file holds `<!DOCTYPE x>` + the same bytes → `.hash`, text `Plik faktury różni się od wersji z KSeF (inny skrót SHA-256) — podgląd wyłączony.` It is not `.doctype`, which proves the hash runs first.
+  8. `testAChangedByteFailsTheHashAndIsNeverParsed`: the index hash is of `fa3-vat`; the file holds `<!DOCTYPE x>` + the same bytes → `.hash`, text `Plik faktury ma inny skrót SHA-256 niż zapisany przy pobraniu — podgląd wyłączony.` It is not `.doctype`, which proves the hash runs first.
   9. `testAnUnsupportedRootFailsWithBothFallbacks`: bytes `<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>` with a matching hash → `.unsupported`, text `Podgląd nie obsługuje tego rodzaju dokumentu (` + `iso("Invoice")` + `).`, with `viewUrl` and `fileURL` set.
   10. `testAFolderOfAnotherNipFails`: `writeDataFolderMarker(dir, settings: <nip 5555555550>)` (checksum-invalid; every repeated-digit NIP such as 9999999999 passes the checksum) → `.folder`, text equal to the message `checkDataFolder` throws.
   11. `testInvoiceRefForViewUrl`:
@@ -789,7 +789,7 @@ Spec 11, 12. Size: small.
 - Modify `README.md`, `AGENTS.md`. The spec and the two ADR records are already in the repo (committed with this plan).
 
 - [ ] **Step 1: Spec and ADRs.**
-  - Check that the spec, both ADR records and both `ADR.md` rows are present and still say `proposed`. The orchestrator flips the status when merging.
+  - Check that the spec, both ADR records and both `ADR.md` rows are present. (Both records became `accepted` in the pull request itself, with their review amendments.)
   - If another branch already took 0020 or 0021, copy its records and rows verbatim and renumber ours after them (global rule).
 - [ ] **Step 2: README.** Every behaviour statement cites its function and test.
   - **New section "Podgląd faktury":**
