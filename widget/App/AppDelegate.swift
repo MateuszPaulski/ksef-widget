@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openWidgetLink(_ url: URL) {
         guard KsefLink.isAllowed(url) else { return openLink(url) }
         guard let settings = model.settingsState.settings else {
-            logger.notice("widget link not in the index")
+            logger.notice("widget link before settings are ready")
             return openLink(url)
         }
         Task {
