@@ -109,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func prepareConfiguredLaunch(_ state: SettingsState) async {
         model.notificationsAllowed = await Notifier.isAuthorized()
         let dataDir = state.settings?.dataDir
+        let generation = model.passwords.generation
         let password = await Task.detached { () -> Result<String, Error> in
             if let dataDir {
                 let url = URL(fileURLWithPath: dataDir)
@@ -118,20 +119,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return Result { try KeychainSecretStore().readKeyPassword() }
         }.value
         switch password {
-        case .success(let password): model.cache(password: password)
+        case .success(let password): model.passwords.store(password, readAt: generation)
         case .failure(let error): logger.notice("password not read at launch: \(errorMessage(error), privacy: .public)")
         }
         tick("launch")
     }
 
     private func tick(_ trigger: String) {
-        switch model.settingsState {
-        case .missing: return
-        case .ready(let settings) where !settings.verified: return
-        default: break
-        }
         let lastRunAt = RunSchedule.lastRunAt(snapshot: model.paths.snapshot, lastRunEnd: model.lastRunEnd)
-        guard RunSchedule.isDue(lastRunAt: lastRunAt, now: Date()) else { return }
+        guard shouldFetch(state: model.settingsState, lastRunAt: lastRunAt, now: Date()) else { return }
         logger.notice("tick trigger=\(trigger, privacy: .public) due=true")
         fetch(trigger)
     }
@@ -155,26 +151,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func menuContent() -> MenuContent {
-        let state = model.settingsState
         let snapshot = readSnapshotStatus(model.paths.snapshot)
-        let menuState: MenuState
-        var canFetch = false
-        switch state {
-        case .missing:
-            menuState = .notConfigured
-        case .broken:
-            menuState = .idle(snapshot)
-        case .ready(let settings):
-            menuState = settings.verified ? .idle(snapshot) : .notVerified
-            canFetch = settings.verified && !model.gate.isRunning
-        }
-        let displayed: MenuState = model.gate.isRunning ? .running : menuState
-        let configured = state.isConfigured
+        let status = menuStatus(state: model.settingsState, gateRunning: model.gate.isRunning, snapshot: snapshot)
         return MenuContent(
-            statusLine: menuStatusLine(displayed),
-            showsNotificationWarning: configured && model.notificationsAllowed == false,
-            configured: configured,
-            canFetch: canFetch,
+            statusLine: status.line,
+            showsNotificationWarning: status.configured && model.notificationsAllowed == false,
+            configured: status.configured,
+            canFetch: status.canFetch,
             showsWarningIcon: snapshot?.status == .failed
         )
     }

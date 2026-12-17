@@ -157,8 +157,12 @@ final class SettingsWindowController {
             var message = SettingsMessage.busy
             _ = await app.gate.runIfIdle {
                 message = await performSave(draft, model: model)
-                if includesCredentials { app.forgetPassword() }
+                if includesCredentials {
+                    app.forgetPassword()
+                    if !message.isError { app.cache(password: draft.password) }
+                }
             }
+            if !message.isError { await refreshNotificationAuthorization(model) }
             model.form.message = message
             model.busy = false
             didChange()
@@ -173,22 +177,26 @@ final class SettingsWindowController {
             let saved = try await Task.detached {
                 try saveSettings(draft, previous: previous, paths: paths, secrets: KeychainSecretStore(), today: Date())
             }.value
-            do {
-                try await Notifier.requestAuthorizationIfNeeded()
-            } catch {
-                logger.notice("notification authorization failed: \(errorMessage(error), privacy: .public)")
-            }
-            app.notificationsAllowed = await Notifier.isAuthorized()
             resetFiles()
             model.form.certificateName = nil
             model.form.keyName = nil
             model.form.password = ""
             model.form.hasStoredCredentials = true
-            model.form.notificationsAllowed = app.notificationsAllowed
             return SettingsMessage(text: saved.verified ? "Zapisano." : "Zapisano. Teraz naciśnij „Sprawdź połączenie”.", isError: false)
         } catch {
             return .failure(error)
         }
+    }
+
+    // After the gate is released: the system prompt must not hold a run.
+    private func refreshNotificationAuthorization(_ model: SettingsModel) async {
+        do {
+            try await Notifier.requestAuthorizationIfNeeded()
+        } catch {
+            logger.notice("notification authorization failed: \(errorMessage(error), privacy: .public)")
+        }
+        app.notificationsAllowed = await Notifier.isAuthorized()
+        model.form.notificationsAllowed = app.notificationsAllowed
     }
 
     private func check() {
@@ -213,7 +221,7 @@ final class SettingsWindowController {
             guard var settings = try SettingsFile.load(app.paths.settings) else {
                 return (SettingsMessage(text: "Błąd: \(menuStatusLine(.notConfigured))", isError: true), false)
             }
-            let outcome = connectionCheckResult(try await app.perform(settings, dryRun: true))
+            let outcome = connectionCheckResult(try await app.perform(settings, dryRun: true, trigger: "manual"))
             if !outcome.isError {
                 try adoptDataFolder(settings)
                 settings.verified = true

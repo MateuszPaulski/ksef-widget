@@ -5,19 +5,6 @@ import WidgetKit
 
 let logger = Logger(subsystem: "local.ksef-daily-fetch.app", category: "app")
 
-enum SettingsState {
-    case missing, broken
-    case ready(Settings)
-
-    var settings: Settings? {
-        if case .ready(let settings) = self { settings } else { nil }
-    }
-
-    var isConfigured: Bool {
-        if case .missing = self { false } else { true }
-    }
-}
-
 private struct SetupError: LocalizedError {
     let errorDescription: String?
 }
@@ -29,38 +16,30 @@ final class AppModel {
     let gate = RunGate()
     var notificationsAllowed: Bool?
     private(set) var lastRunEnd: Date?
-    private var keyPassword: String?
+    let passwords = PasswordCache()
     private let transport = URLSessionTransport()
 
-    var settingsState: SettingsState {
-        do {
-            return try SettingsFile.load(paths.settings).map(SettingsState.ready) ?? .missing
-        } catch {
-            return .broken
-        }
-    }
-
-    func cache(password: String) {
-        keyPassword = password
-    }
+    var settingsState: SettingsState { loadSettingsState(paths.settings) }
 
     /// After a credential change the Keychain, not memory, is the source of truth.
     func forgetPassword() {
-        keyPassword = nil
+        passwords.forget()
     }
 
-    func password() async throws -> String {
-        if let keyPassword { return keyPassword }
-        // SecItemCopyMatching blocks, and may wait for the owner at a Keychain prompt.
-        let read = try await Task.detached { try KeychainSecretStore().readKeyPassword() }.value
-        keyPassword = read
-        return read
+    func cache(password: String) {
+        passwords.store(password, readAt: passwords.generation)
+    }
+
+    // SecItemCopyMatching blocks, and may wait for the owner at a Keychain prompt.
+    private static let readKeychain: @Sendable () async throws -> String = {
+        try await Task.detached { try KeychainSecretStore().readKeyPassword() }.value
     }
 
     /// Must run inside the gate. A dry run lists the first window and writes nothing.
-    func perform(_ settings: Settings, dryRun: Bool) async throws -> RunSummary {
+    func perform(_ settings: Settings, dryRun: Bool, trigger: String) async throws -> RunSummary {
+        let keyPassword = try await keyPasswordForRun(trigger: trigger, cache: passwords, read: Self.readKeychain)
         let options = RunOptions(
-            settings: settings, certificateURL: paths.certificate, keyURL: paths.key, keyPassword: try await password(),
+            settings: settings, certificateURL: paths.certificate, keyURL: paths.key, keyPassword: keyPassword,
             transport: transport, sleep: { try? await Task.sleep(for: .milliseconds($0)) }, now: { Date() },
             notify: { try await Notifier.post($0, $1) }, log: { logger.notice("\($0, privacy: .public)") },
             snapshotURL: paths.snapshot, dryRun: dryRun, announceMarkURL: paths.announceMark,
@@ -80,7 +59,7 @@ final class AppModel {
             guard let settings = try SettingsFile.load(paths.settings) else {
                 throw SetupError(errorDescription: menuStatusLine(.notConfigured))
             }
-            let summary = try await perform(settings, dryRun: false)
+            let summary = try await perform(settings, dryRun: false, trigger: trigger)
             status = summary.status.rawValue
             saved = summary.saved.count
         } catch {
