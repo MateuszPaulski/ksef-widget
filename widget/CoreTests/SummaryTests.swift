@@ -139,7 +139,7 @@ final class SummaryTests: XCTestCase {
         let year = try XCTUnwrap(load(dir).years.first)
 
         XCTAssertEqual(year.suppliers.map(\.name), ["Beta Sp. z o.o.", "Alfa", "Kontrahent nieznany", "NIP 3333333333", "Delta"])
-        XCTAssertEqual(year.suppliers.map(\.identifier), ["NIP 2222222222", "NIP 1111111111", nil, "NIP 3333333333", "NIP 4444444444"])
+        XCTAssertEqual(year.suppliers.map(\.identifier), ["NIP 2222222222", "NIP 1111111111", nil, nil, "NIP 4444444444"])
         XCTAssertEqual(year.suppliers.map(\.amount), ["500,00 PLN", "300,00 PLN", "50,00 PLN", "40,00 PLN", "0,00 PLN + 1000,00 EUR"])
         XCTAssertEqual(year.suppliers.map(\.count), ["2 faktury", "1 faktura", "1 faktura", "1 faktura", "1 faktura"])
         XCTAssertEqual(year.clients.map(\.name), ["Kunde GmbH", "Inny", "Nabywcy bez identyfikatora"])
@@ -277,6 +277,7 @@ final class SummaryTests: XCTestCase {
 
         XCTAssertEqual(year.suppliers.map(\.name), ["NIP 1111111111", "NIP 2222222222"])
         XCTAssertEqual(year.clients.map(\.name), ["VAT UE DE123"])
+        XCTAssertEqual(year.suppliers.map(\.identifier) + year.clients.map(\.identifier), [nil, nil, nil], "the identifier is shown once")
     }
 
     func testAnInvisibleNameDoesNotReplaceAnEarlierVisibleOne() throws {

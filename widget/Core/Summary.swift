@@ -207,8 +207,8 @@ private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: 
     }
     let rows = accumulators.filter { !$0.value.totals.isZero }.map { key, party in
         (pln: party.totals.pln, row: PartyRow(
-            id: key, name: party.label ?? party.fallback, identifier: party.identifier, amount: formatTotals(party.totals),
-            count: "\(party.count) \(invoicesLabel(party.count))",
+            id: key, name: party.label ?? party.fallback, identifier: party.label == nil ? nil : party.identifier,
+            amount: formatTotals(party.totals), count: "\(party.count) \(invoicesLabel(party.count))",
             invoices: party.invoices.sorted { $0.order > $1.order }.map(\.row)
         ))
     }
