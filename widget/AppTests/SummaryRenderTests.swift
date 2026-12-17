@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import KsefCore
 import SwiftUI
 import XCTest
@@ -15,6 +16,7 @@ private struct Line {
     var currency = "PLN"
     var type = "Vat"
     var number: String
+    var malformedHash = false
     var party: (type: String, id: String, name: String)
 }
 
@@ -22,6 +24,7 @@ private struct Line {
 @MainActor
 final class SummaryRenderTests: XCTestCase {
     private var counter = 0
+    private var hashCounter = 0
 
     private func cleanUp(_ url: URL) { addTeardownBlock { try? FileManager.default.removeItem(at: url) } }
 
@@ -33,12 +36,18 @@ final class SummaryRenderTests: XCTestCase {
 
     private func round2(_ value: Double) -> Double { (value * 100).rounded() / 100 }
 
+    /// Base64 of a SHA-256, the shape KSeF returns and the rows need to link; one per call.
+    private func nextHash(malformed: Bool) -> String {
+        hashCounter += 1
+        return malformed ? "hash\(hashCounter)" : Data(SHA256.hash(data: Data("invoice \(hashCounter)".utf8))).base64EncodedString()
+    }
+
     private func text(_ line: Line, number: String? = nil) -> String {
         let number = number ?? ksefNumber(line.subject, line.date)
         let object: [String: Any] = [
             "ksefNumber": number, "subjectType": line.subject, "issueDate": line.date, "invoiceType": line.type, "currency": line.currency,
             "netAmount": round2(line.net), "grossAmount": round2(line.net + line.vat), "vatAmount": round2(line.vat),
-            "permanentStorageDate": "\(line.date)T09:00:00.0000000+00:00", "invoiceNumber": line.number, "invoiceHash": "hash\(counter)",
+            "permanentStorageDate": "\(line.date)T09:00:00.0000000+00:00", "invoiceNumber": line.number, "invoiceHash": nextHash(malformed: line.malformedHash),
             "counterpartyType": line.party.type, "counterpartyId": line.party.id, "counterpartyName": line.party.name,
         ]
         let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
@@ -102,7 +111,7 @@ final class SummaryRenderTests: XCTestCase {
             ))
         }
         for month in [9, 10, 11, 12] {
-            let date = "2025-\(month)-10"
+            let date = "2025-\(String(format: "%02d", month))-10"
             ledger += text(Line(subject: "Subject2", date: date, net: 900, vat: 207, number: "FV/OP/\(month)/2025", party: alfa))
             ledger += text(Line(subject: "Subject1", date: date, net: 7000, vat: 1610, number: "FS/\(month)/2025", party: ("Nip", "5213456789", "Klient Jeden Sp. z o.o.")))
         }
@@ -126,7 +135,7 @@ final class SummaryRenderTests: XCTestCase {
                 number: "FV/**\(offset)** [x](https://e.example)\u{202E}", party: party
             ))
         }
-        ledger += text(Line(subject: "Subject2", date: "2026-03-15", net: 40, vat: 0, currency: "EUR", number: fakeAmountNumber, party: ("Nip", "7010000001", names[0])))
+        ledger += text(Line(subject: "Subject2", date: "2026-03-15", net: 40, vat: 0, currency: "EUR", number: fakeAmountNumber, malformedHash: true, party: ("Nip", "7010000001", names[0])))
         ledger += text(Line(subject: "Subject2", date: "2026-03-16", net: 25, vat: 0, currency: "USD", number: "US/1", party: ("Nip", "7010000002", names[1])))
         let duplicated = text(Line(subject: "Subject1", date: "2026-03-20", net: 5000, vat: 1150, number: "FS/1", party: ("None", "", "")), number: "5265877635-20260320-000001123456-AB")
         ledger += duplicated + duplicated
@@ -166,6 +175,9 @@ final class SummaryRenderTests: XCTestCase {
         XCTAssertEqual(first.suppliers.first?.invoices.filter(\.excluded).count, 1)
         XCTAssertEqual(first.captionNote, "* zawiera faktury pominięte w szacunku.")
         XCTAssertEqual(first.suppliers.last?.name, "Pozostali dostawcy")
+        let rows = content.years.flatMap { $0.suppliers + $0.clients }.flatMap(\.invoices)
+        XCTAssertFalse(rows.isEmpty)
+        XCTAssertEqual(rows.filter { $0.url == nil }.map(\.text), [])
         try render(content, name: "summary-realistic")
     }
 
@@ -179,6 +191,8 @@ final class SummaryRenderTests: XCTestCase {
         XCTAssertEqual(fakeAmountNumber.count, 60)
         let evil = try XCTUnwrap(content.years.first?.suppliers.first { $0.id == EVIL })
         XCTAssertTrue(evil.invoices.contains { $0.amount == "40,00 EUR" && $0.text.contains("12,00 PLN") })
+        let unlinked = content.years.flatMap { $0.suppliers + $0.clients }.flatMap(\.invoices).filter { $0.url == nil }
+        XCTAssertEqual(unlinked.map(\.amount), ["40,00 EUR"])  // the fake-amount row, expanded in the render
         try render(content, name: "summary-hostile", expanded: [EVIL])
     }
 
