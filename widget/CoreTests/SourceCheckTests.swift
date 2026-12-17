@@ -26,7 +26,10 @@ final class SourceCheckTests: XCTestCase {
         }
         for name in ["InvoiceXml.swift", "InvoiceDocument.swift", "InvoiceLocate.swift"] {
             let file = widgetDirectory.appendingPathComponent("Core/\(name)")
-            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            guard FileManager.default.fileExists(atPath: file.path) else {
+                XCTFail("\(name) is named in this check and must exist")
+                continue
+            }
             XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("URLSession"), name)
         }
     }

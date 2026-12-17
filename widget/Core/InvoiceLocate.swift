@@ -145,7 +145,7 @@ public func openInvoice(_ ref: InvoiceRef, settings: Settings, now: Date) -> Inv
         ))
     }
 
-    do { _ = try checkDataFolder(dataDir, settings: settings) } catch { return fail(.folder, errorMessage(error)) }
+    do { _ = try checkDataFolder(dataDir, settings: settings) } catch { return fail(.folder, displayText(errorMessage(error), limit: 300)) }
     guard ref.ksefNumber.wholeMatch(of: ksefNumberPattern) != nil else {
         return fail(.number, "Nieprawidłowy numer KSeF — nie można otworzyć faktury.")
     }

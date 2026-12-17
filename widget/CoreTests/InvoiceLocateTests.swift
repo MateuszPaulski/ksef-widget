@@ -253,6 +253,21 @@ final class InvoiceLocateTests: XCTestCase {
         XCTAssertEqual(result.text, expected)
     }
 
+    func testAFolderFailureTextIsDisplaySafe() throws {
+        try purchase(invoiceFixture("fa3-vat"))
+        let hostile = "\u{202E}" + String(repeating: "x", count: 1000)
+        let identity = try JSONSerialization.data(withJSONObject: ["nip": "5555555550", "environment": hostile, "formatVersion": 2])
+        try identity.write(to: dir.appendingPathComponent("identity.json"))
+
+        let result = try failure(open(purchaseRef()))
+
+        XCTAssertEqual(result.kind, .folder)
+        XCTAssertLessThanOrEqual(result.text.count, 300)
+        XCTAssertTrue(result.text.hasSuffix("…"))
+        XCTAssertFalse(result.text.contains("\u{202E}"))
+        XCTAssertTrue(result.text.hasPrefix("Folder faktur zawiera dane innego podatnika lub środowiska (NIP 5555555550, xxx"))
+    }
+
     func testInvoiceRefForViewUrl() throws {
         let invoiceHash = try purchase(invoiceFixture("fa3-vat"))
         let string = invoiceViewUrl(.test, sellerNip: sellerNip, issueDate: "2026-12-10", invoiceHash: invoiceHash)
