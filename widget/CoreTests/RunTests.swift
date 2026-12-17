@@ -643,6 +643,30 @@ final class RunTests: XCTestCase {
         XCTAssertFalse(report.contains("FV/"))
     }
 
+    func testUnannouncedNewInvoicesSurviveAShrinkDetectedInTheSameRun() async throws {
+        let markURL = root.appendingPathComponent("mark-shrink-unannounced.json")
+        let r = rig(invoices: (1...5).map(fakeInvoice), announceMarkURL: markURL)
+        let store = try Store.open(dataDir: r.dataDir, now: { START })
+        for n in 1...5 {
+            let invoice = fakeInvoice(n)
+            try store.saveInvoice(invoice.metadata, xml: invoice.xml)
+        }
+        try writeAnnounceMark(AnnounceMark(dataDir: r.dataDir.path, indexLines: 2), to: markURL)
+        // KSeF's high-water mark lies after the newest invoice's storage date.
+        let written = "{\"checkpoint\":\"2026-11-20T09:06:00.1234567+00:00\",\"indexEntries\":5}\n"
+        try Data(written.utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        let kept = try indexLines(r.dataDir).enumerated().filter { $0.offset != 1 }.map(\.element)
+        try Data((kept.joined(separator: "\n") + "\n").utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: uzupełnianie pliku index.jsonl"])
+        XCTAssertTrue(r.notifications.value[0].message.contains("Ponownie pobrane: 1. Nowe faktury: 2."), r.notifications.value[0].message)
+        XCTAssertTrue(Set(["FV/4", "FV/5"]).isSubset(of: Set(summary.saved.map(\.invoiceNumber))))
+        XCTAssertFalse(summary.saved.map(\.invoiceNumber).contains("FV/2"))
+        XCTAssertTrue(r.logs.value.contains { $0.contains("recovered=1") })
+    }
+
     func testAFailedRunAfterTheRewindRecoversNextTime() async throws {
         let failing = Locked(true)
         let r = rig(

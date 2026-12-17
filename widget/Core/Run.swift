@@ -57,8 +57,8 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var recoveredCount = 0
     var recoverUntilMillis: Int64?
     var shrink: IndexShrink?
-    func isRecovered(_ invoice: InvoiceMetadata) -> Bool {
-        guard let cutoff = recoverUntilMillis, let stored = KsefTime.millis(invoice.permanentStorageDate) else { return false }
+    func isRecovered(_ invoice: InvoiceMetadata, until cutoff: Int64?) -> Bool {
+        guard let cutoff, let stored = KsefTime.millis(invoice.permanentStorageDate) else { return false }
         return stored <= cutoff
     }
     var summary: RunSummary
@@ -84,6 +84,8 @@ public func run(_ options: RunOptions) async -> RunSummary {
         openedStore = store
         if store.tornLineDropped && !options.dryRun { reportNotes.append(tornLineNote("index.jsonl")) }
         if store.salesTornLineDropped && !options.dryRun { reportNotes.append(tornLineNote(salesIndexName)) }
+        // Before the rewind sets one: invoices an earlier run saved but did not announce are new unless that run left a recovery open.
+        let openedRecoverUntilMillis = store.recoverUntil.flatMap(KsefTime.millis)
         if !options.dryRun {
             shrink = try store.rewindIfIndexShrank(start: "\(settings.startDate)T00:00:00Z")
             if let shrink {
@@ -100,7 +102,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
             if let unannounced {
                 // A recovery run that died after saving leaves re-downloaded invoices beyond the mark: they are still not new.
                 let carried = unannounced.map { InvoiceMetadata($0) }
-                saved = carried.filter { !isRecovered($0) }
+                saved = carried.filter { !isRecovered($0, until: openedRecoverUntilMillis) }
                 recoveredCount = carried.count - saved.count
             } else {
                 // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
@@ -147,7 +149,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
             tokenValidUntil: accessToken.validUntil,
             now: now,
             sleep: options.sleep,
-            onSaved: { if isRecovered($0) { recoveredCount += 1 } else { saved.append($0) } },
+            onSaved: { if isRecovered($0, until: recoverUntilMillis) { recoveredCount += 1 } else { saved.append($0) } },
             stopRequested: options.stopRequested,
             // The sales downloads of the last hour are unknown: leave their ceiling free so that both sides stay within the limit.
             hourlyCap: store.salesIndexProblem == nil ? maxDownloadsPerHour : maxDownloadsPerHour - salesDownloadCeiling
