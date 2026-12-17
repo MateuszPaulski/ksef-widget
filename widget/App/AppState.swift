@@ -1,0 +1,47 @@
+import Foundation
+import KsefCore
+import Observation
+
+/// What the windows observe. The run's start time stays in the gate; the health facts read it there.
+@MainActor @Observable
+final class AppState {
+    private(set) var runInProgress = false
+    private(set) var runFinishedCount = 0
+    private(set) var salesProblem: String?
+    private(set) var summary: SummaryContent?
+    @ObservationIgnored private var loaded: SummaryStamp?
+    @ObservationIgnored private var loading: SummaryStamp?
+    @ObservationIgnored private var edits = 0
+
+    func runBegan() { runInProgress = true }
+
+    func runEnded(_ summary: RunSummary?) {
+        runInProgress = false
+        salesProblem = nextSalesProblem(previous: salesProblem, after: summary)
+        runFinishedCount += 1
+    }
+
+    func exclusionChanged() { edits += 1 }
+
+    func loadSummaryIfNeeded(settings: Settings, paths: AppPaths) {
+        let wanted = SummaryStamp(runsFinished: runFinishedCount, edits: edits, settings: settings)
+        guard summaryNeedsLoad(wanted: wanted, loaded: loaded, loading: loading, runInProgress: runInProgress) else { return }
+        loading = wanted
+        let exclusions = paths.estimateExclusions
+        let problem = salesProblem
+        Task { [weak self] in
+            let content = await Task.detached {
+                loadSummary(settings: settings, now: Date(), exclusionsURL: exclusions, salesProblem: problem)
+            }.value
+            self?.finishLoading(content, for: wanted)
+        }
+    }
+
+    // A newer request replaced `loading`: this result is for a key that is no longer current.
+    private func finishLoading(_ content: SummaryContent, for stamp: SummaryStamp) {
+        guard loading == stamp else { return }
+        summary = content
+        loaded = stamp
+        loading = nil
+    }
+}

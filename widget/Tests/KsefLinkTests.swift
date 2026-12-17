@@ -23,4 +23,11 @@ final class KsefLinkTests: XCTestCase {
             XCTAssertFalse(KsefLink.isAllowed(URL(string: string)!), string)
         }
     }
+
+    func testAllowedURLKeepsOnlyAllowListedLinks() {
+        XCTAssertEqual(KsefLink.allowedURL("https://qr.ksef.mf.gov.pl/invoice/x")?.absoluteString, "https://qr.ksef.mf.gov.pl/invoice/x")
+        for string in [nil, "", "not a url", "https://evil.example/x", "http://qr.ksef.mf.gov.pl/x", "javascript:alert(1)"] {
+            XCTAssertNil(KsefLink.allowedURL(string), string ?? "nil")
+        }
+    }
 }

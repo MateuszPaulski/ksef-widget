@@ -8,4 +8,8 @@ enum KsefLink {
         guard url.scheme == "https", url.user == nil, url.password == nil, let host = url.host else { return false }
         return hosts.contains(host)
     }
+
+    static func allowedURL(_ string: String?) -> URL? {
+        string.flatMap { URL(string: $0) }.flatMap { isAllowed($0) ? $0 : nil }
+    }
 }

@@ -1,0 +1,42 @@
+import Foundation
+
+/// What a loaded summary was built from. The window shows the cached content until this changes.
+public struct SummaryStamp: Equatable, Sendable {
+    public let runsFinished: Int
+    /// Bumped by every exclusion toggle, which changes the content without a run.
+    public let edits: Int
+    public let settings: Settings
+
+    public init(runsFinished: Int, edits: Int, settings: Settings) {
+        self.runsFinished = runsFinished
+        self.edits = edits
+        self.settings = settings
+    }
+}
+
+/// Never while a run is in progress: the ledger is being appended to. A toggle made during a run is stored at once and
+/// shown when the run ends.
+public func summaryNeedsLoad(wanted: SummaryStamp, loaded: SummaryStamp?, loading: SummaryStamp?, runInProgress: Bool) -> Bool {
+    !runInProgress && wanted != loaded && wanted != loading
+}
+
+public func summaryStatusText(runInProgress: Bool, hasContent: Bool) -> String? {
+    if runInProgress { return "Trwa pobieranie — podsumowanie odświeży się po jego zakończeniu." }
+    return hasContent ? nil : "Wczytywanie podsumowania…"
+}
+
+public func canOpenSummary(state: SettingsState) -> Bool { state.settings != nil }
+
+/// The checkbox on a summary row. Only purchase rows carry it; for any other row nothing is written. True when it wrote.
+@discardableResult
+public func setExclusion(of row: InvoiceRow, excluded: Bool, url: URL) throws -> Bool {
+    guard row.excludable else { return false }
+    try setEstimateExclusion(row.id, excluded: excluded, url: url)
+    return true
+}
+
+/// A run that stopped before the sales step says nothing about it, so the previous problem stands.
+public func nextSalesProblem(previous: String?, after summary: RunSummary?) -> String? {
+    guard let summary, summary.status == .complete else { return previous }
+    return summary.salesProblem
+}

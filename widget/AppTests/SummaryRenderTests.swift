@@ -1,0 +1,204 @@
+import AppKit
+import KsefCore
+import SwiftUI
+import XCTest
+
+private let NOW = Date(timeIntervalSince1970: 1_797_328_800)  // 2026-12-15T10:00:00Z
+private let ORANGE = "Nip 5260250995"
+private let EVIL = "Nip 7010000001"
+
+private struct Line {
+    var subject: String
+    var date: String
+    var net: Double
+    var vat: Double
+    var currency = "PLN"
+    var type = "Vat"
+    var number: String
+    var party: (type: String, id: String, name: String)
+}
+
+// The view is hosted in a never-shown window and its layer is cached, as in SettingsRenderTests.
+@MainActor
+final class SummaryRenderTests: XCTestCase {
+    private var counter = 0
+
+    private func cleanUp(_ url: URL) { addTeardownBlock { try? FileManager.default.removeItem(at: url) } }
+
+    private func ksefNumber(_ subject: String, _ date: String) -> String {
+        counter += 1
+        let nip = subject == "Subject1" ? "5265877635" : "5260250995"
+        return "\(nip)-\(date.replacingOccurrences(of: "-", with: ""))-\(String(format: "%06X", counter))123456-AB"
+    }
+
+    private func round2(_ value: Double) -> Double { (value * 100).rounded() / 100 }
+
+    private func text(_ line: Line, number: String? = nil) -> String {
+        let number = number ?? ksefNumber(line.subject, line.date)
+        let object: [String: Any] = [
+            "ksefNumber": number, "subjectType": line.subject, "issueDate": line.date, "invoiceType": line.type, "currency": line.currency,
+            "netAmount": round2(line.net), "grossAmount": round2(line.net + line.vat), "vatAmount": round2(line.vat),
+            "permanentStorageDate": "\(line.date)T09:00:00.0000000+00:00", "invoiceNumber": line.number, "invoiceHash": "hash\(counter)",
+            "counterpartyType": line.party.type, "counterpartyId": line.party.id, "counterpartyName": line.party.name,
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self) + "\n"
+    }
+
+    private func settings(_ dir: URL, period: VatPeriod, permille: Int?) -> KsefCore.Settings {
+        KsefCore.Settings(
+            nip: "5265877635", environment: .prod, startDate: "2025-01-01", dataDir: dir.path, verified: true,
+            vatPeriod: period, ryczaltRatePermille: permille
+        )
+    }
+
+    private func folder(ledger: String?, state: String?) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ksef-render-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        cleanUp(dir)
+        try Data("{\"nip\":\"5265877635\",\"environment\":\"prod\",\"formatVersion\":2}\n".utf8).write(to: dir.appendingPathComponent("identity.json"))
+        if let ledger { try Data(ledger.utf8).write(to: dir.appendingPathComponent("ledger.jsonl")) }
+        if let state { try Data(state.utf8).write(to: dir.appendingPathComponent("ledger-state.json")) }
+        return dir
+    }
+
+    private func exclusions(_ numbers: [String]) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ksef-render-\(UUID().uuidString).json")
+        cleanUp(url)
+        let list = numbers.map { "\"\($0)\"" }.joined(separator: ",")
+        try Data("{\"excluded\":[\(list)]}\n".utf8).write(to: url)
+        return url
+    }
+
+    private func supplier(_ id: String, _ name: String) -> (type: String, id: String, name: String) { ("Nip", id, name) }
+
+    // MARK: content
+
+    private func realistic() throws -> SummaryContent {
+        let orange = supplier("5260250995", "Orange Polska S.A.")
+        let hetzner = supplier("7740001454", "Hetzner Online GmbH")
+        let allegro = supplier("5252674818", "Allegro.pl sp. z o.o.")
+        var ledger = ""
+        var excluded = ""
+        for month in 1...12 {
+            let date = "2026-\(String(format: "%02d", month))-12"
+            let orangeNumber = ksefNumber("Subject2", date)
+            if month == 12 { excluded = orangeNumber }
+            ledger += text(Line(subject: "Subject2", date: date, net: 1000 + Double(month) * 10, vat: (1000 + Double(month) * 10) * 0.23, number: "FV/OP/\(month)/2026", party: orange), number: orangeNumber)
+            ledger += text(Line(subject: "Subject2", date: date, net: 49.9, vat: 0, currency: "EUR", number: "H\(month)0022", party: hetzner))
+            if month % 3 == 0 {
+                ledger += text(Line(subject: "Subject2", date: date, net: 300.5, vat: 69.12, number: "ALG/\(month)", party: allegro))
+            }
+            ledger += text(Line(subject: "Subject1", date: date, net: 9000, vat: 2070, number: "FS/\(month)/2026", party: ("Nip", "5213456789", "Klient Jeden Sp. z o.o.")))
+            if month % 3 == 1 {
+                ledger += text(Line(subject: "Subject1", date: date, net: 1500, vat: 345, number: "FS/\(month)/B", party: ("Nip", "1132654892", "Pracownia Zielona")))
+            }
+        }
+        ledger += text(Line(subject: "Subject2", date: "2026-07-20", net: -100, vat: -23, type: "Kor", number: "KOR/OP/7/2026", party: orange))
+        for month in [9, 10, 11, 12] {
+            let date = "2025-\(month)-10"
+            ledger += text(Line(subject: "Subject2", date: date, net: 900, vat: 207, number: "FV/OP/\(month)/2025", party: orange))
+            ledger += text(Line(subject: "Subject1", date: date, net: 7000, vat: 1610, number: "FS/\(month)/2025", party: ("Nip", "5213456789", "Klient Jeden Sp. z o.o.")))
+        }
+        let dir = try folder(ledger: ledger, state: "{\"completeAt\":\"2026-12-15T09:00:00.000Z\",\"since\":2025}\n")
+        return loadSummary(settings: settings(dir, period: .monthly, permille: 120), now: NOW, exclusionsURL: try exclusions([excluded]), salesProblem: nil)
+    }
+
+    private func hostile() throws -> SummaryContent {
+        let names = [
+            "**Evil** [x](https://e.example)", "\u{202E}LTR override", String(repeating: "Bardzo Długa Nazwa ", count: 11),
+            "Nazwa\nw dwóch\nliniach",
+        ]
+        var ledger = ""
+        for (offset, name) in names.enumerated() {
+            let party = ("Nip", "70100000\(String(format: "%02d", offset + 1))", name)
+            ledger += text(Line(
+                subject: "Subject2", date: "2026-03-0\(offset + 1)", net: offset == 0 ? 1_234_567.89 : 800, vat: offset == 0 ? 283_950.61 : 184,
+                number: "FV/**\(offset)** [x](https://e.example)\u{202E}", party: party
+            ))
+        }
+        ledger += text(Line(subject: "Subject2", date: "2026-03-15", net: 40, vat: 0, currency: "EUR", number: "EU/1", party: ("Nip", "7010000001", names[0])))
+        ledger += text(Line(subject: "Subject2", date: "2026-03-16", net: 25, vat: 0, currency: "USD", number: "US/1", party: ("Nip", "7010000002", names[1])))
+        let duplicated = text(Line(subject: "Subject1", date: "2026-03-20", net: 5000, vat: 1150, number: "FS/1", party: ("None", "", "")), number: "5265877635-20260320-000001123456-AB")
+        ledger += duplicated + duplicated
+        ledger += text(Line(subject: "Subject1", date: "2026-02-20", net: 3000, vat: 690, number: "FS/2", party: ("VatUe", "DE123456789", "**Kunde** GmbH")))
+        let state = "{\"completeAt\":\"2026-12-15T09:00:00.000Z\",\"since\":2026,\"skipped\":[{\"subjectType\":\"Subject2\",\"ksefNumber\":\"5260250995-20260301-000009123456-AB\"}]}\n"
+        let dir = try folder(ledger: ledger, state: state)
+        return loadSummary(
+            settings: settings(dir, period: .quarterly, permille: nil), now: NOW, exclusionsURL: nil,
+            salesProblem: "Brak połączenia z KSeF: **timeout** [x](https://e.example)"
+        )
+    }
+
+    private func pending() throws -> SummaryContent {
+        loadSummary(settings: settings(try folder(ledger: nil, state: nil), period: .monthly, permille: 120), now: NOW, exclusionsURL: nil, salesProblem: nil)
+    }
+
+    private func unavailable() throws -> SummaryContent {
+        let good = text(Line(subject: "Subject2", date: "2026-03-01", net: 1, vat: 0, number: "FV/1", party: supplier("5260250995", "Orange")))
+        let dir = try folder(ledger: good + "{\"ksefNumber\":\n" + good, state: "{\"completeAt\":\"2026-12-15T09:00:00.000Z\",\"since\":2026}\n")
+        return loadSummary(settings: settings(dir, period: .monthly, permille: 120), now: NOW, exclusionsURL: nil, salesProblem: nil)
+    }
+
+    // MARK: renders
+
+    func testRenderRealistic() throws {
+        let content = try realistic()
+        XCTAssertEqual(content.years.map(\.year), [2026, 2025])
+        let first = try XCTUnwrap(content.years.first)
+        XCTAssertEqual(first.suppliers.first?.id, ORANGE)
+        XCTAssertEqual(first.suppliers.first?.invoices.filter(\.excluded).count, 1)
+        XCTAssertEqual(first.captionNote, "* zawiera faktury pominięte w szacunku.")
+        try render(content, name: "summary-realistic")
+    }
+
+    func testRenderRealisticDark() throws {
+        try render(try realistic(), name: "summary-realistic-dark", appearance: .darkAqua)
+    }
+
+    func testRenderHostile() throws {
+        let content = try hostile()
+        XCTAssertEqual(content.notices.count, 4)
+        try render(content, name: "summary-hostile", expanded: [EVIL])
+    }
+
+    func testRenderHostileDark() throws {
+        try render(try hostile(), name: "summary-hostile-dark", expanded: [EVIL], appearance: .darkAqua)
+    }
+
+    func testRenderPending() throws {
+        let content = try pending()
+        XCTAssertEqual(content.years, [])
+        try render(content, name: "summary-pending")
+    }
+
+    func testRenderUnavailable() throws {
+        let content = try unavailable()
+        XCTAssertEqual(content.notices.first?.tone, .error)
+        try render(content, name: "summary-unavailable")
+    }
+
+    private func render(
+        _ content: SummaryContent, name: String, expanded: Set<String> = [ORANGE], appearance: NSAppearance.Name = .aqua
+    ) throws {
+        guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
+            throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PNGs")
+        }
+        let body = SummaryBody(content: content, loadingText: nil, expanded: expanded, toggleExclusion: { _, _ in }, open: { _ in })
+            .frame(width: 760)
+            .background(Color(nsColor: .windowBackgroundColor))
+        let view = NSHostingView(rootView: body)
+        let size = view.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: true)
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = view
+        view.frame = NSRect(origin: .zero, size: size)
+        view.layoutSubtreeIfNeeded()
+
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        XCTAssertGreaterThan(bitmap.pixelsWide, 300)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+    }
+}

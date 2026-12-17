@@ -7,29 +7,40 @@ private let quitWaitTenths = 80
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var statusMenu: StatusMenu?
-    private var settingsWindow: SettingsWindowController?
+    private var windows: WindowPresenter?
     private var scheduler: NSBackgroundActivityScheduler?
     private var iconTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
     private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        installEditMenu()
+        NSApp.mainMenu = makeMainMenu()
         let state = model.settingsState
         let configured = state.isConfigured
         let verified = state.settings?.verified ?? false
         logger.notice("launch configured=\(configured) verified=\(verified)")
 
         let settingsWindow = SettingsWindowController(
-            app: model, didChange: { [weak self] in self?.statusMenu?.refreshIcon() }, didVerify: { [weak self] in self?.tick("verified") }
+            app: model,
+            didChange: { [weak self] in
+                self?.statusMenu?.refreshIcon()
+                self?.windows?.refreshSummaryIfVisible()
+            },
+            didVerify: { [weak self] in self?.tick("verified") }
         )
-        self.settingsWindow = settingsWindow
+        let windows = WindowPresenter(
+            settingsWindow: settingsWindow, summaryWindow: SummaryWindowController(app: model, openLink: { [unowned self] in openLink($0) })
+        )
+        self.windows = windows
         statusMenu = StatusMenu(
             content: { [unowned self] in menuContent() },
-            fetchNow: { [unowned self] in fetch("manual") },
-            openSettings: { settingsWindow.show() },
-            openInvoiceFolder: { [unowned self] in openInvoiceFolder() },
-            openLink: { [unowned self] in openLink($0) },
+            builder: MenuItemBuilder(
+                fetchNow: { [unowned self] in fetch("manual") },
+                openSummary: { windows.showSummary() },
+                openSettings: { windows.showSettings() },
+                openInvoiceFolder: { [unowned self] in openInvoiceFolder() },
+                openLink: { [unowned self] in openLink($0) }
+            ),
             refreshFacts: { [unowned self] in refreshHealth() }
         )
         startIconTimer()
@@ -41,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard configured else {
-            settingsWindow.show()
+            windows.showSettings()
             return
         }
         Task { await prepareConfiguredLaunch(state) }
@@ -80,21 +91,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             logger.notice("ignored URL scheme=\(url.scheme ?? "", privacy: .public) host=\(url.host ?? "", privacy: .public)")
         }
-    }
-
-    // An accessory app has no menu bar, but the settings window still needs Cmd+V for the password field.
-    private func installEditMenu() {
-        let edit = NSMenu(title: "Edycja")
-        edit.addItem(withTitle: "Cofnij", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Wytnij", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Kopiuj", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Wklej", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Zaznacz wszystko", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let editItem = NSMenuItem()
-        editItem.submenu = edit
-        let mainMenu = NSMenu()
-        mainMenu.addItem(editItem)
-        NSApp.mainMenu = mainMenu
     }
 
     private func startScheduler() {
@@ -164,6 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if !ran { logger.notice("fetch skipped trigger=\(trigger, privacy: .public) busy=true") }
             statusMenu?.refreshIcon()
+            // The finished run changes what the summary shows.
+            windows?.refreshSummaryIfVisible()
         }
     }
 
@@ -185,7 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             status: status,
             menu: MenuModel.make(snapshot, facts: facts, now: now, showsOutcome: status.showsOutcome),
             iconWarns: iconWarns(health(snapshot, facts: facts, now: now)),
-            version: versionLine(Bundle.main.infoDictionary)
+            version: versionLine(Bundle.main.infoDictionary),
+            canOpenSummary: canOpenSummary(state: model.settingsState)
         )
     }
 }

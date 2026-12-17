@@ -14,6 +14,7 @@ private struct SetupError: LocalizedError {
 final class AppModel {
     let paths = AppPaths.current
     let gate = RunGate()
+    let state = AppState()
     var notificationsAllowed: Bool?
     private(set) var alertStyleNone = false
     private(set) var lastRunEnd: Date?
@@ -42,7 +43,8 @@ final class AppModel {
         }
         return HealthFacts(
             runStartedAt: gate.startedAt, notificationsAllowed: configured ? notificationsAllowed : nil,
-            alertStyleNone: configured && alertStyleNone, loginItem: loginItem, credential: credential
+            alertStyleNone: configured && alertStyleNone, loginItem: loginItem, credential: credential,
+            salesProblem: state.salesProblem
         )
     }
 
@@ -75,11 +77,14 @@ final class AppModel {
 
         var status = "setup-failed"
         var saved = 0
+        var runSummary: RunSummary?
+        state.runBegan()
         do {
             guard let settings = try SettingsFile.load(paths.settings) else {
                 throw SetupError(errorDescription: menuStatusLine(.notConfigured))
             }
             let summary = try await perform(settings, dryRun: false, trigger: trigger)
+            runSummary = summary
             status = summary.status.rawValue
             saved = summary.saved.count
         } catch {
@@ -90,6 +95,7 @@ final class AppModel {
             )
         }
         lastRunEnd = Date()
+        state.runEnded(runSummary)
         WidgetCenter.shared.reloadTimelines(ofKind: "KsefInvoices")
         await remindCredentialExpiry(
             certificateURL: paths.certificate, stateURL: paths.credentialReminder, now: Date(),
