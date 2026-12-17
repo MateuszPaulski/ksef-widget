@@ -92,9 +92,15 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertEqual(model.banner, banner("Błąd pobierania: Uszkodzony plik index.jsonl, linia 1", .error))
     }
 
-    func testHostileSellerStaysVerbatim() {
+    func testHostileSellerKeepsItsTextWithoutLineBreaks() {
         let model = make(Fixtures.snapshot(invoiceCount: 8))
-        XCTAssertEqual(model.rows[3].seller, "**Evil** [x](https://e.example)\nline2")
+        XCTAssertEqual(model.rows[3].seller, "**Evil** [x](https://e.example) line2")
+    }
+
+    func testRowsShowDisplaySafeSellers() throws {
+        let installedWriter = Fixtures.contractJSON.replacingOccurrences(of: "Acme Sp. z o.o.", with: "\\u202eEvil\\n")
+        let model = make(try SnapshotFile.decode(Data(installedWriter.utf8)))
+        XCTAssertEqual(model.rows[0].seller, "Evil")
     }
 
     func testDisallowedURLHasNoLink() {

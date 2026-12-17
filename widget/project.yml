@@ -27,13 +27,14 @@ targets:
   KsefCore:
     type: library.static
     platform: macOS
-    sources: [Core]
+    sources: [Core, Shared/DisplayText.swift]
   KsefCoreTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - path: CoreTests
         excludes: ["Fixtures/**"]
+      - Shared/Snapshot.swift
     dependencies:
       - target: KsefCore
   KsefE2ETests:
@@ -55,13 +56,13 @@ targets:
       - AppTests
       - path: App
         excludes: ["main.swift"]
-      - Shared/KsefLink.swift
+      - Shared
     dependencies:
       - target: KsefCore
   KsefWidget:
     type: application
     platform: macOS
-    sources: [App, Shared/KsefLink.swift]
+    sources: [App, Shared]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.ksef-daily-fetch.KsefWidget

@@ -17,6 +17,7 @@ struct Snapshot: Decodable, Equatable, Sendable {
     struct Invoice: Decodable, Equatable, Sendable {
         let ksefNumber: String
         let seller: String
+        var sellerNip: String?
         let amount: String
         let issueDate: String
         let viewUrl: String
@@ -35,6 +36,7 @@ struct Snapshot: Decodable, Equatable, Sendable {
     let invoices: [Invoice]
     // `var` so the memberwise init defaults it to nil; a `let` with a default would not be decoded.
     var yearSummary: YearSummary?
+    var credentialNotice: String?
 }
 
 enum SnapshotLoadError: Error, Equatable, Sendable {

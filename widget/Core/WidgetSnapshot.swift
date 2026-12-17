@@ -5,6 +5,7 @@ let snapshotInvoices = 8
 struct WidgetInvoice: Equatable {
     let ksefNumber: String
     let seller: String
+    let sellerNip: String?
     let invoiceNumber: String
     let amount: String
     let issueDate: String
@@ -21,12 +22,14 @@ struct WidgetSnapshot: Equatable {
     let savedToday: Int
     let invoices: [WidgetInvoice]
     let yearSummary: YearSummaryLine?
+    let credentialNotice: String?
 }
 
 func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> WidgetInvoice {
     WidgetInvoice(
         ksefNumber: entry.ksefNumber,
-        seller: sellerLabel(Seller(nip: entry.sellerNip, name: entry.sellerName)),
+        seller: displayText(sellerLabel(Seller(nip: entry.sellerNip, name: entry.sellerName)), limit: 200),
+        sellerNip: entry.sellerNip,
         invoiceNumber: entry.invoiceNumber,
         amount: formatAmount(entry.grossAmount, entry.currency),
         issueDate: entry.issueDate,
@@ -37,7 +40,8 @@ func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> Widge
 
 /// `invoices` are in index order, oldest first.
 func buildSnapshot(
-    status: RunStatus, reason: String?, failureKey: String?, invoices: [WidgetInvoice], now: Date, yearSummary: YearSummaryLine? = nil
+    status: RunStatus, reason: String?, failureKey: String?, invoices: [WidgetInvoice], now: Date, yearSummary: YearSummaryLine? = nil,
+    credentialNotice: String? = nil
 ) -> WidgetSnapshot {
     let today = warsawDay(now)
     let savedToday = invoices.filter { invoice in
@@ -45,7 +49,8 @@ func buildSnapshot(
     }.count
     return WidgetSnapshot(
         updatedAt: KsefTime.iso(now), status: status, reason: reason, failureKey: failureKey, today: today,
-        savedToday: savedToday, invoices: Array(invoices.suffix(snapshotInvoices).reversed()), yearSummary: yearSummary
+        savedToday: savedToday, invoices: Array(invoices.suffix(snapshotInvoices).reversed()), yearSummary: yearSummary,
+        credentialNotice: credentialNotice
     )
 }
 
@@ -57,25 +62,27 @@ extension WidgetSnapshot {
         fields.append(("today", .string(today)))
         fields.append(("savedToday", .number(Double(savedToday))))
         fields.append(("invoices", .array(invoices.map { invoice in
-            .object([
-                ("ksefNumber", .string(invoice.ksefNumber)),
-                ("seller", .string(invoice.seller)),
+            var members: [(String, JSONValue)] = [("ksefNumber", .string(invoice.ksefNumber)), ("seller", .string(invoice.seller))]
+            if let sellerNip = invoice.sellerNip { members.append(("sellerNip", .string(sellerNip))) }
+            members += [
                 ("invoiceNumber", .string(invoice.invoiceNumber)),
                 ("amount", .string(invoice.amount)),
                 ("issueDate", .string(invoice.issueDate)),
                 ("savedAt", .string(invoice.savedAt)),
                 ("viewUrl", .string(invoice.viewUrl)),
-            ])
+            ]
+            return .object(members)
         })))
         if let yearSummary {
             fields.append(("yearSummary", .object([("text", .string(yearSummary.text)), ("warning", .bool(yearSummary.warning))])))
         }
+        if let credentialNotice { fields.append(("credentialNotice", .string(credentialNotice))) }
         return .object(fields)
     }
 }
 
 func writeSnapshot(_ snapshot: WidgetSnapshot, to url: URL) throws {
-    try writeAtomic(Data((snapshot.json.pretty() + "\n").utf8), to: url)
+    try writePrivately(Data((snapshot.json.pretty() + "\n").utf8), to: url)
 }
 
 func readSnapshotObject(_ url: URL) -> [String: Any]? {
