@@ -400,7 +400,7 @@ private final class Reader {
 
     func date(_ node: XmlNode?) -> [Part] { formatted(node, plainDate) }
 
-    func dateTime(_ node: XmlNode?) -> [Part] { formatted(node, warsawDateTime) }
+    func dateTime(_ node: XmlNode?) -> [Part] { formatted(node, invoiceDateTime) }
 
     func label(_ node: XmlNode?, _ labels: [String: String]) -> [Part] {
         guard let node else { return [] }

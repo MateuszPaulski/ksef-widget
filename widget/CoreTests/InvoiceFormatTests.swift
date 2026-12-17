@@ -35,6 +35,20 @@ final class InvoiceFormatTests: XCTestCase {
         XCTAssertNil(warsawDateTime("x"))
     }
 
+    func testAZonelessDateTimeIsShownAsWritten() {
+        XCTAssertEqual(invoiceDateTime("2026-12-10T08:30:00"), "10.12.2026 08:30")
+        XCTAssertEqual(invoiceDateTime("2026-12-10T08:30"), "10.12.2026 08:30")
+        XCTAssertEqual(invoiceDateTime("2026-07-01T23:59:59.1234567"), "01.07.2026 23:59")
+        XCTAssertEqual(invoiceDateTime("2026-12-10T08:30:00Z"), "10.12.2026 09:30")
+        XCTAssertEqual(invoiceDateTime("2026-07-01T22:15:00+00:00"), "02.07.2026 00:15")
+        for input in [
+            "2026-13-10T08:30:00", "2026-12-32T08:30:00", "2026-12-10T24:30:00", "2026-12-10T08:60:00", "2026-12-10T08:30:60",
+            "2026-12-10T08:30:00.", "2026-12-10 08:30:00", "2026-12-10T8:30:00", "2026-12-10", "x",
+        ] {
+            XCTAssertNil(invoiceDateTime(input), input)
+        }
+    }
+
     func testGroupAccount() {
         XCTAssertEqual(groupAccount("PL00123456789012345678901234"), "PL00 1234 5678 9012 3456 7890 1234")
         XCTAssertEqual(groupAccount("12345678901234567890123456"), "12 3456 7890 1234 5678 9012 3456")

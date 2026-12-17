@@ -443,6 +443,18 @@ final class InvoiceDocumentTests: XCTestCase {
         )))
     }
 
+    func testAZonelessGenerationTimeIsShownAsWritten() throws {
+        let zoneless = try build("fa3-minimal", [("<DataWytworzeniaFa>2026-12-10T08:30:00Z</DataWytworzeniaFa>", "<DataWytworzeniaFa>2026-12-10T08:30:00</DataWytworzeniaFa>")])
+        XCTAssertTrue(try section(zoneless, "Dane techniczne").fields.contains(F("Wytworzono", "10.12.2026 08:30")))
+        XCTAssertEqual(zoneless.notices, [])
+
+        let invalid = try build("fa3-minimal", [("<DataWytworzeniaFa>2026-12-10T08:30:00Z</DataWytworzeniaFa>", "<DataWytworzeniaFa>2026-13-10T08:30:00</DataWytworzeniaFa>")])
+        XCTAssertTrue(try section(invalid, "Dane techniczne").fields.contains(F("Wytworzono", "2026-13-10T08:30:00")))
+        XCTAssertTrue(invalid.notices.contains(SummaryNotice(
+            text: "Niektóre kwoty lub daty mają nieprawidłowy zapis — pokazano je bez formatowania.", tone: .warning
+        )))
+    }
+
     func testCapsRepeatedSections() throws {
         let entry = "<DodatkowyOpis><Klucz>k</Klucz><Wartosc>v</Wartosc></DodatkowyOpis>"
         let document = try build("fa3-minimal", [("</Fa>", String(repeating: entry, count: 51) + "</Fa>")])
