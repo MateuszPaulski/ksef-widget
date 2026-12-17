@@ -36,31 +36,16 @@ struct WidgetModel: Equatable {
 
     static func make(_ result: Result<Snapshot, SnapshotLoadError>, now: Date) -> WidgetModel {
         switch result {
-        case .failure(let error):
-            let text: String
-            switch error {
-            case .missing: text = "Brak danych — pobieranie jeszcze nie zapisało stanu widżetu."
-            case .unreadable(let message): text = "Nie można odczytać danych widżetu: \(message)"
-            }
-            return WidgetModel(title: "KSeF", newToday: nil, banner: Banner(text: text, tone: .error), rows: [], emptyText: nil, footer: nil)
+        case .failure:
+            let shown = health(result, facts: nil, now: now).first.map(banner)
+                ?? Banner(text: "Brak danych — pobieranie jeszcze nie zapisało stanu widżetu.", tone: .error)
+            return WidgetModel(title: "KSeF", newToday: nil, banner: shown, rows: [], emptyText: nil, footer: nil)
 
         case .success(let snapshot):
-            let updated = warsaw.dateComponents([.day, .month, .hour, .minute], from: snapshot.updatedAt)
-            let updatedTime = clock(updated)
-            let banner: Banner?
-            if now >= snapshot.updatedAt.addingTimeInterval(staleAfter) {
-                banner = Banner(text: "Dane nieaktualne — ostatnia aktualizacja \(dayMonth(updated)) \(updatedTime)", tone: .error)
-            } else if snapshot.status == .failed {
-                banner = Banner(text: "Błąd pobierania: \(snapshot.reason ?? "")", tone: .error)
-            } else if snapshot.status == .partial {
-                banner = Banner(text: "Pobrano częściowo — reszta przy następnym uruchomieniu.", tone: .warning)
-            } else {
-                banner = nil
-            }
             return WidgetModel(
-                title: "KSeF · zaktualizowano \(updatedTime)",
+                title: "KSeF · zaktualizowano \(warsawClock(snapshot.updatedAt))",
                 newToday: snapshot.savedToday > 0 && snapshot.today == warsawDay(now) ? newTodayLabel(snapshot.savedToday) : nil,
-                banner: banner,
+                banner: health(result, facts: nil, now: now).first.map(banner),
                 rows: snapshot.invoices.map(row),
                 emptyText: snapshot.invoices.isEmpty && snapshot.status != .failed ? "Brak zapisanych faktur." : nil,
                 footer: snapshot.yearSummary.map { Footer(text: $0.text, warning: $0.warning) }
@@ -88,17 +73,13 @@ struct WidgetModel: Equatable {
         return calendar
     }()
 
-    private static func clock(_ parts: DateComponents) -> String {
-        String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-    }
-
-    private static func dayMonth(_ parts: DateComponents) -> String {
-        String(format: "%02d.%02d", parts.day ?? 0, parts.month ?? 0)
-    }
-
     private static func warsawDay(_ date: Date) -> String {
         let parts = warsaw.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    private static func banner(_ issue: HealthIssue) -> Banner {
+        Banner(text: issue.text, tone: issue.severity == .error ? .error : .warning)
     }
 
     private static func row(_ invoice: Snapshot.Invoice) -> Row {

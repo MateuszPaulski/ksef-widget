@@ -1,0 +1,98 @@
+import XCTest
+
+final class HealthTests: XCTestCase {
+    private let now = Fixtures.updatedAt.addingTimeInterval(5 * 3600)
+    private let notice = "Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
+
+    private func facts(
+        runStartedAt: Date? = nil, notificationsAllowed: Bool? = true, alertStyleNone: Bool = false,
+        loginItem: LoginItemFact = .enabled, credential: CredentialFact? = nil
+    ) -> HealthFacts {
+        HealthFacts(
+            runStartedAt: runStartedAt, notificationsAllowed: notificationsAllowed, alertStyleNone: alertStyleNone,
+            loginItem: loginItem, credential: credential
+        )
+    }
+
+    func testOrderAndTextsWithAllFacts() {
+        let snapshot = Fixtures.snapshot(status: .failed, reason: "X", credentialNotice: notice)
+        let all = facts(
+            runStartedAt: now.addingTimeInterval(-20 * 60), notificationsAllowed: false, alertStyleNone: true, loginItem: .off,
+            credential: CredentialFact(menuLine: "Certyfikat KSeF wygasa za 5 dni (31.12.2026 19:29)", expired: false)
+        )
+
+        let issues = health(.success(snapshot), facts: all, now: now)
+
+        XCTAssertEqual(issues.map(\.kind), [.stale, .runStuck, .failed, .credentialExpiring, .notificationsOff, .alertStyleNone, .loginItem])
+        XCTAssertEqual(issues.map(\.text), [
+            "Dane nieaktualne — ostatnia aktualizacja 26.11 14:00",
+            "Pobieranie trwa od 18:40 — jeśli widać okno Pęku kluczy, potwierdź je.",
+            "Błąd pobierania: X",
+            "Certyfikat KSeF wygasa za 5 dni (31.12.2026 19:29)",
+            "Powiadomienia są wyłączone — włącz je w Ustawieniach systemowych",
+            "Powiadomienia KSeF nie pojawiają się na ekranie — w Ustawieniach systemowych › Powiadomienia › KSeF wybierz styl „Banery” lub „Alerty”.",
+            "KSeF nie uruchomi się po zalogowaniu — włącz to w Ustawieniach…",
+        ])
+        XCTAssertEqual(issues.map(\.severity), [.error, .error, .error, .warning, .error, .warning, .warning])
+    }
+
+    func testWidgetUsesTheSnapshotOnly() {
+        let fresh = Fixtures.now
+        XCTAssertEqual(
+            health(.success(Fixtures.snapshot(credentialNotice: notice)), facts: nil, now: fresh),
+            [HealthIssue(kind: .credentialExpiring, text: notice, severity: .warning)]
+        )
+        let partial = health(.success(Fixtures.snapshot(status: .partial, credentialNotice: notice)), facts: nil, now: fresh)
+        XCTAssertEqual(partial.map(\.kind), [.partial, .credentialExpiring])
+        XCTAssertEqual(health(.success(Fixtures.snapshot()), facts: nil, now: fresh), [])
+        XCTAssertEqual(health(.success(Fixtures.snapshot(credentialNotice: notice)), facts: facts(), now: fresh), [])
+        XCTAssertEqual(
+            health(.failure(.unreadable("bad")), facts: nil, now: fresh),
+            [HealthIssue(kind: .unreadable, text: "Nie można odczytać danych widżetu: bad", severity: .error)]
+        )
+        XCTAssertEqual(health(.failure(.missing), facts: nil, now: fresh), [])
+    }
+
+    func testRunStuck() {
+        let snapshot = Fixtures.snapshot()
+        let at14 = facts(runStartedAt: Fixtures.now.addingTimeInterval(-14 * 60))
+        XCTAssertEqual(health(.success(snapshot), facts: at14, now: Fixtures.now), [])
+
+        let at16 = facts(runStartedAt: Fixtures.now.addingTimeInterval(-16 * 60))
+        let issues = health(.success(snapshot), facts: at16, now: Fixtures.now)
+        XCTAssertEqual(issues.map(\.kind), [.runStuck])
+        XCTAssertEqual(issues.first?.severity, .error)
+    }
+
+    func testLoginItemNeedsApproval() {
+        let issues = health(.success(Fixtures.snapshot()), facts: facts(loginItem: .needsApproval), now: Fixtures.now)
+        XCTAssertEqual(issues, [HealthIssue(
+            kind: .loginItem, text: "Zatwierdź KSeF w Ustawieniach systemowych › Ogólne › Rzeczy otwierane podczas logowania.",
+            severity: .warning
+        )])
+    }
+
+    func testIconWarnsOnErrorsOnly() {
+        let snapshot = Fixtures.snapshot(status: .partial)
+        let warningsOnly = health(.success(snapshot), facts: facts(alertStyleNone: true), now: Fixtures.now)
+        XCTAssertEqual(warningsOnly.map(\.kind), [.partial, .alertStyleNone])
+        XCTAssertFalse(iconWarns(warningsOnly))
+
+        let withError = health(.success(snapshot), facts: facts(notificationsAllowed: false, alertStyleNone: true), now: Fixtures.now)
+        XCTAssertTrue(iconWarns(withError))
+
+        let unknown = health(.success(Fixtures.snapshot()), facts: facts(notificationsAllowed: nil), now: Fixtures.now)
+        XCTAssertEqual(unknown, [])
+    }
+
+    func testCredentialExpiredIsAnError() {
+        let expired = CredentialFact(menuLine: "Certyfikat KSeF wygasł 26.12.2026 19:29", expired: true)
+        let snapshot = Fixtures.snapshot(status: .failed, reason: "X")
+
+        let issues = health(.success(snapshot), facts: facts(credential: expired), now: Fixtures.now)
+
+        XCTAssertEqual(issues.map(\.kind), [.failed, .credentialExpired])
+        XCTAssertEqual(issues.last?.severity, .error)
+        XCTAssertTrue(iconWarns(issues))
+    }
+}
