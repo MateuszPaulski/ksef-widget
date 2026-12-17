@@ -443,6 +443,14 @@ final class InvoiceDocumentTests: XCTestCase {
         )))
     }
 
+    func testAnImpossibleCalendarDateIsShownRawWithTheNotice() throws {
+        let document = try build("fa3-minimal", [("<P_1>2026-12-10</P_1>", "<P_1>2026-02-31</P_1>")])
+        XCTAssertTrue(try section(document, "Daty").fields.contains(F("Data wystawienia", "2026-02-31")))
+        XCTAssertTrue(document.notices.contains(SummaryNotice(
+            text: "Niektóre kwoty lub daty mają nieprawidłowy zapis — pokazano je bez formatowania.", tone: .warning
+        )))
+    }
+
     func testAZonelessGenerationTimeIsShownAsWritten() throws {
         let zoneless = try build("fa3-minimal", [("<DataWytworzeniaFa>2026-12-10T08:30:00Z</DataWytworzeniaFa>", "<DataWytworzeniaFa>2026-12-10T08:30:00</DataWytworzeniaFa>")])
         XCTAssertTrue(try section(zoneless, "Dane techniczne").fields.contains(F("Wytworzono", "10.12.2026 08:30")))

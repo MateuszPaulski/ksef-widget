@@ -35,6 +35,15 @@ final class InvoiceFormatTests: XCTestCase {
         XCTAssertNil(warsawDateTime("x"))
     }
 
+    func testAnImpossibleCalendarDateIsNotADate() {
+        for input in ["2026-02-31", "2026-04-31", "2025-02-29", "2100-02-29"] { XCTAssertNil(plainDate(input), input) }
+        XCTAssertEqual(plainDate("2028-02-29"), "29.02.2028")
+        XCTAssertEqual(plainDate("2000-02-29"), "29.02.2000")
+        XCTAssertEqual(plainDate("2026-04-30"), "30.04.2026")
+        for input in ["2026-02-31T10:00:00", "2026-04-31T10:00", "2025-02-29T10:00:00"] { XCTAssertNil(invoiceDateTime(input), input) }
+        XCTAssertEqual(invoiceDateTime("2028-02-29T10:00:00"), "29.02.2028 10:00")
+    }
+
     func testAZonelessDateTimeIsShownAsWritten() {
         XCTAssertEqual(invoiceDateTime("2026-12-10T08:30:00"), "10.12.2026 08:30")
         XCTAssertEqual(invoiceDateTime("2026-12-10T08:30"), "10.12.2026 08:30")
