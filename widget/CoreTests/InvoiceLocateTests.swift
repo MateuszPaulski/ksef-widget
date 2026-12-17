@@ -8,6 +8,10 @@ private let sellerNip = "1234567890"
 
 private func F(_ label: String, _ value: String) -> InvoiceField { InvoiceField(label: label, value: value, monospaced: false) }
 
+private final class ResultBox: @unchecked Sendable {
+    var result: InvoiceOpenResult?
+}
+
 final class InvoiceLocateTests: XCTestCase {
     private var root: URL!
     private var dir: URL!
@@ -153,6 +157,32 @@ final class InvoiceLocateTests: XCTestCase {
         XCTAssertEqual(result.kind, .notRegular)
         XCTAssertEqual(result.text, "Plik faktury nie jest zwykłym plikiem — podgląd wyłączony.")
         XCTAssertNil(result.fileURL)
+    }
+
+    func testAFifoAtTheDerivedPathIsRefusedWithoutBlocking() throws {
+        try purchase(invoiceFixture("fa3-vat"), write: false)
+        let path = monthFolder("invoices").appendingPathComponent("\(number).xml")
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertEqual(mkfifo(path.path, 0o600), 0)
+        let finished = expectation(description: "openInvoice returned")
+        let box = ResultBox()
+        let (ref, settings) = (purchaseRef(), settings())
+        DispatchQueue.global().async {
+            box.result = openInvoice(ref, settings: settings, now: Date())
+            finished.fulfill()
+        }
+        let outcome = XCTWaiter().wait(for: [finished], timeout: 5)
+        if outcome != .completed {
+            // A reader blocked in open(2) needs a writer to let the thread end.
+            let writer = Darwin.open(path.path, O_WRONLY | O_NONBLOCK)
+            if writer >= 0 { close(writer) }
+        }
+        XCTAssertEqual(outcome, .completed, "openInvoice blocked on a FIFO")
+        guard outcome == .completed, let result = box.result else { return }
+        let refused = try failure(result)
+        XCTAssertEqual(refused.kind, .notRegular)
+        XCTAssertEqual(refused.text, "Plik faktury nie jest zwykłym plikiem — podgląd wyłączony.")
+        XCTAssertNil(refused.fileURL)
     }
 
     func testMissingFileNotInIndexAndPendingSale() throws {

@@ -74,7 +74,7 @@ private enum FileProblem: Error {
 
 /// `O_NOFOLLOW` and `fstat` on the open descriptor leave no gap between the check and the read.
 private func readInvoiceFile(at url: URL) -> Result<Data, FileProblem> {
-    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
     guard descriptor >= 0 else {
         switch errno {
         case ENOENT: return .failure(.missing)
