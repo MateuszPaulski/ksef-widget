@@ -56,7 +56,11 @@ func health(_ snapshot: Result<Snapshot, SnapshotLoadError>, facts: HealthFacts?
             add(.partial, "Pobrano częściowo — reszta przy następnym uruchomieniu.", .warning)
         }
         if facts == nil, let notice = snapshot.credentialNotice {
-            add(.credentialExpiring, notice, .warning)
+            if snapshot.credentialExpired == true {
+                add(.credentialExpired, notice, .error)
+            } else {
+                add(.credentialExpiring, notice, .warning)
+            }
         }
     }
 

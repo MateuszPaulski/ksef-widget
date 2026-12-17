@@ -14,10 +14,12 @@ final class ContractTests: XCTestCase {
         )
     }
 
-    private func roundTrip(yearSummary: YearSummaryLine?, credentialNotice: String?) throws -> (WidgetSnapshot, Snapshot) {
+    private func roundTrip(
+        yearSummary: YearSummaryLine?, credentialNotice: String?, credentialExpired: Bool = false
+    ) throws -> (WidgetSnapshot, Snapshot) {
         let written = buildSnapshot(
             status: .partial, reason: "x", failureKey: "k", invoices: [widgetInvoice(entry(1), .prod), widgetInvoice(entry(2), .prod)],
-            now: now, yearSummary: yearSummary, credentialNotice: credentialNotice
+            now: now, yearSummary: yearSummary, credentialNotice: credentialNotice, credentialExpired: credentialExpired
         )
         let url = try temporaryDirectory().appendingPathComponent("widget.json")
         try writeSnapshot(written, to: url)
@@ -48,11 +50,18 @@ final class ContractTests: XCTestCase {
         }
     }
 
+    func testTheWidgetDecodesTheExpiredMark() throws {
+        let notice = "Certyfikat KSeF wygasł 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
+        XCTAssertEqual(try roundTrip(yearSummary: nil, credentialNotice: notice, credentialExpired: true).1.credentialExpired, true)
+        XCTAssertNil(try roundTrip(yearSummary: nil, credentialNotice: notice).1.credentialExpired)
+    }
+
     func testTheWidgetStillDecodesTheFrozenSnapshot() throws {
         let decoded = try SnapshotFile.decode(Data(FormatsFixture.load().snapshotJson.utf8))
         XCTAssertEqual(decoded.status, .failed)
         XCTAssertEqual(decoded.invoices.count, 3)
         XCTAssertNil(decoded.invoices[0].sellerNip)
         XCTAssertNil(decoded.credentialNotice)
+        XCTAssertNil(decoded.credentialExpired)
     }
 }

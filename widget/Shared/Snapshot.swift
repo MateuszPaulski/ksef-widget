@@ -37,6 +37,7 @@ struct Snapshot: Decodable, Equatable, Sendable {
     // `var` so the memberwise init defaults it to nil; a `let` with a default would not be decoded.
     var yearSummary: YearSummary?
     var credentialNotice: String?
+    var credentialExpired: Bool?
 }
 
 enum SnapshotLoadError: Error, Equatable, Sendable {

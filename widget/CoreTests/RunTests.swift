@@ -181,6 +181,29 @@ final class RunTests: XCTestCase {
         _ = await KsefCore.run(r.options)
 
         XCTAssertNil(try jsonObject(r.snapshotURL)["credentialNotice"])
+        XCTAssertNil(try jsonObject(r.snapshotURL)["credentialExpired"])
+    }
+
+    func testAnExpiredCredentialThatKsefStillAcceptsMarksTheSnapshotExpired() async throws {
+        let notAfter = try certificateNotAfter()
+        let r = rig(start: notAfter.addingTimeInterval(3600))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        let written = try jsonObject(r.snapshotURL)
+        XCTAssertTrue(try XCTUnwrap(written["credentialNotice"] as? String).hasPrefix("Certyfikat KSeF wygasł "))
+        XCTAssertEqual(written["credentialExpired"] as? Bool, true)
+    }
+
+    func testACredentialCloseToExpiryIsNotMarkedExpired() async throws {
+        let notAfter = try certificateNotAfter()
+        let r = rig(start: notAfter.addingTimeInterval(-10 * 86_400))
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertNotNil(try jsonObject(r.snapshotURL)["credentialNotice"])
+        XCTAssertNil(try jsonObject(r.snapshotURL)["credentialExpired"])
     }
 
     func testALoginRejectedAfterExpiryNamesTheExpiredCertificate() async throws {
@@ -907,6 +930,22 @@ final class RunTests: XCTestCase {
             XCTAssertNil(written["yearSummary"], previous ?? "none")
             XCTAssertNil(written["credentialNotice"], previous ?? "none")
         }
+    }
+
+    func testASetupFailureKeepsTheExpiredMark() async throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        try writeSnapshot(
+            buildSnapshot(
+                status: .complete, reason: nil, failureKey: nil, invoices: [], now: START.addingTimeInterval(-3600),
+                credentialNotice: "Certyfikat KSeF wygasł 26.12.2026 19:29 — wybierz nowy w Ustawieniach.", credentialExpired: true
+            ),
+            to: url
+        )
+
+        await reportSetupFailure(setupMessage, snapshotURL: url, now: START, notify: { _, _ in }, log: { _ in })
+
+        XCTAssertEqual(try jsonObject(url)["credentialExpired"] as? Bool, true)
+        XCTAssertNotNil(try jsonObject(url)["credentialNotice"])
     }
 
     func testARepeatedSetupFailureStaysQuietAndKeepsTheRows() async throws {

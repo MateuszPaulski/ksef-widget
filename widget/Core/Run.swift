@@ -169,11 +169,12 @@ public func run(_ options: RunOptions) async -> RunSummary {
         } catch {
             log("could not read the index for the widget: \(errorMessage(error))")
         }
+        let validity = credentialValidity(certificateURL: options.certificateURL, now: finishedAt)
         writeSnapshotLogging(
             buildSnapshot(
                 status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
                 yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil,
-                credentialNotice: credentialValidity(certificateURL: options.certificateURL, now: finishedAt).flatMap(credentialSnapshotNotice)
+                credentialNotice: validity.flatMap(credentialSnapshotNotice), credentialExpired: validity?.expired ?? false
             ),
             to: options.snapshotURL, log: log
         )
@@ -198,7 +199,8 @@ public func reportSetupFailure(
     writeSnapshotLogging(
         buildSnapshot(
             status: .failed, reason: message, failureKey: message, invoices: previous.invoices, now: now,
-            yearSummary: previous.yearSummary, credentialNotice: previous.credentialNotice
+            yearSummary: previous.yearSummary, credentialNotice: previous.credentialNotice,
+            credentialExpired: previous.credentialExpired
         ),
         to: snapshotURL, log: log
     )

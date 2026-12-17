@@ -53,6 +53,36 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(health(.failure(.missing), facts: nil, now: fresh), [])
     }
 
+    func testWidgetShowsAnExpiredCertificateAsAnError() {
+        let expiredNotice = "Certyfikat KSeF wygasł 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
+        var snapshot = Fixtures.snapshot(credentialNotice: expiredNotice)
+        snapshot.credentialExpired = true
+
+        XCTAssertEqual(
+            health(.success(snapshot), facts: nil, now: Fixtures.now),
+            [HealthIssue(kind: .credentialExpired, text: expiredNotice, severity: .error)]
+        )
+
+        var partial = Fixtures.snapshot(status: .partial, credentialNotice: expiredNotice)
+        partial.credentialExpired = true
+        let issues = health(.success(partial), facts: nil, now: Fixtures.now)
+        XCTAssertEqual(issues.map(\.kind), [.credentialExpired, .partial])
+        XCTAssertEqual(issues.map(\.severity), [.error, .warning])
+
+        var failed = Fixtures.snapshot(status: .failed, reason: "X", credentialNotice: expiredNotice)
+        failed.credentialExpired = true
+        XCTAssertEqual(health(.success(failed), facts: nil, now: Fixtures.now).map(\.kind), [.failed, .credentialExpired])
+
+        snapshot.credentialExpired = false
+        XCTAssertEqual(health(.success(snapshot), facts: nil, now: Fixtures.now).map(\.kind), [.credentialExpiring])
+    }
+
+    func testFactsWinOverTheSnapshotsExpiredMark() {
+        var snapshot = Fixtures.snapshot(credentialNotice: notice)
+        snapshot.credentialExpired = true
+        XCTAssertEqual(health(.success(snapshot), facts: facts(), now: Fixtures.now), [])
+    }
+
     func testRunStuck() {
         let snapshot = Fixtures.snapshot()
         let at14 = facts(runStartedAt: Fixtures.now.addingTimeInterval(-14 * 60))

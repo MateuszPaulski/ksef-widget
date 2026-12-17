@@ -216,6 +216,32 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertTrue(written.hasSuffix("  },\n  \"credentialNotice\": \"\(notice)\"\n}\n"))
     }
 
+    func testWritesCredentialExpiredAfterTheNoticeOnlyWhenExpired() throws {
+        let url = try snapshotFile()
+        let notice = "Certyfikat KSeF wygasł 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
+
+        try writeSnapshot(
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: notice, credentialExpired: true), to: url
+        )
+        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).hasSuffix("  \"credentialNotice\": \"\(notice)\",\n  \"credentialExpired\": true\n}\n"))
+
+        try writeSnapshot(
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: notice), to: url
+        )
+        XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("credentialExpired"))
+    }
+
+    func testReadPreviousRowsReadsTheExpiredMark() throws {
+        let url = try snapshotFile()
+        try writeSnapshot(
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: "n", credentialExpired: true), to: url
+        )
+        XCTAssertTrue(readPreviousRows(url).credentialExpired)
+
+        try writeSnapshot(buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: "n"), to: url)
+        XCTAssertFalse(readPreviousRows(url).credentialExpired)
+    }
+
     func testTheSnapshotIsPrivate() throws {
         let url = try snapshotFile()
 

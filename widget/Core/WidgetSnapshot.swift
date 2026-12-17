@@ -23,6 +23,7 @@ struct WidgetSnapshot: Equatable {
     let invoices: [WidgetInvoice]
     let yearSummary: YearSummaryLine?
     let credentialNotice: String?
+    let credentialExpired: Bool
 }
 
 func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> WidgetInvoice {
@@ -41,7 +42,7 @@ func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> Widge
 /// `invoices` are in index order, oldest first.
 func buildSnapshot(
     status: RunStatus, reason: String?, failureKey: String?, invoices: [WidgetInvoice], now: Date, yearSummary: YearSummaryLine? = nil,
-    credentialNotice: String? = nil
+    credentialNotice: String? = nil, credentialExpired: Bool = false
 ) -> WidgetSnapshot {
     let today = warsawDay(now)
     let savedToday = invoices.filter { invoice in
@@ -50,7 +51,7 @@ func buildSnapshot(
     return WidgetSnapshot(
         updatedAt: KsefTime.iso(now), status: status, reason: reason, failureKey: failureKey, today: today,
         savedToday: savedToday, invoices: Array(invoices.suffix(snapshotInvoices).reversed()), yearSummary: yearSummary,
-        credentialNotice: credentialNotice
+        credentialNotice: credentialNotice, credentialExpired: credentialExpired
     )
 }
 
@@ -77,6 +78,7 @@ extension WidgetSnapshot {
             fields.append(("yearSummary", .object([("text", .string(yearSummary.text)), ("warning", .bool(yearSummary.warning))])))
         }
         if let credentialNotice { fields.append(("credentialNotice", .string(credentialNotice))) }
+        if credentialExpired { fields.append(("credentialExpired", .bool(true))) }
         return .object(fields)
     }
 }
@@ -100,17 +102,27 @@ func readPreviousFailure(_ url: URL) -> (failureKey: String, today: String)? {
     return (failureKey, today)
 }
 
+struct PreviousRows {
+    var invoices: [WidgetInvoice] = []
+    var yearSummary: YearSummaryLine?
+    var credentialNotice: String?
+    var credentialExpired = false
+}
+
 /// What a failure that never reached the invoice folder keeps from the snapshot on disk: its rows in index order (as
 /// `buildSnapshot` takes them), the year summary and the credential notice. A missing or malformed file, field or
 /// row yields nothing for it.
-func readPreviousRows(_ url: URL) -> (invoices: [WidgetInvoice], yearSummary: YearSummaryLine?, credentialNotice: String?) {
-    guard let object = readSnapshotObject(url) else { return ([], nil, nil) }
+func readPreviousRows(_ url: URL) -> PreviousRows {
+    guard let object = readSnapshotObject(url) else { return PreviousRows() }
     let invoices = (object["invoices"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).flatMap(previousInvoice) }
     let summary = (object["yearSummary"] as? [String: Any]).flatMap { fields -> YearSummaryLine? in
         guard let text = fields["text"] as? String, let warning = fields["warning"] as? Bool else { return nil }
         return YearSummaryLine(text: text, warning: warning)
     }
-    return (invoices.reversed(), summary, object["credentialNotice"] as? String)
+    return PreviousRows(
+        invoices: invoices.reversed(), yearSummary: summary, credentialNotice: object["credentialNotice"] as? String,
+        credentialExpired: object["credentialExpired"] as? Bool ?? false
+    )
 }
 
 private func previousInvoice(_ fields: [String: Any]) -> WidgetInvoice? {
