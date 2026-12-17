@@ -2,8 +2,9 @@ import Foundation
 
 private let invisibleControls: Set<UInt32> = Set([0x061C, 0x200E, 0x200F] + Array(0x202A...0x202E) + Array(0x2066...0x2069))
 
+/// U+2800 (braille blank) is a letter-like symbol that draws nothing but is not default-ignorable, unlike the Hangul fillers.
 private func isVisible(_ scalar: Unicode.Scalar) -> Bool {
-    if scalar.properties.isWhitespace { return false }
+    if scalar.properties.isWhitespace || scalar.properties.isDefaultIgnorableCodePoint || scalar.value == 0x2800 { return false }
     switch scalar.properties.generalCategory {
     case .format, .nonspacingMark, .enclosingMark, .control: return false
     default: return true

@@ -21,6 +21,23 @@ final class DisplayTextTests: XCTestCase {
         XCTAssertEqual(displayText("e\u{0301}", limit: 40), "e\u{0301}")
     }
 
+    func testFillerScalarsAloneLeaveAnEmptyStringAndNextToTextStayAsTheyAre() {
+        for scalar in ["\u{3164}", "\u{115F}", "\u{1160}", "\u{FFA0}", "\u{2800}"] as [String] {
+            let name = scalar.unicodeScalars.map(\.value).description
+            XCTAssertEqual(displayText(scalar, limit: 40), "", name)
+            XCTAssertEqual(displayText(scalar + scalar + " ", limit: 40), "", name)
+            XCTAssertEqual(displayText(scalar + "A", limit: 40), scalar + "A", name)
+            XCTAssertEqual(displayText("A" + scalar + "B", limit: 40), "A" + scalar + "B", name)
+        }
+        XCTAssertEqual(sellerDisplayName("\u{3164}\u{2800}", nip: "5265877635", limit: 40), "NIP 5265877635")
+    }
+
+    func testOrdinaryTextStaysVisible() {
+        for raw in ["12345", "...", "—", "😀", "👨‍👩‍👧", "🏳️‍🌈", "Zażółć", "한글", "안녕하세요", "⠁"] {
+            XCTAssertEqual(displayText(raw, limit: 40), raw, raw)
+        }
+    }
+
     func testOneClusterCannotCarryAnUnboundedRun() {
         let cluster = "a" + String(repeating: "\u{0301}", count: 500)
         XCTAssertEqual(cluster.count, 1)
