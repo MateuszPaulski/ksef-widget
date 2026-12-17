@@ -63,9 +63,10 @@ private struct LedgerState: Decodable {
     let seller: String?
     let completeAt: String?
     let skipped: [SkippedInvoice]?
+    let since: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case buyer = "Subject2", seller = "Subject1", completeAt, skipped
+        case buyer = "Subject2", seller = "Subject1", completeAt, skipped, since
     }
 }
 
@@ -77,18 +78,21 @@ final class Ledger {
     private(set) var entries: [LedgerEntry]
     private(set) var completeAt: String?
     private(set) var skipped: [SkippedInvoice]
+    /// The first year the ledger covers; nil in a ledger written before ADR-0018.
+    private(set) var since: Int?
     let duplicates: Int
     let tornLineDropped: Bool
 
     private init(
         dataDir: URL, entries: [LedgerEntry], checkpoints: [Subject: String], completeAt: String?, skipped: [SkippedInvoice],
-        duplicates: Int, tornLineDropped: Bool
+        since: Int?, duplicates: Int, tornLineDropped: Bool
     ) {
         self.dataDir = dataDir
         self.entries = entries
         self.checkpoints = checkpoints
         self.completeAt = completeAt
         self.skipped = skipped
+        self.since = since
         self.duplicates = duplicates
         self.tornLineDropped = tornLineDropped
         known = Set(entries.map { Self.key($0.subjectType, $0.ksefNumber) })
@@ -104,6 +108,7 @@ final class Ledger {
         var checkpoints: [Subject: String] = [:]
         var completeAt: String?
         var skipped: [SkippedInvoice] = []
+        var since: Int?
         if let data = try readIfExists(dataDir.appendingPathComponent("ledger-state.json")) {
             guard let state = try? JSONDecoder().decode(LedgerState.self, from: data) else {
                 throw KsefError("Uszkodzony plik ledger-state.json")
@@ -112,10 +117,11 @@ final class Ledger {
             checkpoints[.seller] = state.seller
             completeAt = state.completeAt
             skipped = state.skipped ?? []
+            since = state.since
         }
         return Ledger(
             dataDir: dataDir, entries: entries, checkpoints: checkpoints, completeAt: completeAt, skipped: skipped,
-            duplicates: lines?.duplicates ?? 0, tornLineDropped: lines?.tornLineDropped ?? false
+            since: since, duplicates: lines?.duplicates ?? 0, tornLineDropped: lines?.tornLineDropped ?? false
         )
     }
 
@@ -150,29 +156,35 @@ final class Ledger {
     func writeCheckpoint(_ subject: Subject, _ value: String) throws {
         var updated = checkpoints
         updated[subject] = value
-        try writeState(checkpoints: updated, completeAt: completeAt, skipped: skipped)
+        try writeState(checkpoints: updated, completeAt: completeAt, since: since, skipped: skipped)
         checkpoints = updated
     }
 
     func writeCompleteAt(_ instant: Date) throws {
         let value = KsefTime.iso(instant)
-        try writeState(checkpoints: checkpoints, completeAt: value, skipped: skipped)
+        try writeState(checkpoints: checkpoints, completeAt: value, since: since, skipped: skipped)
         completeAt = value
+    }
+
+    func setSince(_ year: Int) throws {
+        try writeState(checkpoints: checkpoints, completeAt: completeAt, since: year, skipped: skipped)
+        since = year
     }
 
     func skip(_ subject: Subject, _ ksefNumber: String) throws {
         let updated = skipped + [SkippedInvoice(subjectType: subject, ksefNumber: ksefNumber)]
-        try writeState(checkpoints: checkpoints, completeAt: completeAt, skipped: updated)
+        try writeState(checkpoints: checkpoints, completeAt: completeAt, since: since, skipped: updated)
         skipped = updated
         known.insert(Self.key(subject, ksefNumber))
     }
 
-    private func writeState(checkpoints: [Subject: String], completeAt: String?, skipped: [SkippedInvoice]) throws {
+    private func writeState(checkpoints: [Subject: String], completeAt: String?, since: Int?, skipped: [SkippedInvoice]) throws {
         var fields: [(String, JSONValue)] = []
         for subject in [Subject.buyer, .seller] {
             if let checkpoint = checkpoints[subject] { fields.append((subject.rawValue, .string(checkpoint))) }
         }
         if let completeAt { fields.append(("completeAt", .string(completeAt))) }
+        if let since { fields.append(("since", .number(Double(since)))) }
         if !skipped.isEmpty {
             let items = skipped.map {
                 JSONValue.object([("subjectType", .string($0.subjectType.rawValue)), ("ksefNumber", .string($0.ksefNumber))])
@@ -243,6 +255,12 @@ func updateLedger(
     }
     if ledger.duplicates > 0 { log("\(ledger.duplicates) duplicate lines in ledger.jsonl") }
     let year = warsawYear(now())
+    do {
+        if ledger.since == nil { try ledger.setSince(year) }
+    } catch {
+        log("ledger stopped: \(errorMessage(error))")
+        return false
+    }
     for subject in [Subject.buyer, .seller] {
         let unpaced = query(subject)
         let paced: Query = { window, pageOffset in
@@ -252,7 +270,7 @@ func updateLedger(
         }
         do {
             if case .partial(let reason) = try await syncLedger(
-                subject, ledger: ledger, query: paced, year: year, now: now, log: log
+                subject, ledger: ledger, query: paced, year: year, floorYear: ledger.since, now: now, log: log
             ) {
                 log("ledger \(subject.rawValue) stopped: \(reason)")
                 return false

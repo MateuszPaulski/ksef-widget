@@ -41,7 +41,7 @@ final class ShapeTests: XCTestCase {
         let dir = try write(shapes)
 
         XCTAssertEqual(try SettingsFile.load(dir.appendingPathComponent("settings.json")), settings, file: file, line: line)
-        XCTAssertTrue(try checkDataFolder(dir, settings: settings), file: file, line: line)
+        XCTAssertEqual(try checkDataFolder(dir, settings: settings), 1, file: file, line: line)
         var other = settings
         other.nip = "1111111111"
         XCTAssertThrowsError(try checkDataFolder(dir, settings: other), file: file, line: line)

@@ -148,6 +148,48 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), torn)
     }
 
+    func testARollbackBuildReadsTheV2Ledger() throws {
+        struct V1Entry: Decodable, Equatable {
+            let ksefNumber: String
+            let subjectType: String
+            let issueDate: String
+            let invoiceType: String
+            let currency: String
+            let netAmount: Double
+            let grossAmount: Double
+            let vatAmount: Double
+        }
+        let dir = try temporaryDirectory()
+        let ledger = try Ledger.open(dataDir: dir)
+        try ledger.add(ledgerEntry(metadata(), subject: .buyer))
+        try ledger.add(ledgerEntry(metadata(LATER, buyer: Buyer(identifier: .init(type: "VatUe", value: "DE1"), name: "K")), subject: .seller))
+
+        let lines = try text(dir.appendingPathComponent("ledger.jsonl")).split(separator: "\n")
+        let decoded = try lines.map { try JSONDecoder().decode(V1Entry.self, from: Data($0.utf8)) }
+
+        XCTAssertEqual(decoded.map(\.ksefNumber), [NUMBER, LATER])
+        XCTAssertEqual(decoded.map(\.netAmount), [43.6, 43.6])
+        XCTAssertEqual(decoded.map(\.subjectType), ["Subject2", "Subject1"])
+    }
+
+    func testSinceFollowsCompleteAtAndSurvivesRewrites() throws {
+        let dir = try temporaryDirectory()
+        let ledger = try Ledger.open(dataDir: dir)
+        try ledger.setSince(2025)
+        XCTAssertEqual(try text(dir.appendingPathComponent("ledger-state.json")), "{\"since\":2025}\n")
+
+        try ledger.skip(.buyer, SKIPPED)
+        try ledger.writeCompleteAt(instant("2026-11-26T13:00:41.123Z"))
+        try ledger.writeCheckpoint(.buyer, "a")
+
+        XCTAssertEqual(
+            try text(dir.appendingPathComponent("ledger-state.json")),
+            "{\"Subject2\":\"a\",\"completeAt\":\"2026-11-26T13:00:41.123Z\",\"since\":2025,"
+                + "\"skipped\":[{\"subjectType\":\"Subject2\",\"ksefNumber\":\"\(SKIPPED)\"}]}\n"
+        )
+        XCTAssertEqual(try Ledger.open(dataDir: dir).since, 2025)
+    }
+
     func testStateKeepsItsKeyOrder() throws {
         let dir = try temporaryDirectory()
         let ledger = try Ledger.open(dataDir: dir)

@@ -496,6 +496,8 @@ final class RunTests: XCTestCase {
         try Data("{\"nip\":\"\(nip)\",\"environment\":\"\(environment)\"}\n".utf8).write(to: dataDir.appendingPathComponent("identity.json"))
     }
 
+    private let versionTwoIdentity = "{\"nip\":\"5265877635\",\"environment\":\"test\",\"formatVersion\":2}\n"
+
     private func mismatchMessage(nip: String, environment: String) -> String {
         "Folder faktur zawiera dane innego podatnika lub środowiska (NIP \(nip), \(environment)). Wybierz inny folder w Ustawieniach."
     }
@@ -537,9 +539,7 @@ final class RunTests: XCTestCase {
         let summary = await KsefCore.run(r.options)
 
         XCTAssertEqual(summary.status, .complete)
-        XCTAssertEqual(
-            try text(r.dataDir.appendingPathComponent("identity.json")), "{\"nip\":\"5265877635\",\"environment\":\"test\"}\n"
-        )
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
         XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM] as NSDictionary)
     }
 
@@ -573,9 +573,7 @@ final class RunTests: XCTestCase {
         try adoptDataFolder(settings)
         try adoptDataFolder(settings)
 
-        XCTAssertEqual(
-            try text(dataDir.appendingPathComponent("identity.json")), "{\"nip\":\"5265877635\",\"environment\":\"test\"}\n"
-        )
+        XCTAssertEqual(try text(dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
         var other = settings
         other.environment = .prod
         XCTAssertThrowsError(try adoptDataFolder(other)) {
@@ -613,7 +611,7 @@ final class RunTests: XCTestCase {
         ])
         XCTAssertEqual(
             try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json")) as NSDictionary,
-            ["Subject2": HWM, "Subject1": HWM, "completeAt": KsefTime.iso(r.clock.now)] as NSDictionary
+            ["Subject2": HWM, "Subject1": HWM, "completeAt": KsefTime.iso(r.clock.now), "since": 2026] as NSDictionary
         )
         XCTAssertEqual(
             try yearSummary(r.snapshotURL),
@@ -832,19 +830,140 @@ final class RunTests: XCTestCase {
         let index = r.dataDir.appendingPathComponent("index.jsonl")
         try Data((try FormatsFixture.load().indexLines.joined(separator: "\n") + "\n").utf8).write(to: index)
         try Data("{\"checkpoint\":\"2026-11-26T05:00:00.0000000+00:00\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
-        let identityBefore = try Data(contentsOf: identity)
         let indexBefore = try Data(contentsOf: index)
 
         let summary = await KsefCore.run(r.options)
 
         XCTAssertEqual(summary.status, .complete)
-        XCTAssertEqual(try Data(contentsOf: identity), identityBefore)
+        XCTAssertEqual(try text(identity), versionTwoIdentity)
         XCTAssertEqual(try Data(contentsOf: index), indexBefore)
         XCTAssertEqual(try text(r.dataDir.appendingPathComponent("state.json")), "{\"checkpoint\":\"\(HWM)\"}\n")
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: r.dataDir.path)),
             ["identity.json", "index.jsonl", "ledger-state.json", "ledger.jsonl", "state.json"]
         )
+    }
+
+    private let v1Purchase =
+        "{\"ksefNumber\":\"5265877635-20261120-000001123456-AB\",\"subjectType\":\"Subject2\",\"issueDate\":\"2026-11-20\","
+        + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":100,\"grossAmount\":100.5,\"vatAmount\":0.5}\n"
+    private let v1Sale =
+        "{\"ksefNumber\":\"5265877635-20261120-000007123456-AB\",\"subjectType\":\"Subject1\",\"issueDate\":\"2026-11-20\","
+        + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":700,\"grossAmount\":700.5,\"vatAmount\":0.5}\n"
+    private let v1State = "{\"Subject2\":\"2026-11-26T06:59:00.1234567+00:00\",\"Subject1\":\"2026-11-26T06:59:00.1234567+00:00\",\"completeAt\":\"2026-11-25T10:00:00.000Z\"}\n"
+
+    /// A folder as the installed build left it: a version 1 identity, a checkpoint and its ledger.
+    private func prepareV1Folder(_ r: Rig) throws {
+        try writeIdentity(r.dataDir, nip: "5265877635", environment: "test")
+        try Data("{\"checkpoint\":\"\(HWM)\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        try Data((v1Purchase + v1Sale).utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
+        try Data(v1State.utf8).write(to: r.dataDir.appendingPathComponent("ledger-state.json"))
+    }
+
+    func testTheUpgradeRenamesAndRebuildsFromThePreviousYear() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try prepareV1Folder(r)
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        let rebuilt = try ledgerLines(r.dataDir)
+        XCTAssertEqual(rebuilt.count, 2)
+        XCTAssertTrue(rebuilt.allSatisfy { $0.contains("\"invoiceHash\":") && $0.contains("\"counterpartyType\":") })
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        let firstQueries = await metadataQueries(r)
+        XCTAssertEqual(firstQueries, 17)
+        XCTAssertEqual(
+            try yearSummary(r.snapshotURL),
+            ["text": "2026 netto · wydatki 100,00 PLN · przychody 700,00 PLN", "warning": false] as NSDictionary
+        )
+
+        _ = await KsefCore.run(r.options)
+
+        let secondQueries = await metadataQueries(r)
+        XCTAssertEqual(secondQueries - firstQueries, 3)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+    }
+
+    func testABackupNameInUseGetsASuffix() async throws {
+        let r = rig(invoices: [fakeInvoice(1)])
+        try prepareV1Folder(r)
+        try Data("older".utf8).write(to: r.dataDir.appendingPathComponent("ledger-v1.jsonl"))
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), "older")
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1-2.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1.json")))
+    }
+
+    func testARateLimitedRebuildResumesThePreviousYearForBothSubjects() async throws {
+        let limited = Locked(true)
+        let purchaseQueries = Locked(0)
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], metadataAnswer: { subject in
+            guard subject == "Subject2", limited.value else { return nil }
+            // The first Subject2 query lists the download; the ledger's third window is the fourth.
+            return purchaseQueries.update { count in
+                count += 1
+                return count == 4 ? FakeDownloadAnswer(status: 429, headers: ["Retry-After": "900"]) : nil
+            }
+        })
+        try prepareV1Folder(r)
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(try yearSummary(r.snapshotURL), ["text": "2026 · podsumowanie w przygotowaniu", "warning": true] as NSDictionary)
+        let ledgerState = try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))
+        XCTAssertEqual(ledgerState["since"] as? Int, 2025)
+        let checkpoint = try XCTUnwrap(ledgerState["Subject2"] as? String)
+        XCTAssertNil(ledgerState["Subject1"])
+        let before = await r.fake.metadataRequests.count
+
+        limited.value = false
+        _ = await KsefCore.run(r.options)
+
+        let second = await r.fake.metadataRequests.dropFirst(before)
+        XCTAssertEqual(second.first { $0.subject == "Subject1" }?.from, "2025-01-01T00:00:00+01:00")
+        XCTAssertTrue(second.contains { $0.subject == "Subject2" && $0.from == checkpoint })
+        XCTAssertEqual(
+            try yearSummary(r.snapshotURL),
+            ["text": "2026 netto · wydatki 100,00 PLN · przychody 700,00 PLN", "warning": false] as NSDictionary
+        )
+    }
+
+    func testNoUpgradeAfterAFailedLoginOrInADryRun() async throws {
+        let failed = rig(authStatus: FakeAuthStatus(code: 460, description: "Błąd certyfikatu"))
+        let dry = rig(invoices: [fakeInvoice(1)], dryRun: true)
+        for r in [failed, dry] {
+            try prepareV1Folder(r)
+            let identityBefore = try Data(contentsOf: r.dataDir.appendingPathComponent("identity.json"))
+
+            _ = await KsefCore.run(r.options)
+
+            XCTAssertEqual(try Data(contentsOf: r.dataDir.appendingPathComponent("identity.json")), identityBefore)
+            XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger.jsonl")), v1Purchase + v1Sale)
+            XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state.json")), v1State)
+            XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1.jsonl")))
+            XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1.json")))
+        }
+    }
+
+    func testANewFolderStartsAtVersionTwoWithoutRebuild() async throws {
+        let r = rig(invoices: [fakeInvoice(1)])
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2026)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 9)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1.jsonl")))
     }
 
     private let setupMessage = "Brak hasła klucza w Pęku kluczy (usługa local.ksef-daily-fetch.KsefWidget, konto key-password)"

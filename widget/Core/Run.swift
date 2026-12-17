@@ -56,9 +56,13 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
 
     do {
-        let hasMarker = try checkDataFolder(dataDir, settings: settings)
+        var folderVersion = try checkDataFolder(dataDir, settings: settings)
         folderChecked = true
-        if !hasMarker && !options.dryRun { try writeDataFolderMarker(dataDir, settings: settings) }
+        if folderVersion == nil && !options.dryRun {
+            try writeDataFolderMarker(dataDir, settings: settings)
+            folderVersion = currentFormatVersion
+        }
+        let upgradeLedger = folderVersion == 1
         let store = try Store.open(dataDir: dataDir, now: now, truncate: !options.dryRun, log: log)
         openedStore = store
         if store.tornLineDropped && !options.dryRun { reportNotes.append(tornLineNote("index.jsonl")) }
@@ -124,7 +128,15 @@ public func run(_ options: RunOptions) async -> RunSummary {
         quitStopped = outcome == .partial(quitStopReason)
         if outcome == .complete {
             syncLedgerAfterAnnouncing = {
-                await updateLedger(
+                if upgradeLedger {
+                    do {
+                        _ = try upgradeLedgerFolder(dataDir, settings: settings, since: warsawYear(now()) - 1, log: log)
+                    } catch {
+                        log("ledger stopped: \(errorMessage(error))")
+                        return false
+                    }
+                }
+                return await updateLedger(
                     dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested,
                     onTornLine: {
                         let section = "## Uruchomienie \(warsawTime(startedAt))\n\n\(tornLineNote("ledger.jsonl"))"
