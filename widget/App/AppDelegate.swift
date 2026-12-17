@@ -92,7 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openWidgetLink(_ url: URL) {
-        guard KsefLink.isAllowed(url), let settings = model.settingsState.settings else { return openLink(url) }
+        guard KsefLink.isAllowed(url) else { return openLink(url) }
+        guard let settings = model.settingsState.settings else {
+            logger.notice("widget link not in the index")
+            return openLink(url)
+        }
         Task {
             let ref = await Task.detached { invoiceRef(forViewUrl: url, settings: settings) }.value
             if let ref {

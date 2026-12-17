@@ -145,7 +145,7 @@ public func openInvoice(_ ref: InvoiceRef, settings: Settings, now: Date) -> Inv
         ))
     }
 
-    do { _ = try checkDataFolder(dataDir, settings: settings) } catch { return fail(.folder, errorMessage(error)) }
+    do { _ = try checkDataFolder(dataDir, settings: settings) } catch { return fail(.folder, displayText(errorMessage(error), limit: 300)) }
     guard ref.ksefNumber.wholeMatch(of: ksefNumberPattern) != nil else {
         return fail(.number, "Nieprawidłowy numer KSeF — nie można otworzyć faktury.")
     }
@@ -190,7 +190,7 @@ public func openInvoice(_ ref: InvoiceRef, settings: Settings, now: Date) -> Inv
     do {
         try verifyInvoiceHash(bytes, ksefNumber: ref.ksefNumber, expected: entry.invoiceHash)
     } catch {
-        return fail(.hash, "Plik faktury różni się od wersji z KSeF (inny skrót SHA-256) — podgląd wyłączony.", viewUrl: viewUrl, fileURL: fileURL)
+        return fail(.hash, "Plik faktury ma inny skrót SHA-256 niż zapisany przy pobraniu — podgląd wyłączony.", viewUrl: viewUrl, fileURL: fileURL)
     }
 
     let facts = InvoiceFacts(

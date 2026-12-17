@@ -82,6 +82,31 @@ final class InvoiceXmlTests: XCTestCase {
         XCTAssertEqual(InvoiceXmlError.encoding.text, "Plik faktury nie jest zapisany w UTF-8 — podgląd wyłączony.")
     }
 
+    func testRefusesUtf16WithoutABom() throws {
+        let dtd = try temporaryDirectory().appendingPathComponent("x.dtd")
+        let documents = [
+            "<?xml version=\"1.0\"?><!DOCTYPE Faktura SYSTEM \"file://\(dtd.path)\"><Faktura>&x;</Faktura>",
+            "<Faktura><P_2>FV/1</P_2></Faktura>",
+        ]
+        for text in documents {
+            for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
+                let xml = try XCTUnwrap(text.data(using: encoding))
+                XCTAssertNotNil(String(data: xml, encoding: .utf8), "valid UTF-8 by accident")
+                XCTAssertEqual(checkInvoiceBytes(xml), .encoding, "\(encoding.rawValue)")
+                XCTAssertEqual(failure(parseInvoiceXml(xml)), .encoding, "\(encoding.rawValue)")
+            }
+        }
+    }
+
+    func testRefusesANulByte() {
+        var xml = bytes("<Faktura><P_2>FV")
+        xml.append(0)
+        xml.append(bytes("/1</P_2></Faktura>"))
+
+        XCTAssertEqual(checkInvoiceBytes(xml), .encoding)
+        XCTAssertEqual(failure(parseInvoiceXml(xml)), .encoding)
+    }
+
     func testAllowsAUtf8BomAndADeclaredUtf8() throws {
         let withBom = Data([0xEF, 0xBB, 0xBF]) + (try invoiceFixture("fa3-minimal"))
         XCTAssertNil(failure(parseInvoiceXml(withBom)))

@@ -30,7 +30,7 @@ private func vat(_ label: String, _ net: String, _ vat: String, _ pln: String? =
 
 private let ksefNumber = "1234567890-20261210-ABCDEF012345-01"
 private let ksefSection = S("Dane z KSeF", [
-    F("Numer KSeF", ksefNumber), F("Przyjęta w KSeF", "10.12.2026 10:15"), F("Zgodność", "plik zgodny z KSeF (SHA-256)"),
+    F("Numer KSeF", ksefNumber), F("Przyjęta w KSeF", "10.12.2026 10:15"), F("Zgodność", "plik zgodny ze skrótem zapisanym przy pobraniu (SHA-256)"),
 ], style: .ksef)
 private let schemaSection = S("Dane techniczne", [F("Schemat", "FA (3)"), F("Wytworzono", "10.12.2026 09:30")])
 private let namespaceFa3 = "http://crd.gov.pl/wzor/2025/06/25/13775/"
@@ -335,6 +335,53 @@ final class InvoiceDocumentTests: XCTestCase {
         )])
     }
 
+    func testManyDistinctUnknownElementsAreHandledQuickly() throws {
+        let text = try fixtureText("fa3-minimal")
+            .replacingOccurrences(of: "</Fa>", with: (1...50_000).map { "<Nowy\($0)/>" }.joined() + "</Fa>")
+        let root = try parseInvoiceXml(Data(text.utf8)).get()
+        let facts = InvoiceFacts(
+            ksefNumber: ksefNumber, issueDate: "", invoiceNumber: "", permanentStorageDate: "2026-12-10T09:15:00+00:00",
+            viewUrl: nil, fileURL: URL(fileURLWithPath: "/tmp/x.xml")
+        )
+        let started = Date()
+
+        let document = buildInvoiceDocument(root, schema: invoiceSchema(root), facts: facts)
+
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        let names = (1...10).map { iso("Nowy\($0)") }.joined(separator: ", ")
+        XCTAssertEqual(document.notices, [SummaryNotice(
+            text: "Część danych faktury nie jest pokazana (" + names + " i inne) — pełną treść zobaczysz w KSeF.", tone: .warning
+        )])
+    }
+
+    func testUnknownElementNamesThatAreNotPlainAreNotShown() throws {
+        let document = try build("fa3-minimal", [("</Fa>", "<Nowy1/><Nowy\u{3164}/><\u{3164}\u{3164}\u{1160}/><Zażółć/><Nowy\u{0301}/><Nowy\u{200D}/><Nowy2/></Fa>")])
+        XCTAssertEqual(document.notices, [SummaryNotice(
+            text: "Część danych faktury nie jest pokazana (" + iso("Nowy1") + ", nieznany element, " + iso("Nowy2")
+                + ") — pełną treść zobaczysz w KSeF.",
+            tone: .warning
+        )])
+    }
+
+    func testAnOddSchemaCodeIsNotShown() throws {
+        for code in ["FA\u{202E}(2)", "FA (2)" + String(repeating: "x", count: 20), "FA\u{3164}", "FA (2)\u{200D}", "FA\u{FE0F}", "FA\u{0301}"] {
+            let document = try build("fa3-minimal", [("kodSystemowy=\"FA (3)\"", "kodSystemowy=\"\(code)\"")])
+            XCTAssertEqual(document.notices.first, SummaryNotice(
+                text: "Inna wersja schematu faktury (nieznana) — podgląd może być niepełny.", tone: .warning
+            ), code)
+            XCTAssertTrue(try section(document, "Dane techniczne").fields.contains(F("Schemat", "nieznany")), code)
+        }
+    }
+
+    func testTheVatTitleShowsOnlyAThreeLetterCurrency() throws {
+        XCTAssertEqual(try build("fa3-minimal").vatTitle, "Podsumowanie VAT (PLN)")
+        XCTAssertEqual(try build("fa3-eur").vatTitle, "Podsumowanie VAT (EUR)")
+        for code in ["eur", "EURO", "E\u{3164}R", "**x**", ""] {
+            let document = try build("fa3-minimal", [("<KodWaluty>PLN</KodWaluty>", "<KodWaluty>\(code)</KodWaluty>")])
+            XCTAssertEqual(document.vatTitle, "Podsumowanie VAT", code)
+        }
+    }
+
     func testTheClassificationCoversTheSchema() {
         XCTAssertEqual(invoiceElementUse.count, 45)
         XCTAssertEqual(invoiceElementUse["Faktura/Fa"]?.count, 53)
@@ -392,6 +439,18 @@ final class InvoiceDocumentTests: XCTestCase {
         XCTAssertEqual(document.total[0], F("Należność ogółem", "1e309"))
         XCTAssertTrue(try section(document, "Daty").fields.contains(F("Data wystawienia", "2026-13-01")))
         XCTAssertTrue(document.notices.contains(SummaryNotice(
+            text: "Niektóre kwoty lub daty mają nieprawidłowy zapis — pokazano je bez formatowania.", tone: .warning
+        )))
+    }
+
+    func testAZonelessGenerationTimeIsShownAsWritten() throws {
+        let zoneless = try build("fa3-minimal", [("<DataWytworzeniaFa>2026-12-10T08:30:00Z</DataWytworzeniaFa>", "<DataWytworzeniaFa>2026-12-10T08:30:00</DataWytworzeniaFa>")])
+        XCTAssertTrue(try section(zoneless, "Dane techniczne").fields.contains(F("Wytworzono", "10.12.2026 08:30")))
+        XCTAssertEqual(zoneless.notices, [])
+
+        let invalid = try build("fa3-minimal", [("<DataWytworzeniaFa>2026-12-10T08:30:00Z</DataWytworzeniaFa>", "<DataWytworzeniaFa>2026-13-10T08:30:00</DataWytworzeniaFa>")])
+        XCTAssertTrue(try section(invalid, "Dane techniczne").fields.contains(F("Wytworzono", "2026-13-10T08:30:00")))
+        XCTAssertTrue(invalid.notices.contains(SummaryNotice(
             text: "Niektóre kwoty lub daty mają nieprawidłowy zapis — pokazano je bez formatowania.", tone: .warning
         )))
     }

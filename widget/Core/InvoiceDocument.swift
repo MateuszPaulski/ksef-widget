@@ -1,5 +1,8 @@
 import Foundation
 
+nonisolated(unsafe) private let elementNamePattern = /[A-Za-z0-9_]{1,40}/
+nonisolated(unsafe) private let schemaCodePattern = /[A-Za-z0-9 ()_.\-]{1,20}/
+
 public enum InvoiceSectionStyle: Sendable { case plain, ksef, issuer }
 
 public struct InvoiceField: Equatable, Sendable {
@@ -36,6 +39,7 @@ public struct InvoiceDocument: Equatable, Sendable {
     public let lines: [InvoiceLine]
     public let orderLines: [InvoiceLine]
     public let vatCurrency: String
+    public let vatTitle: String
     public let vatRows: [InvoiceVatRow]
     public let showsPlnVat: Bool
     public let total: [InvoiceField]
@@ -323,6 +327,19 @@ private struct LineNames {
     )
 }
 
+/// Holds one name more than the notice lists, which is enough to tell that there are more.
+private struct NotShownNames {
+    static let listed = 10
+    private(set) var list: [String] = []
+    private var seen: Set<String> = []
+    var isFull: Bool { list.count > Self.listed }
+
+    mutating func add(_ name: String) {
+        guard !isFull, seen.insert(name).inserted else { return }
+        list.append(name)
+    }
+}
+
 private enum PartyKind { case seller, buyer, third }
 
 private final class Reader {
@@ -383,7 +400,7 @@ private final class Reader {
 
     func date(_ node: XmlNode?) -> [Part] { formatted(node, plainDate) }
 
-    func dateTime(_ node: XmlNode?) -> [Part] { formatted(node, warsawDateTime) }
+    func dateTime(_ node: XmlNode?) -> [Part] { formatted(node, invoiceDateTime) }
 
     func label(_ node: XmlNode?, _ labels: [String: String]) -> [Part] {
         guard let node else { return [] }
@@ -400,7 +417,7 @@ private final class Reader {
 
     // MARK: Unknown elements
 
-    func scan(_ node: XmlNode, _ path: String, names: inout [String], hasAttachment: inout Bool) {
+    func scan(_ node: XmlNode, _ path: String, names: inout NotShownNames, hasAttachment: inout Bool) {
         let uses = invoiceElementUse[path] ?? [:]
         for child in node.children {
             let childPath = path + "/" + child.name
@@ -410,14 +427,11 @@ private final class Reader {
             case .silent?:
                 break
             case .noticed(let name)?:
-                if name == attachmentName {
-                    hasAttachment = true
-                } else if !names.contains(name) {
-                    names.append(name)
-                }
+                if name == attachmentName { hasAttachment = true } else { names.add(name) }
             case nil:
-                let name = isolated(displayText(child.name, limit: 40))
-                if !names.contains(name) { names.append(name) }
+                if !names.isFull {
+                    names.add(child.name.wholeMatch(of: elementNamePattern) == nil ? "nieznany element" : isolated(child.name))
+                }
             }
         }
     }
@@ -665,7 +679,7 @@ private final class Reader {
     func technical(versionCode: String?) -> InvoiceSection? {
         let header = root.child("Naglowek")
         var fields = Fields()
-        fields.add("Schemat", versionCode.map { $0.isEmpty ? [.text("nieznana")] : [.issuer($0)] } ?? [.text("FA (3)")])
+        fields.add("Schemat", versionCode.map { $0.isEmpty ? [.text("nieznany")] : [.issuer($0)] } ?? [.text("FA (3)")])
         fields.add("Wytworzono", dateTime(header.child("DataWytworzeniaFa")))
         fields.add("Program wystawcy", issuer(header.child("SystemInfo")))
         return section("Dane techniczne", fields)
@@ -688,7 +702,7 @@ private final class Reader {
         var ksef = Fields()
         ksef.add("Numer KSeF", issuer(facts.ksefNumber, 50))
         ksef.add("Przyjęta w KSeF", warsawDateTime(facts.permanentStorageDate).map { [.text($0)] } ?? issuer(facts.permanentStorageDate, 40))
-        ksef.add("Zgodność", [.text("plik zgodny z KSeF (SHA-256)")])
+        ksef.add("Zgodność", [.text("plik zgodny ze skrótem zapisanym przy pobraniu (SHA-256)")])
         ksef.add("Link weryfikacyjny", facts.viewUrl.map { [.text($0.absoluteString)] } ?? [])
         var head = [section("Dane z KSeF", ksef, .ksef), dates(fa, kind: kind), party(root.child("Podmiot1"), .seller), party(root.child("Podmiot2"), .buyer)]
         head += capped(root.children("Podmiot3"), "Podmiot trzeci").map { party($0, .third) }
@@ -719,11 +733,14 @@ private final class Reader {
         total.add("Wartość zamówienia", amount(fa.child("Zamowienie").child("WartoscZamowienia")))
 
         var versionCode: String?
-        if case .otherVersion(let code) = schema { versionCode = displayText(code ?? "", limit: 40) }
+        if case .otherVersion(let code) = schema {
+            let plain = code?.trimmingCharacters(in: .whitespacesAndNewlines)
+            versionCode = plain?.wholeMatch(of: schemaCodePattern) == nil ? "" : plain
+        }
         if case .unsupported = schema { versionCode = "" }
         let tail = [notes(fa), payment(fa), terms(fa), issuerNotes(fa), registers(), technical(versionCode: versionCode)]
 
-        var names: [String] = []
+        var names = NotShownNames()
         var hasAttachment = false
         scan(root, "Faktura", names: &names, hasAttachment: &hasAttachment)
         var notices: [SummaryNotice] = []
@@ -734,8 +751,8 @@ private final class Reader {
         if hasAttachment {
             notices.append(SummaryNotice(text: "Faktura ma załącznik, którego podgląd nie pokazuje — zobacz go w KSeF.", tone: .warning))
         }
-        if !names.isEmpty {
-            let list = names.prefix(10).joined(separator: ", ") + (names.count > 10 ? " i inne" : "")
+        if !names.list.isEmpty {
+            let list = names.list.prefix(NotShownNames.listed).joined(separator: ", ") + (names.isFull ? " i inne" : "")
             notices.append(SummaryNotice(text: "Część danych faktury nie jest pokazana (\(list)) — pełną treść zobaczysz w KSeF.", tone: .warning))
         }
         if invalid {
@@ -750,7 +767,8 @@ private final class Reader {
 
         return InvoiceDocument(
             title: title, notices: notices, head: head.compactMap { $0 }, grossBased: grossBased, lines: lines, orderLines: orders,
-            vatCurrency: currency, vatRows: vatRows, showsPlnVat: vatRows.contains { $0.vatPln != nil }, total: total.items,
+            vatCurrency: currency, vatTitle: isCode ? "Podsumowanie VAT (\(currency))" : "Podsumowanie VAT", vatRows: vatRows,
+            showsPlnVat: vatRows.contains { $0.vatPln != nil }, total: total.items,
             tail: tail.compactMap { $0 }, viewUrl: facts.viewUrl, fileURL: facts.fileURL, ksefNumber: facts.ksefNumber,
             issueDate: facts.issueDate, invoiceNumber: displayText(facts.invoiceNumber, limit: 256)
         )
