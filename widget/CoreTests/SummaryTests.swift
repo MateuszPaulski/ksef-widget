@@ -3,6 +3,7 @@ import XCTest
 
 private let NOW = instant("2026-12-15T10:00:00Z")
 private let nbsp = "\u{a0}"
+private let HASH = String(repeating: "h", count: 43) + "="
 
 private struct Party {
     var type: String?
@@ -27,7 +28,7 @@ final class SummaryTests: XCTestCase {
 
     private func line(
         _ subject: Subject, _ date: String, _ party: Party? = nil, net: Double, vat: Double = 0, currency: String = "PLN",
-        type: String = "Vat", number: String? = nil, hash: String? = "hash"
+        type: String = "Vat", number: String? = nil, hash: String? = HASH
     ) -> LedgerEntry {
         counter += 1
         let digits = date.replacingOccurrences(of: "-", with: "")
@@ -128,7 +129,7 @@ final class SummaryTests: XCTestCase {
     private func supplierEntries() -> [LedgerEntry] {
         [
             line(.buyer, "2026-02-01", nip("2222222222", "Beta stara"), net: 200, number: "FV/1"),
-            line(.buyer, "2026-03-01", nip("2222222222", "Beta Sp. z o.o."), net: 300, number: "FV/2", hash: "hash/+="),
+            line(.buyer, "2026-03-01", nip("2222222222", "Beta Sp. z o.o."), net: 300, number: "FV/2", hash: String(repeating: "h", count: 40) + "/+x="),
             line(.buyer, "2026-03-02", nip("1111111111", "Alfa"), net: 300),
             line(.buyer, "2026-03-03", net: 50),
             line(.buyer, "2026-03-04", nip("3333333333"), net: 40),
@@ -174,7 +175,8 @@ final class SummaryTests: XCTestCase {
         XCTAssertNil(rest.identifier)
         XCTAssertEqual(rest.amount, "11,00 PLN")
         XCTAssertEqual(rest.count, "2 faktury")
-        XCTAssertEqual(rest.invoices.map(\.text), ["01.04.2026 · FV/KONIEC · 1,00 PLN", "01.03.2026 · FV/1 · 10,00 PLN"])
+        XCTAssertEqual(rest.invoices.map(\.text), ["01.04.2026 · FV/KONIEC", "01.03.2026 · FV/1"])
+        XCTAssertEqual(rest.invoices.map(\.amount), ["1,00 PLN", "10,00 PLN"])
         XCTAssertEqual(rest.invoices.map(\.excludable), [true, true])
     }
 
@@ -226,21 +228,23 @@ final class SummaryTests: XCTestCase {
 
     func testPartyRowsListTheirInvoicesWithLinks() throws {
         let entries = supplierEntries() + [
-            line(.seller, "2026-04-01", Party(type: "Nip", id: "6666666666", name: "Klient"), net: 20, number: "FS/1", hash: "klient"),
+            line(.seller, "2026-04-01", Party(type: "Nip", id: "6666666666", name: "Klient"), net: 20, number: "FS/1", hash: String(repeating: "k", count: 43) + "="),
             line(.seller, "2026-04-02", Party(type: "Nip", id: "6666666666", name: "Klient"), net: 5, type: "Kor", number: "FS/2", hash: nil),
         ]
 
         let year = try XCTUnwrap(load(try folder(entries)).years.first)
 
         let beta = try XCTUnwrap(year.suppliers.first)
-        XCTAssertEqual(beta.invoices.map(\.text), ["01.03.2026 · FV/2 · 300,00 PLN", "01.02.2026 · FV/1 · 200,00 PLN"])
-        XCTAssertEqual(beta.invoices.first?.url, "https://qr.ksef.mf.gov.pl/invoice/2222222222/01-03-2026/hash_-")
+        XCTAssertEqual(beta.invoices.map(\.text), ["01.03.2026 · FV/2", "01.02.2026 · FV/1"])
+        XCTAssertEqual(beta.invoices.map(\.amount), ["300,00 PLN", "200,00 PLN"])
+        XCTAssertEqual(beta.invoices.first?.url, "https://qr.ksef.mf.gov.pl/invoice/2222222222/01-03-2026/\(String(repeating: "h", count: 40))_-x")
         XCTAssertEqual(beta.invoices.map(\.excludable), [true, true])
         XCTAssertEqual(beta.invoices.map(\.excluded), [false, false])
         XCTAssertTrue(beta.invoices.allSatisfy { $0.id.hasPrefix("2222222222-") })
         let client = try XCTUnwrap(year.clients.first)
-        XCTAssertEqual(client.invoices.map(\.text), ["02.04.2026 · FS/2 · 5,00 PLN · Kor", "01.04.2026 · FS/1 · 20,00 PLN"])
-        XCTAssertEqual(client.invoices.map(\.url), [nil, "https://qr.ksef.mf.gov.pl/invoice/5265877635/01-04-2026/klient"])
+        XCTAssertEqual(client.invoices.map(\.text), ["02.04.2026 · FS/2 · Kor", "01.04.2026 · FS/1"])
+        XCTAssertEqual(client.invoices.map(\.amount), ["5,00 PLN", "20,00 PLN"])
+        XCTAssertEqual(client.invoices.map(\.url), [nil, "https://qr.ksef.mf.gov.pl/invoice/5265877635/01-04-2026/\(String(repeating: "k", count: 43))"])
         XCTAssertEqual(client.invoices.map(\.excludable), [false, false])
     }
 
@@ -367,8 +371,59 @@ final class SummaryTests: XCTestCase {
 
         let invoices = try XCTUnwrap(load(try folder(entries)).years.first?.suppliers.first?.invoices)
 
-        XCTAssertEqual(invoices[0].text, "03.01.2026 · \(String(repeating: "A", count: 59))… · 1,00 PLN")
-        XCTAssertEqual(invoices[1].text, "02.01.2026 · FV/1 · 2,00 PLN")
+        XCTAssertEqual(invoices[0].text, "03.01.2026 · \(String(repeating: "A", count: 59))…")
+        XCTAssertEqual(invoices[0].amount, "1,00 PLN")
+        XCTAssertEqual(invoices[1].text, "02.01.2026 · FV/1")
+        XCTAssertEqual(invoices[1].amount, "2,00 PLN")
+    }
+
+    func testANumberCannotFakeTheAmount() throws {
+        let fake = "FV · 12,00 PLN " + String(repeating: "9", count: 50)
+        let entries = [line(.buyer, "2026-01-02", nip("1111111111"), net: 300, number: fake)]
+
+        let row = try XCTUnwrap(load(try folder(entries)).years.first?.suppliers.first?.invoices.first)
+
+        XCTAssertEqual(row.amount, "300,00 PLN")
+        XCTAssertTrue(row.text.hasPrefix("02.01.2026 · FV · 12,00 PLN "))
+        XCTAssertFalse(row.text.contains("300,00"))
+    }
+
+    func testOnlyCheckedValuesMakeALink() throws {
+        let valid = String(repeating: "A", count: 43) + "="
+        let hashes = [valid, "../../x?y#z", String(repeating: "A", count: 43), String(repeating: "A", count: 44) + "=", nil]
+        var entries = hashes.map { line(.buyer, "2026-01-02", nip("1111111111"), net: 1, hash: $0) }
+        entries.append(line(.buyer, "2026-01-03\u{202E}x", nip("1111111111"), net: 1, hash: valid))
+        entries.append(line(.buyer, "2026-1-4", nip("1111111111"), net: 1, hash: valid))
+
+        let rows = try XCTUnwrap(load(try folder(entries)).years.first?.suppliers.first?.invoices)
+
+        let byNumber = Dictionary(uniqueKeysWithValues: rows.map { ($0.text.split(separator: "·")[1].trimmingCharacters(in: .whitespaces), $0.url) })
+        XCTAssertEqual(rows.compactMap(\.url), ["https://qr.ksef.mf.gov.pl/invoice/1111111111/02-01-2026/\(String(repeating: "A", count: 43))"])
+        XCTAssertEqual(byNumber.count, 7)
+        XCTAssertFalse(rows.contains { $0.text.contains("\u{202E}") })
+        XCTAssertTrue(rows.contains { $0.text.hasPrefix("2026-01-03x · ") })
+    }
+
+    func testACurrencyIsShownAsIsOnlyWhenItIsThreeCapitals() throws {
+        let entries = [
+            line(.buyer, "2026-01-02", nip("1111111111", "A"), net: 10, currency: "\u{202E}EUR"),
+            line(.buyer, "2026-01-03", nip("2222222222", "B"), net: 20, currency: "gbp"),
+            line(.buyer, "2026-01-04", nip("3333333333", "C"), net: 30, currency: "\u{200E}"),
+            line(.buyer, "2026-01-05", nip("4444444444", "D"), net: 40, currency: "DOLARY **x**"),
+            line(.seller, "2026-01-06", nip("5555555555", "E"), net: 50, currency: "USD"),
+        ]
+
+        let content = load(try folder(entries))
+        let year = try XCTUnwrap(content.years.first)
+
+        let shown = year.suppliers.flatMap { [$0.amount] + $0.invoices.map(\.amount) } + year.months[0].expenses
+        XCTAssertFalse(shown.joined().contains("\u{202E}") || shown.joined().contains("\u{200E}"))
+        XCTAssertEqual(year.months[0].expenses, ["0,00 PLN", "+ 40,00 DO…", "+ 20,00 gbp", "+ 30,00 ?", "+ 10,00 EUR"])
+        XCTAssertEqual(
+            year.suppliers.map(\.amount), ["0,00 PLN + 10,00 EUR", "0,00 PLN + 20,00 gbp", "0,00 PLN + 30,00 ?", "0,00 PLN + 40,00 DO…"]
+        )
+        XCTAssertEqual(year.suppliers.flatMap { $0.invoices.map(\.amount) }, ["10,00 EUR", "20,00 gbp", "30,00 ?", "40,00 DO…"])
+        XCTAssertEqual(year.months[0].incomes, ["0,00 PLN", "+ 50,00 USD"])
     }
 
     func testInvoicesLabel() {
@@ -553,7 +608,7 @@ final class SummaryTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(before.years.first).captionNote)
         XCTAssertEqual(year.suppliers, try XCTUnwrap(before.years.first).suppliers.map { party in
             PartyRow(id: party.id, name: party.name, identifier: party.identifier, amount: party.amount, count: party.count,
-                     invoices: party.invoices.map { InvoiceRow(id: $0.id, text: $0.text, url: $0.url, excludable: $0.excludable, excluded: $0.id == excludedLine.ksefNumber) })
+                     invoices: party.invoices.map { InvoiceRow(id: $0.id, text: $0.text, amount: $0.amount, url: $0.url, excludable: $0.excludable, excluded: $0.id == excludedLine.ksefNumber) })
         })
         XCTAssertEqual(year.suppliers.flatMap(\.invoices).filter(\.excluded).map(\.id), [excludedLine.ksefNumber])
         XCTAssertEqual(yearSummary(dataDir: dir, ledgerCompleted: true, now: NOW), yearLine)

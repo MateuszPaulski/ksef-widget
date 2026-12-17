@@ -46,7 +46,7 @@ final class SummaryLoadingTests: XCTestCase {
 
     func testOnlyAPurchaseRowCanBeExcluded() throws {
         let file = try temporaryDirectory().appendingPathComponent("app/estimate-exclusions.json")
-        func row(excludable: Bool) -> InvoiceRow { InvoiceRow(id: A, text: "t", url: nil, excludable: excludable, excluded: false) }
+        func row(excludable: Bool) -> InvoiceRow { InvoiceRow(id: A, text: "t", amount: "1,00 PLN", url: nil, excludable: excludable, excluded: false) }
 
         XCTAssertFalse(try setExclusion(of: row(excludable: false), excluded: true, url: file))
         XCTAssertFalse(exists(file))

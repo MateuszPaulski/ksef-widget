@@ -240,6 +240,13 @@ private struct InvoiceLine: View {
                 text
             }
             Spacer(minLength: 8)
+            Text(verbatim: row.amount)
+                .font(amountFont)
+                .strikethrough(row.excluded)
+                .foregroundStyle(row.excluded ? .secondary : .primary)
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(2)
             if row.excludable {
                 Toggle(
                     "Pomiń w szacunku",

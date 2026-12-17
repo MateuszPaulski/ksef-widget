@@ -110,6 +110,9 @@ final class SummaryRenderTests: XCTestCase {
         return loadSummary(settings: settings(dir, period: .monthly, permille: 120), now: NOW, exclusionsURL: try exclusions([excluded]), salesProblem: nil)
     }
 
+    /// 60 wide characters with a believable amount inside: the real one must stay visible next to it.
+    private let fakeAmountNumber = String(repeating: "Ｗ", count: 21) + " · 12,00 PLN " + String(repeating: "Ｗ", count: 26)
+
     private func hostile() throws -> SummaryContent {
         let names = [
             "**Evil** [x](https://e.example)", "\u{202E}LTR override", String(repeating: "Bardzo Długa Nazwa ", count: 11),
@@ -123,7 +126,7 @@ final class SummaryRenderTests: XCTestCase {
                 number: "FV/**\(offset)** [x](https://e.example)\u{202E}", party: party
             ))
         }
-        ledger += text(Line(subject: "Subject2", date: "2026-03-15", net: 40, vat: 0, currency: "EUR", number: "EU/1", party: ("Nip", "7010000001", names[0])))
+        ledger += text(Line(subject: "Subject2", date: "2026-03-15", net: 40, vat: 0, currency: "EUR", number: fakeAmountNumber, party: ("Nip", "7010000001", names[0])))
         ledger += text(Line(subject: "Subject2", date: "2026-03-16", net: 25, vat: 0, currency: "USD", number: "US/1", party: ("Nip", "7010000002", names[1])))
         let duplicated = text(Line(subject: "Subject1", date: "2026-03-20", net: 5000, vat: 1150, number: "FS/1", party: ("None", "", "")), number: "5265877635-20260320-000001123456-AB")
         ledger += duplicated + duplicated
@@ -166,6 +169,9 @@ final class SummaryRenderTests: XCTestCase {
     func testRenderHostile() throws {
         let content = try hostile()
         XCTAssertEqual(content.notices.count, 4)
+        XCTAssertEqual(fakeAmountNumber.count, 60)
+        let evil = try XCTUnwrap(content.years.first?.suppliers.first { $0.id == EVIL })
+        XCTAssertTrue(evil.invoices.contains { $0.amount == "40,00 EUR" && $0.text.contains("12,00 PLN") })
         try render(content, name: "summary-hostile", expanded: [EVIL])
     }
 

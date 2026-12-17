@@ -1,5 +1,7 @@
 import Foundation
 
+nonisolated(unsafe) private let currencyPattern = /[A-Z]{3}/
+
 /// Sums of money in whole grosze, per currency.
 struct Totals: Equatable, ExpressibleByDictionaryLiteral {
     private(set) var sums: [String: Int64] = [:]
@@ -28,7 +30,14 @@ struct Totals: Equatable, ExpressibleByDictionaryLiteral {
     var isZero: Bool { sums.values.allSatisfy { $0 == 0 } }
 }
 
-func formatGrosze(_ grosze: Int64, _ currency: String) -> String { formatAmount(Double(grosze) / 100, currency) }
+/// A currency from the ledger is shown as is only when it is three capitals; anything else is cut down like any other text.
+func currencyText(_ code: String) -> String {
+    if code.wholeMatch(of: currencyPattern) != nil { return code }
+    let shown = displayText(code, limit: 3)
+    return shown.isEmpty ? "?" : shown
+}
+
+func formatGrosze(_ grosze: Int64, _ currency: String) -> String { formatAmount(Double(grosze) / 100, currencyText(currency)) }
 
 /// PLN always, then every other currency with a non-zero sum, codes ascending.
 func formatTotals(_ totals: Totals) -> String {

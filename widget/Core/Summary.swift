@@ -19,7 +19,9 @@ public struct MonthRow: Equatable, Sendable, Identifiable {
 
 public struct InvoiceRow: Equatable, Sendable, Identifiable {
     public let id: String  // KSeF number
+    /// Date, number and type; the amount is its own field so that no number can fake one.
     public let text: String
+    public let amount: String
     public let url: String?
     public let excludable: Bool
     public let excluded: Bool
@@ -77,6 +79,7 @@ private let nameLimit = 120
 private let invoiceNumberLimit = 60
 private let identifierLimit = 40
 private let messageLimit = 300
+nonisolated(unsafe) private let invoiceHashPattern = /[A-Za-z0-9+\/]{43}=/  // SHA-256, Base64
 private let unreadableLedger = "Uszkodzony plik ledger.jsonl"
 
 /// The noun after the count: 1 faktura, 2–4 faktury (not 12–14), else faktur.
@@ -171,15 +174,16 @@ private func invoiceRow(_ priced: PricedEntry, settings: Settings, excluded: Set
     let entry = priced.entry
     var number = displayText(entry.invoiceNumber ?? "", limit: invoiceNumberLimit)
     if number.isEmpty { number = displayText(entry.ksefNumber, limit: invoiceNumberLimit) }
-    var text = "\(polishDate(entry.issueDate)) · \(number) · \(formatGrosze(priced.net, entry.currency))"
+    let dateIsValid = entry.issueDate.wholeMatch(of: issueDatePattern) != nil
+    var text = "\(dateIsValid ? polishDate(entry.issueDate) : displayText(entry.issueDate, limit: 20)) · \(number)"
     if entry.invoiceType != "Vat" { text += " · " + displayText(entry.invoiceType, limit: 20) }
     let sellerNip = entry.subjectType == .buyer ? entry.counterpartyId : settings.nip
     var url: String?
-    if let hash = entry.invoiceHash, let sellerNip, !sellerNip.isEmpty {
+    if dateIsValid, let hash = entry.invoiceHash, hash.wholeMatch(of: invoiceHashPattern) != nil, let sellerNip, !sellerNip.isEmpty {
         url = invoiceViewUrl(settings.environment, sellerNip: sellerNip, issueDate: entry.issueDate, invoiceHash: hash)
     }
     return InvoiceRow(
-        id: entry.ksefNumber, text: text, url: url,
+        id: entry.ksefNumber, text: text, amount: formatGrosze(priced.net, entry.currency), url: url,
         excludable: entry.subjectType == .buyer && entry.ksefNumber.wholeMatch(of: ksefNumberPattern) != nil,
         excluded: entry.subjectType == .buyer && excluded.contains(entry.ksefNumber)
     )
