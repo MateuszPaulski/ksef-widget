@@ -134,12 +134,26 @@ private func screenGroups(_ blocks: [InvoiceBlock]) -> [ScreenGroup] {
     return groups
 }
 
-private extension InvoiceBlock {
+extension InvoiceBlock {
     var isLine: Bool {
         switch self {
         case .line, .orderLine: true
         default: false
         }
+    }
+}
+
+/// Pinned text, 7 pt: every PDF page says that it is not the official visualisation.
+struct InvoicePdfFooter: View {
+    let ksefNumber: String
+    let page: Int
+    let pageCount: Int
+
+    var body: some View {
+        Text(verbatim: "Numer KSeF \(ksefNumber) · Podgląd pliku XML z KSeF, nie oficjalna wizualizacja · Strona \(page) z \(pageCount)")
+            .font(.system(size: 7))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 }
 

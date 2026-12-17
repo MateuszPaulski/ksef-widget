@@ -1,6 +1,11 @@
+import AppKit
+import KsefCore
 import PDFKit
 import SwiftUI
 import XCTest
+
+private let number = "1234567890-20261210-ABCDEF012345-01"
+private let a4 = CGSize(width: 595.28, height: 841.89)
 
 // In memory only: no window, no panel, no file. The PDF is made with ImageRenderer into a Quartz context over a Data consumer.
 @MainActor
@@ -17,6 +22,205 @@ final class InvoicePDFTests: XCTestCase {
         context.closePDF()
         return data as Data
     }
+
+    // MARK: documents
+
+    private func fixture(_ name: String, _ edits: [(String, String)] = []) throws -> String {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("CoreTests/InvoiceFixtures/\(name).xml")
+        var text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        for (old, new) in edits {
+            XCTAssertTrue(text.contains(old), old)
+            text = text.replacingOccurrences(of: old, with: new)
+        }
+        return text
+    }
+
+    private func document(xml text: String) throws -> InvoiceDocument {
+        let facts = InvoiceFacts(
+            ksefNumber: number, issueDate: "2026-12-10", invoiceNumber: "FV/2026/12/0101",
+            permanentStorageDate: "2026-12-10T09:15:00.1234567+00:00", viewUrl: nil,
+            fileURL: URL(fileURLWithPath: "/tmp/ksef-render/invoices/2026/12/\(number).xml")
+        )
+        return try invoiceDocument(xml: Data(text.utf8), facts: facts).get()
+    }
+
+    private func document(_ name: String, _ edits: [(String, String)] = []) throws -> InvoiceDocument {
+        try document(xml: fixture(name, edits))
+    }
+
+    private func hostile() throws -> InvoiceDocument {
+        try document("fa3-minimal", [
+            ("<P_2>FV/2026/12/0002</P_2>", "<P_2>**x** [y](https://e.example)&#x202E;abc</P_2>"),
+            ("<Nazwa>Dostawca Przykładowy Sp. z o.o.</Nazwa>", "<Nazwa>https://evil.example/" + String(repeating: "A", count: 600) + "</Nazwa>"),
+            ("<P_1>2026-12-10</P_1>", "<P_1>2026-12-10</P_1><P_1M>a&#10;b</P_1M>"),
+            ("</RodzajFaktury>", "</RodzajFaktury><DodatkowyOpis><Klucz>Do zapłaty</Klucz><Wartosc>https://pay.example/x 0,00 PLN</Wartosc></DodatkowyOpis>"),
+        ])
+    }
+
+    private func fiveHundredLines() throws -> InvoiceDocument {
+        let text = try fixture("fa3-minimal")
+        let start = try XCTUnwrap(text.range(of: "<FaWiersz>"))
+        let end = try XCTUnwrap(text.range(of: "</FaWiersz>"))
+        let row = String(text[start.lowerBound..<end.upperBound])
+        let rows = (1...500).map { row.replacingOccurrences(of: "<NrWierszaFa>1</NrWierszaFa>", with: "<NrWierszaFa>\($0)</NrWierszaFa>") }
+        return try document(xml: text.replacingOccurrences(of: row, with: rows.joined()))
+    }
+
+    private func pdf(_ data: Data) throws -> PDFDocument { try XCTUnwrap(PDFDocument(data: data)) }
+
+    private func strings(_ document: PDFDocument) -> [String] {
+        (0..<document.pageCount).map { document.page(at: $0)?.string ?? "" }
+    }
+
+    private func height(of view: some View) -> CGFloat {
+        var height: CGFloat = 0
+        ImageRenderer(content: view).render { size, _ in height = size.height }
+        return height
+    }
+
+    private func bitmap(_ page: PDFPage, scale: CGFloat = 1) throws -> NSBitmapImageRep {
+        let image = page.thumbnail(of: CGSize(width: 595 * scale, height: 842 * scale), for: .mediaBox)
+        return try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+    }
+
+    // MARK: the maker
+
+    func testPdfTextIsExtractable() throws {
+        let minimal = try pdf(InvoicePDF.make(document("fa3-minimal")))
+        XCTAssertEqual(minimal.pageCount, 1)
+        let text = try XCTUnwrap(minimal.page(at: 0)?.string)
+        for expected in [
+            "Faktura nr", number, "Należność ogółem", "123,00", "Podgląd pliku XML z KSeF, nie oficjalna wizualizacja", "Strona 1 z 1",
+        ] {
+            XCTAssertTrue(text.contains(expected), expected + "\n" + text)
+        }
+
+        let full = try document("fa3-full")
+        let pages = try XCTUnwrap(InvoicePDF.pageBreaks(for: full)).pages.count
+        let made = try pdf(InvoicePDF.make(full))
+        XCTAssertEqual(made.pageCount, pages)
+        XCTAssertTrue(strings(made)[0].contains("Strona 1 z \(pages)"))
+        XCTAssertTrue(strings(made).joined().contains("460,15"))
+    }
+
+    func testFiveHundredLinesPaginateWithRepeatedHeaders() throws {
+        let document = try fiveHundredLines()
+        let breaks = try XCTUnwrap(InvoicePDF.pageBreaks(for: document))
+        let made = try pdf(InvoicePDF.make(document))
+        XCTAssertEqual(made.pageCount, breaks.pages.count)
+        XCTAssertGreaterThanOrEqual(made.pageCount, 2)
+        for index in 0..<made.pageCount {
+            let box = try XCTUnwrap(made.page(at: index)).bounds(for: .mediaBox)
+            XCTAssertEqual(box.width, 595.28, accuracy: 0.01)
+            XCTAssertEqual(box.height, 841.89, accuracy: 0.01)
+        }
+        let texts = strings(made)
+        for text in texts.dropFirst() { XCTAssertTrue(text.contains("Cena jedn. netto")) }
+        XCTAssertTrue(texts.last?.contains("Strona \(texts.count) z \(texts.count)") == true)
+    }
+
+    func testPdfPagesHaveNoAnnotations() throws {
+        for document in [try document("fa3-full"), try hostile()] {
+            let made = try pdf(InvoicePDF.make(document))
+            for index in 0..<made.pageCount { XCTAssertTrue(made.page(at: index)?.annotations.isEmpty == true) }
+        }
+    }
+
+    func testPdfCarriesNoInvoiceMetadata() throws {
+        let attributes = try pdf(InvoicePDF.make(document("fa3-full"))).documentAttributes ?? [:]
+        let keys = Set(attributes.keys.compactMap { $0 as? String })
+        let forbidden: [PDFDocumentAttribute] = [.titleAttribute, .authorAttribute, .subjectAttribute, .keywordsAttribute, .creatorAttribute]
+        for key in forbidden { XCTAssertFalse(keys.contains(key.rawValue), key.rawValue) }
+        XCTAssertTrue(keys.isSubset(of: quartzKeys), "\(keys.subtracting(quartzKeys).sorted())")
+    }
+
+    func testHostileTextHasNoBidiOverrideAndStaysLiteral() throws {
+        let made = try pdf(InvoicePDF.make(hostile()))
+        let text = strings(made).joined().replacingOccurrences(of: "\u{2068}", with: "").replacingOccurrences(of: "\u{2069}", with: "")
+        XCTAssertFalse(text.contains("\u{202E}"))
+        XCTAssertTrue(text.contains("**x** [y](https://e.example)abc"), text)
+        XCTAssertTrue(text.contains("https://evil.example/"))
+        XCTAssertTrue(text.contains("https://pay.example/x 0,00 PLN"))
+    }
+
+    func testDarkInputStillRendersLight() throws {
+        let made = try pdf(InvoicePDF.make(document("fa3-full"), ambient: .dark))
+        let rep = try bitmap(try XCTUnwrap(made.page(at: 0)))
+        func luminance(_ x: Int, _ y: Int) -> CGFloat {
+            let color = rep.colorAt(x: x * rep.pixelsWide / 595, y: y * rep.pixelsHigh / 842)?.usingColorSpace(.sRGB)
+            return 0.2126 * (color?.redComponent ?? 0) + 0.7152 * (color?.greenComponent ?? 0) + 0.0722 * (color?.blueComponent ?? 0)
+        }
+        let corner = rep.colorAt(x: 20 * rep.pixelsWide / 595, y: 20 * rep.pixelsHigh / 842)?.usingColorSpace(.sRGB)
+        XCTAssertGreaterThanOrEqual(corner?.redComponent ?? 0, 0.95)
+        XCTAssertGreaterThanOrEqual(corner?.greenComponent ?? 0, 0.95)
+        XCTAssertGreaterThanOrEqual(corner?.blueComponent ?? 0, 0.95)
+        let darkest = (36..<120).flatMap { y in stride(from: 36, to: 560, by: 1).map { luminance($0, y) } }.min() ?? 1
+        XCTAssertLessThanOrEqual(darkest, 0.3)
+    }
+
+    func testTheCapsFitOnAPage() throws {
+        let seller = "<Nazwa>" + String(repeating: "N", count: 512) + "</Nazwa>"
+        let contact = "<DaneKontaktowe><Email>" + String(repeating: "e", count: 245) + "@x.example</Email><Telefon>+48 000 000 0000</Telefon></DaneKontaktowe>"
+        let document = try document("fa3-minimal", [
+            ("<P_7>Usługa przykładowa</P_7>", "<P_7>" + String(String(repeating: "Usługa przykładowa ", count: 27).prefix(512)) + "</P_7>"),
+            ("<Nazwa>Dostawca Przykładowy Sp. z o.o.</Nazwa>", seller),
+            ("<AdresL1>ul. Przykładowa 1</AdresL1><AdresL2>00-001 Warszawa</AdresL2>",
+             "<AdresL1>" + String(repeating: "A", count: 512) + "</AdresL1><AdresL2>" + String(repeating: "B", count: 512) + "</AdresL2>"),
+            ("</Adres>\n\t</Podmiot1>", "</Adres>" + String(repeating: contact, count: 3) + "</Podmiot1>"),
+            ("</Fa>", "</Fa><Stopka><Informacje><StopkaFaktury>" + String(String(repeating: "Dziękujemy za współpracę. ", count: 135).prefix(3500)) + "</StopkaFaktury></Informacje></Stopka>"),
+        ])
+        XCTAssertEqual(document.head.first { $0.title == "Sprzedawca" }?.fields.filter { $0.label == "E-mail" }.count, 3)
+        XCTAssertNoThrow(try InvoicePDF.make(document))
+    }
+
+    func testABlockTallerThanAPageFailsInsteadOfClipping() throws {
+        XCTAssertThrowsError(try InvoicePDF.make(document("fa3-full"), pageHeight: 60)) { error in
+            XCTAssertEqual(error as? InvoicePDF.Failure, .doesNotFit)
+            XCTAssertEqual(error.localizedDescription, "Nie można przygotować PDF: część faktury nie mieści się na stronie.")
+        }
+    }
+
+    func testEveryPageFitsItsBudget() throws {
+        for document in [try document("fa3-full"), try fiveHundredLines()] {
+            let layout = try XCTUnwrap(InvoicePDF.layout(for: document))
+            let pages = try XCTUnwrap(layout.breaks).pages.count
+            for page in 0..<pages {
+                let drawn = height(of: InvoicePDF.pageContent(layout, page: page)) * InvoicePDF.scale
+                XCTAssertLessThanOrEqual(drawn, InvoicePDF.pageHeight + 0.5, "page \(page + 1)")
+            }
+        }
+    }
+
+    func testMakingAPdfWritesNoFiles() throws {
+        let own = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: own) }
+        func listing(_ url: URL) -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []) }
+        let temporary = URL(fileURLWithPath: NSTemporaryDirectory())
+        let (before, ownBefore) = (listing(temporary), listing(own))
+        let made = try InvoicePDF.make(document("fa3-full"))
+        XCTAssertFalse(made.isEmpty)
+        XCTAssertEqual(listing(temporary), before)
+        XCTAssertEqual(listing(own), ownBefore)
+    }
+
+    func testRenderPdfPages() throws {
+        guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
+            throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PDFs")
+        }
+        for (name, document) in [("full", try document("fa3-full")), ("hostile", try hostile()), ("500-lines", try fiveHundredLines())] {
+            let data = try InvoicePDF.make(document)
+            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("pdf-\(name).pdf"))
+            let made = try pdf(data)
+            for index in Set([0, made.pageCount - 1]) {
+                let png = try XCTUnwrap(bitmap(try XCTUnwrap(made.page(at: index)), scale: 2).representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("pdf-\(name)-page-\(index + 1).png"))
+            }
+        }
+    }
+
+    // MARK: spike
 
     func testImageRendererPdfTextIsExtractable() throws {
         let document = try XCTUnwrap(PDFDocument(data: quartzPdf("Należność ogółem 15\u{00A0}460,15 PLN")))
