@@ -39,9 +39,11 @@ let fa3Namespace = "http://crd.gov.pl/wzor/2025/06/25/13775/"
 
 private let utf8Bom = Data([0xEF, 0xBB, 0xBF])
 
-/// Run before any parser sees the bytes. The UTF-8 check comes first: it is what makes the byte scan for DTDs sound.
+/// Run before any parser sees the bytes. ASCII-only UTF-16 without a BOM is valid UTF-8 and hides every marker from the
+/// scan while `XMLParser` still detects it as UTF-16, so a NUL byte is refused first.
 func checkInvoiceBytes(_ data: Data) -> InvoiceXmlError? {
     let body = data.starts(with: utf8Bom) ? data.dropFirst(utf8Bom.count) : data[...]
+    if body.contains(0) { return .encoding }
     guard let text = String(data: body, encoding: .utf8) else { return .encoding }
     if let encoding = declaredEncoding(text), encoding.lowercased() != "utf-8" { return .encoding }
     for marker in ["<!DOCTYPE", "<!ENTITY"] where body.range(of: Data(marker.utf8)) != nil { return .doctype }
