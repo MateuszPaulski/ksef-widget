@@ -595,6 +595,54 @@ final class RunTests: XCTestCase {
         XCTAssertFalse(report.contains("FV/2") || report.contains("FV/3"))
     }
 
+    private func seedACrashedRecovery(_ r: Rig, markURL: URL) throws {
+        let store = try Store.open(dataDir: r.dataDir, now: { START })
+        for n in 1...3 {
+            let invoice = fakeInvoice(n)
+            try store.saveInvoice(invoice.metadata, xml: invoice.xml)
+        }
+        try writeAnnounceMark(AnnounceMark(dataDir: r.dataDir.path, indexLines: 1), to: markURL)
+        let written = "{\"checkpoint\":\"2026-11-20T09:01:00.1234567+00:00\",\"indexEntries\":1,\"recoverUntil\":\"2026-11-20T09:03:00.1234567+00:00\"}\n"
+        try Data(written.utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+    }
+
+    func testANewInvoiceAfterACrashedRecoveryIsStillAnnouncedOnce() async throws {
+        let markURL = root.appendingPathComponent("mark-crash.json")
+        let r = rig(invoices: (1...4).map(fakeInvoice), announceMarkURL: markURL)
+        try seedACrashedRecovery(r, markURL: markURL)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.count, 1)
+        XCTAssertEqual(r.notifications.value[0].title, "KSeF: uzupełnianie pliku index.jsonl")
+        XCTAssertEqual(r.notifications.value[0].message, "Ponownie pobrane: 2. Nowe faktury: 1. Szczegóły w raporcie.")
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/4"])
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("Ponownie pobrane faktury, których brakowało w pliku index.jsonl: 2. Nie są to nowe faktury."))
+        XCTAssertTrue(report.contains("Nowe faktury: 1"))
+        XCTAssertTrue(report.contains("FV/4"))
+        XCTAssertFalse(report.contains("FV/2") || report.contains("FV/3"))
+        XCTAssertEqual(readAnnounceMark(markURL)?.indexLines, 4)
+    }
+
+    func testACrashDuringRecoveryDoesNotListOldInvoicesAsNewNextTime() async throws {
+        let markURL = root.appendingPathComponent("mark-crash-only.json")
+        let r = rig(invoices: (1...3).map(fakeInvoice), announceMarkURL: markURL)
+        try seedACrashedRecovery(r, markURL: markURL)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: uzupełnianie pliku index.jsonl"])
+        let message = r.notifications.value[0].message
+        XCTAssertEqual(message, "Ponownie pobrane: 2. Szczegóły w raporcie.")
+        XCTAssertFalse(message.contains("Sprzedawca") || message.contains("200") || message.contains("300"))
+        XCTAssertEqual(summary.saved.count, 0)
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("Ponownie pobrane faktury, których brakowało w pliku index.jsonl: 2. Nie są to nowe faktury."))
+        XCTAssertTrue(report.contains("Nowe faktury: 0"))
+        XCTAssertFalse(report.contains("FV/"))
+    }
+
     func testAFailedRunAfterTheRewindRecoversNextTime() async throws {
         let failing = Locked(true)
         let r = rig(

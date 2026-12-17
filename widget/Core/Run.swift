@@ -55,6 +55,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let startedAt = now()
     var saved: [InvoiceMetadata] = []
     var downloaded: [InvoiceMetadata] = []
+    var carriedRecovered = 0
     var recoverUntilMillis: Int64?
     var shrink: IndexShrink?
     func isRecovered(_ invoice: InvoiceMetadata) -> Bool {
@@ -98,7 +99,10 @@ public func run(_ options: RunOptions) async -> RunSummary {
                 dataDir: dataDir, log: log
             )
             if let unannounced {
-                saved = unannounced.map { InvoiceMetadata($0) }
+                // A recovery run that died after saving leaves re-downloaded invoices beyond the mark: they are still not new.
+                let carried = unannounced.map { InvoiceMetadata($0) }
+                saved = carried.filter { !isRecovered($0) }
+                carriedRecovered = carried.count - saved.count
             } else {
                 // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
                 saveAnnounceMark(indexLines: store.indexLineCount, dataDir: dataDir, to: markURL, log: log)
@@ -209,7 +213,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
 
     if options.dryRun { return summary }
 
-    let recovered = downloaded.filter(isRecovered).count
+    let recovered = carriedRecovered + downloaded.filter(isRecovered).count
     if recovered > 0 { reportNotes.append(recoveredNote(recovered)) }
     let recoveryNotifies = (shrink != nil || recovered > 0) && summary.status != .failed
 
