@@ -55,6 +55,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var reportNotes: [String] = []
     var salesProblem: String?
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
+    var syncSalesAfterSnapshot: (() async -> Void)?
 
     do {
         var folderVersion = try checkDataFolder(dataDir, settings: settings)
@@ -149,6 +150,9 @@ public func run(_ options: RunOptions) async -> RunSummary {
                         }
                     }
                 )
+                return completed
+            }
+            syncSalesAfterSnapshot = {
                 do {
                     salesProblem = await syncSalesXml(
                         ledger: try Ledger.open(dataDir: dataDir, truncate: false), store: store, tokenValidUntil: accessToken.validUntil,
@@ -159,7 +163,6 @@ public func run(_ options: RunOptions) async -> RunSummary {
                     salesProblem = errorMessage(error)
                     log("sales download stopped: \(errorMessage(error))")
                 }
-                return completed
             }
         }
         summary = RunSummary(startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved, checked: nil)
@@ -203,7 +206,6 @@ public func run(_ options: RunOptions) async -> RunSummary {
     // After the announcement: the ledger can take minutes when rate-limited, and a quit in that window must not
     // leave saved invoices unannounced.
     if let syncLedgerAfterAnnouncing { ledgerCompleted = await syncLedgerAfterAnnouncing() }
-    summary.salesProblem = salesProblem
 
     // A fresh updatedAt would make the relaunch after a reinstall wait an hour (RunSchedule.lastRunAt).
     if !quitStopped {
@@ -224,6 +226,10 @@ public func run(_ options: RunOptions) async -> RunSummary {
             to: options.snapshotURL, log: log
         )
     }
+
+    // Last: it can take minutes on a backfill, and the snapshot does not depend on it.
+    if let syncSalesAfterSnapshot { await syncSalesAfterSnapshot() }
+    summary.salesProblem = salesProblem
     log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }

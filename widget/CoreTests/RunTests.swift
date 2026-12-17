@@ -1038,6 +1038,28 @@ final class RunTests: XCTestCase {
         XCTAssertFalse(exists(partialRig.dataDir.appendingPathComponent("sales")))
     }
 
+    func testTheSnapshotIsWrittenBeforeTheSalesStepAndASalesFailureLeavesItAlone() async throws {
+        let sale = fakeInvoice(7).metadata.ksefNumber
+        let snapshotURL = Locked<URL?>(nil)
+        let seenAtSale = Locked<[Data?]>([])
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], downloadStatus: { number in
+            guard number == sale else { return nil }
+            seenAtSale.update { $0.append(snapshotURL.value.flatMap { try? Data(contentsOf: $0) }) }
+            return FakeDownloadAnswer(status: 200, body: "tampered")
+        })
+        snapshotURL.value = r.snapshotURL
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertNotNil(summary.salesProblem)
+        let atSale = try XCTUnwrap(seenAtSale.value.first ?? nil)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: atSale) as? [String: Any])
+        XCTAssertEqual(object["status"] as? String, "complete")
+        XCTAssertEqual((object["invoices"] as? [[String: Any]])?.count, 1)
+        XCTAssertNotNil(object["yearSummary"])
+        XCTAssertEqual(try Data(contentsOf: r.snapshotURL), atSale)
+    }
+
     func testSalesAreNeverAnnounced() async throws {
         let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7), fakeInvoice(8)])
 
