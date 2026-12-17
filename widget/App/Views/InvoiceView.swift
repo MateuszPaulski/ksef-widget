@@ -16,6 +16,7 @@ struct InvoiceActions {
     let openFolder: (URL) -> Void
     var savePdf: (InvoiceDocument) -> Void = { _ in }
     var printPdf: (InvoiceDocument) -> Void = { _ in }
+    var step: (Int) -> Void = { _ in }
 }
 
 private func actionButton(_ title: String, _ action: @escaping () -> Void) -> some View {
@@ -28,6 +29,10 @@ struct InvoiceView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if state.stepper.isShown {
+                stepper(state.stepper)
+                Divider()
+            }
             switch state.phase {
             case .loading:
                 Text(verbatim: "Wczytywanie faktury…").foregroundStyle(.secondary).padding(20)
@@ -41,6 +46,17 @@ struct InvoiceView: View {
             }
         }
         .frame(minWidth: 640, minHeight: 480, alignment: .topLeading)
+    }
+
+    private func stepper(_ stepper: InvoiceStepper) -> some View {
+        HStack(spacing: 8) {
+            Button { actions.step(-1) } label: { Text(verbatim: "‹") }.disabled(!stepper.canGoBack)
+            Text(verbatim: stepper.label).monospacedDigit()
+            Button { actions.step(1) } label: { Text(verbatim: "›") }.disabled(!stepper.canGoForward)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func toolbar(_ document: InvoiceDocument) -> some View {

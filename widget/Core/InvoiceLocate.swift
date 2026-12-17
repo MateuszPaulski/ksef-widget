@@ -17,6 +17,18 @@ public struct InvoiceRef: Hashable, Sendable {
     public var allowedKnownViewUrl: URL? { knownViewUrl.flatMap { KsefLink.allowedURL($0.absoluteString) } }
 }
 
+/// At most this many numbers travel in a notification and are opened from one.
+let notificationInvoiceCap = 50
+
+/// A notification's `userInfo` is not trusted: only strings that whole-match the KSeF number pattern survive.
+public func invoiceRefs(fromUserInfo userInfo: [AnyHashable: Any]) -> [InvoiceRef] {
+    guard let items = userInfo["ksefNumbers"] as? [Any] else { return [] }
+    return items.compactMap { $0 as? String }
+        .filter { $0.wholeMatch(of: ksefNumberPattern) != nil }
+        .prefix(notificationInvoiceCap)
+        .map { InvoiceRef(side: .purchase, ksefNumber: $0, knownViewUrl: nil) }
+}
+
 public enum InvoiceFailureKind: String, Sendable {
     case folder, number, notInIndex, salePending, date, missing, notRegular, unreadable, tooLarge, hash
     case encoding, doctype, complexity, malformed, unsupported

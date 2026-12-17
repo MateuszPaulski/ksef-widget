@@ -15,11 +15,13 @@ final class InvoiceViewState {
 
     private(set) var phase: Phase
     var preparingPdf: Bool
+    var stepper: InvoiceStepper
     @ObservationIgnored private var request = 0
 
-    init(phase: Phase = .loading, preparingPdf: Bool = false) {
+    init(phase: Phase = .loading, preparingPdf: Bool = false, stepper: InvoiceStepper = InvoiceStepper(count: 1, index: 0)) {
         self.phase = phase
         self.preparingPdf = preparingPdf
+        self.stepper = stepper
     }
 
     func load(_ ref: InvoiceRef, settings: KsefCore.Settings) {
@@ -58,9 +60,11 @@ final class InvoiceWindowController {
     private let openFolder: (URL) -> Void
     private let settings: () -> KsefCore.Settings?
     private var window: NSWindow?
+    private var refs: [InvoiceRef] = []
     private lazy var actions = InvoiceActions(
         openLink: openLink, showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0]) }, openFolder: openFolder,
-        savePdf: { [weak self] in self?.savePdf($0) }, printPdf: { [weak self] in self?.printPdf($0) }
+        savePdf: { [weak self] in self?.savePdf($0) }, printPdf: { [weak self] in self?.printPdf($0) },
+        step: { [weak self] in self?.step($0) }
     )
 
     init(openLink: @escaping (URL) -> Void, openFolder: @escaping (URL) -> Void, settings: @escaping () -> KsefCore.Settings?) {
@@ -69,16 +73,30 @@ final class InvoiceWindowController {
         self.settings = settings
     }
 
+    /// A new request replaces the refs the window holds.
     func show(_ refs: [InvoiceRef], at index: Int) {
         guard refs.indices.contains(index) else { return }
         if window == nil { build() }
-        if let settings = settings() {
-            state.load(refs[index], settings: settings)
-        } else {
-            state.fail(.notConfigured(viewUrl: refs[index].allowedKnownViewUrl))
-        }
+        self.refs = refs
+        state.stepper = InvoiceStepper(count: refs.count, index: index)
+        open(refs[index])
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func step(_ delta: Int) {
+        let target = state.stepper.index + delta
+        guard refs.indices.contains(target) else { return }
+        state.stepper.index = target
+        open(refs[target])
+    }
+
+    private func open(_ ref: InvoiceRef) {
+        if let settings = settings() {
+            state.load(ref, settings: settings)
+        } else {
+            state.fail(.notConfigured(viewUrl: ref.allowedKnownViewUrl))
+        }
     }
 
     private func build() {

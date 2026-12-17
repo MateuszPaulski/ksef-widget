@@ -145,6 +145,13 @@ final class InvoiceRenderTests: XCTestCase {
         try render(state: InvoiceViewState(phase: .document(document), preparingPdf: true), name: "invoice-toolbar-preparing", height: 500)
     }
 
+    func testRenderStepperWithThreeInvoices() throws {
+        let document = try document("fa3-full")
+        try render(state: InvoiceViewState(phase: .document(document), stepper: InvoiceStepper(count: 3, index: 1)), name: "invoice-stepper", height: 500)
+        let failed = failure(.notInIndex, "Tej faktury nie ma w pliku index.jsonl.", viewUrl: nil, fileURL: nil)
+        try render(state: InvoiceViewState(phase: .failure(failed), stepper: InvoiceStepper(count: 3, index: 2)), name: "invoice-stepper-failure", height: 500)
+    }
+
     // MARK: helper
 
     /// Hosts the whole window content at a fixed height: a lazy stack outside a live scroll view cannot report its own.

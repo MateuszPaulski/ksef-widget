@@ -13,6 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var wakeObserver: NSObjectProtocol?
     private var quitting = false
 
+    // An unconfigured launch never reaches the notification centre.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard model.settingsState.isConfigured else { return }
+        Notifier.installDelegate { [weak self] refs in self?.windows?.showInvoice(refs, at: 0) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
         let state = model.settingsState
