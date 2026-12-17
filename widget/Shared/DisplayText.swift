@@ -11,6 +11,36 @@ private func isVisible(_ scalar: Unicode.Scalar) -> Bool {
     }
 }
 
+private let maxMarksPerCharacter = 4
+
+private func isMark(_ scalar: Unicode.Scalar) -> Bool {
+    switch scalar.properties.generalCategory {
+    case .nonspacingMark, .spacingMark, .enclosingMark: true
+    default: false
+    }
+}
+
+/// A Character keeps at most `maxMarksPerCharacter` marks, so stacked marks cannot paint over the rows around the text;
+/// a run of blank Characters becomes its first.
+private func limitMarksAndBlanks(_ text: String) -> String {
+    var scalars = String.UnicodeScalarView()
+    var afterBlank = false
+    for character in text {
+        let blank = character.isWhitespace
+        if blank && afterBlank { continue }
+        afterBlank = blank
+        var marks = 0
+        for scalar in character.unicodeScalars {
+            if isMark(scalar) {
+                marks += 1
+                if marks > maxMarksPerCharacter { continue }
+            }
+            scalars.append(scalar)
+        }
+    }
+    return String(scalars)
+}
+
 /// Cc, Zl and Zp (controls, U+2028, U+2029) become a space; bidi marks, embeddings and isolates are removed; the result is
 /// trimmed and cut to `limit` Characters and `limit * 4` scalars (plus the ellipsis). Text with nothing visible left is "".
 func displayText(_ raw: String, limit: Int) -> String {
@@ -21,7 +51,7 @@ func displayText(_ raw: String, limit: Int) -> String {
         default: scalars.append(scalar)
         }
     }
-    let trimmed = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = limitMarksAndBlanks(String(scalars).trimmingCharacters(in: .whitespacesAndNewlines))
     guard trimmed.unicodeScalars.contains(where: isVisible) else { return "" }
     let boundedScalars = trimmed.unicodeScalars.prefix(limit * 4)
     let bounded = String(String.UnicodeScalarView(boundedScalars))

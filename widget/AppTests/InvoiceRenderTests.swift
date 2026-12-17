@@ -82,6 +82,18 @@ final class InvoiceRenderTests: XCTestCase {
         try render(.document(document), name: "invoice-hostile", height: 1150)
     }
 
+    func testRenderStackedMarks() throws {
+        let mark = "\u{0301}"
+        let stackedLine = String(repeating: "a" + String(repeating: mark, count: 60), count: 40)
+        let document = try document("fa3-minimal", [
+            ("<Nazwa>Dostawca Przykładowy Sp. z o.o.</Nazwa>", "<Nazwa>Z" + String(repeating: mark, count: 200) + "</Nazwa>"),
+            ("<P_7>Usługa przykładowa</P_7>", "<P_7>" + stackedLine + "</P_7>"),
+        ])
+        XCTAssertEqual(document.lines.first?.name, String(repeating: "a" + String(repeating: mark, count: 4), count: 40))
+        XCTAssertEqual(try XCTUnwrap(document.head.first { $0.title == "Sprzedawca" }).fields.first?.value, "Z" + String(repeating: mark, count: 4))
+        try render(.document(document), name: "invoice-stacked-marks", height: 1150)
+    }
+
     func testRenderFiveHundredLines() throws {
         let text = String(decoding: try fixture("fa3-minimal"), as: UTF8.self)
         let start = try XCTUnwrap(text.range(of: "<FaWiersz>"))
