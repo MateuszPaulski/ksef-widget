@@ -61,20 +61,14 @@ struct WidgetModel: Equatable {
             let stale = snapshot.updatedAt.addingTimeInterval(staleAfter)
             if stale > now { dates.append(stale) }
         }
-        if let midnight = warsaw.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime) {
+        if let midnight = warsawCalendar.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime) {
             dates.append(midnight)
         }
         return dates.sorted()
     }
 
-    private static let warsaw: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Europe/Warsaw")!
-        return calendar
-    }()
-
     private static func warsawDay(_ date: Date) -> String {
-        let parts = warsaw.dateComponents([.year, .month, .day], from: date)
+        let parts = warsawCalendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 

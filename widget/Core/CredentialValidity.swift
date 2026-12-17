@@ -97,8 +97,7 @@ public func remindCredentialExpiry(
     notify: @Sendable (String, String) async throws -> Void, log: @Sendable (String) -> Void
 ) async {
     guard let validity = credentialValidity(certificateURL: certificateURL, now: now), !validity.expired,
-          validity.daysLeft <= warningDays, let body = credentialMenuLine(validity),
-          let due = [1, 7, 30].first(where: { validity.daysLeft <= $0 })
+          let body = credentialMenuLine(validity), let due = [1, 7, warningDays].first(where: { validity.daysLeft <= $0 })
     else { return }
     let previous = (try? Data(contentsOf: stateURL)).flatMap { try? JSONDecoder().decode(ReminderState.self, from: $0) }
     if let previous, previous.fingerprint == validity.fingerprint, previous.threshold <= due { return }

@@ -110,7 +110,8 @@ public func refreshPasswordCache(
     if saved {
         cache.store(typed, readAt: cache.generation)
     } else {
-        _ = try? await keyPasswordForRun(trigger: "manual", cache: cache, read: read)
+        let generation = cache.generation
+        if let password = try? await read() { cache.store(password, readAt: generation) }
     }
 }
 

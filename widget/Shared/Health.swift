@@ -94,7 +94,7 @@ func iconWarns(_ issues: [HealthIssue]) -> Bool {
     issues.contains { $0.severity == .error }
 }
 
-private let warsawCalendar: Calendar = {
+let warsawCalendar: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "Europe/Warsaw")!
     return calendar
