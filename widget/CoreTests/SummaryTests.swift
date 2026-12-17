@@ -10,6 +10,18 @@ private struct Party {
     var name: String?
 }
 
+private struct SplitMix: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
 final class SummaryTests: XCTestCase {
     private var counter = 0
 
@@ -138,21 +150,78 @@ final class SummaryTests: XCTestCase {
 
         let year = try XCTUnwrap(load(dir).years.first)
 
-        XCTAssertEqual(year.suppliers.map(\.name), ["Beta Sp. z o.o.", "Alfa", "Kontrahent nieznany", "NIP 3333333333", "Delta"])
-        XCTAssertEqual(year.suppliers.map(\.identifier), ["NIP 2222222222", "NIP 1111111111", nil, nil, "NIP 4444444444"])
-        XCTAssertEqual(year.suppliers.map(\.amount), ["500,00 PLN", "300,00 PLN", "50,00 PLN", "40,00 PLN", "0,00 PLN + 1000,00 EUR"])
-        XCTAssertEqual(year.suppliers.map(\.count), ["2 faktury", "1 faktura", "1 faktura", "1 faktura", "1 faktura"])
+        XCTAssertEqual(
+            year.suppliers.map(\.name), ["Beta Sp. z o.o.", "Alfa", "Kontrahent nieznany", "NIP 3333333333", "Delta", "Pozostali dostawcy"]
+        )
+        XCTAssertEqual(year.suppliers.map(\.identifier), ["NIP 2222222222", "NIP 1111111111", nil, nil, "NIP 4444444444", nil])
+        XCTAssertEqual(
+            year.suppliers.map(\.amount), ["500,00 PLN", "300,00 PLN", "50,00 PLN", "40,00 PLN", "0,00 PLN + 1000,00 EUR", "0,00 PLN"]
+        )
+        XCTAssertEqual(year.suppliers.map(\.count), ["2 faktury", "1 faktura", "1 faktura", "1 faktura", "1 faktura", "2 faktury"])
         XCTAssertEqual(year.clients.map(\.name), ["Kunde GmbH", "Inny", "Nabywcy bez identyfikatora"])
         XCTAssertEqual(year.clients.map(\.identifier), ["VAT UE DE123", "Identyfikator X1", nil])
         XCTAssertEqual(year.clients.map(\.count), ["1 faktura", "1 faktura", "2 faktury"])
     }
 
-    func testTopListsStopAtFive() throws {
-        let entries = (1...7).map { line(.buyer, "2026-03-0\($0)", nip("100000000\($0)", "Dostawca \($0)"), net: Double(10 * $0)) }
+    func testTopListsEndWithARemainderRowHoldingEveryOtherInvoice() throws {
+        var entries = (1...6).map { line(.buyer, "2026-03-0\($0)", nip("100000000\($0)", "Dostawca \($0)"), net: Double(10 * $0)) }
+        entries.append(line(.buyer, "2026-04-01", nip("1000000001", "Dostawca 1"), net: 1, number: "FV/KONIEC"))
 
         let year = try XCTUnwrap(load(try folder(entries)).years.first)
 
-        XCTAssertEqual(year.suppliers.map(\.name), ["Dostawca 7", "Dostawca 6", "Dostawca 5", "Dostawca 4", "Dostawca 3"])
+        XCTAssertEqual(year.suppliers.map(\.name), ["Dostawca 6", "Dostawca 5", "Dostawca 4", "Dostawca 3", "Dostawca 2", "Pozostali dostawcy"])
+        let rest = try XCTUnwrap(year.suppliers.last)
+        XCTAssertNil(rest.identifier)
+        XCTAssertEqual(rest.amount, "11,00 PLN")
+        XCTAssertEqual(rest.count, "2 faktury")
+        XCTAssertEqual(rest.invoices.map(\.text), ["01.04.2026 · FV/KONIEC · 1,00 PLN", "01.03.2026 · FV/1 · 10,00 PLN"])
+        XCTAssertEqual(rest.invoices.map(\.excludable), [true, true])
+    }
+
+    func testTheRemainderRowIsAbsentWhenNothingRemainsAndNamesClientsApart() throws {
+        let five = (1...5).map { line(.buyer, "2026-03-0\($0)", nip("100000000\($0)", "Dostawca \($0)"), net: Double($0)) }
+        let clients = (1...6).map { line(.seller, "2026-03-0\($0)", nip("200000000\($0)", "Klient \($0)"), net: Double($0)) }
+
+        let year = try XCTUnwrap(load(try folder(five + clients)).years.first)
+
+        XCTAssertEqual(year.suppliers.count, 5)
+        XCTAssertEqual(year.clients.map(\.name).last, "Pozostali klienci")
+        XCTAssertEqual(year.clients.last?.invoices.map(\.excludable), [false])
+    }
+
+    func testAPurchaseWithNoNetAmountIsStillReachableForExclusion() throws {
+        var entries = (1...6).map { line(.buyer, "2026-12-0\($0)", nip("100000000\($0)", "Dostawca \($0)"), net: Double(100 * $0)) }
+        let stranger = line(.buyer, "2026-12-07", nip("9999999999", "Obcy"), net: 0, vat: 23)
+        entries.append(stranger)
+        let dir = try folder(entries)
+        let file = try exclusionsFile()
+
+        let before = load(dir, exclusions: file)
+        let row = try XCTUnwrap(before.years.first?.suppliers.last?.invoices.first { $0.id == stranger.ksefNumber })
+        XCTAssertTrue(row.excludable)
+        XCTAssertEqual(before.years.first?.suppliers.last?.name, "Pozostali dostawcy")
+        XCTAssertEqual(before.estimates[0].lines[0], vatLine("0,00 PLN", "23,00 PLN", "nadwyżka naliczonego 23,00 PLN"))
+
+        try setEstimateExclusion(stranger.ksefNumber, excluded: true, url: file)
+        let after = load(dir, exclusions: file)
+
+        XCTAssertEqual(after.estimates[0].lines[0], vatLine("0,00 PLN", "0,00 PLN", "do zapłaty 0,00 PLN"))
+        XCTAssertEqual(after.years.first?.suppliers.last?.invoices.first { $0.id == stranger.ksefNumber }?.excluded, true)
+    }
+
+    func testPartiesWithTheSameNameAndTotalKeepAStableOrder() throws {
+        let entries = (1...7).map { line(.buyer, "2026-03-0\($0)", nip("300000000\($0)", "Taki sam"), net: 10) }
+        var generator = SplitMix(seed: 7)
+        var seen: Set<[String]> = []
+
+        for _ in 0..<20 {
+            let dir = try folder(entries.shuffled(using: &generator))
+            let suppliers = try XCTUnwrap(load(dir).years.first).suppliers
+            seen.insert(suppliers.dropLast().map(\.id))
+            XCTAssertEqual(suppliers.last?.invoices.map(\.id), [entries[6].ksefNumber, entries[5].ksefNumber])
+        }
+
+        XCTAssertEqual(seen, [(1...5).map { "Nip 300000000\($0)" }])
     }
 
     func testPartyRowsListTheirInvoicesWithLinks() throws {

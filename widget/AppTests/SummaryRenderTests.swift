@@ -95,6 +95,12 @@ final class SummaryRenderTests: XCTestCase {
             }
         }
         ledger += text(Line(subject: "Subject2", date: "2026-07-20", net: -100, vat: -23, type: "Kor", number: "KOR/OP/7/2026", party: orange))
+        for (offset, name) in ["Drukarnia Delta Sp. z o.o.", "Kawiarnia Epsilon", "Kurier Zeta S.A.", "Biuro Eta Sp. z o.o."].enumerated() {
+            ledger += text(Line(
+                subject: "Subject2", date: "2026-06-0\(offset + 1)", net: 40 + Double(offset), vat: 9.2, number: "DR/\(offset + 1)",
+                party: supplier("810000001\(offset + 1)", name)
+            ))
+        }
         for month in [9, 10, 11, 12] {
             let date = "2025-\(month)-10"
             ledger += text(Line(subject: "Subject2", date: date, net: 900, vat: 207, number: "FV/OP/\(month)/2025", party: orange))
@@ -149,6 +155,7 @@ final class SummaryRenderTests: XCTestCase {
         XCTAssertEqual(first.suppliers.first?.id, ORANGE)
         XCTAssertEqual(first.suppliers.first?.invoices.filter(\.excluded).count, 1)
         XCTAssertEqual(first.captionNote, "* zawiera faktury pominięte w szacunku.")
+        XCTAssertEqual(first.suppliers.last?.name, "Pozostali dostawcy")
         try render(content, name: "summary-realistic")
     }
 

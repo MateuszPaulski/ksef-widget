@@ -185,7 +185,7 @@ private func invoiceRow(_ priced: PricedEntry, settings: Settings, excluded: Set
     )
 }
 
-private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: Set<String>) -> [PartyRow] {
+private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: Set<String>, remainderName: String) -> [PartyRow] {
     var accumulators: [String: PartyAccumulator] = [:]
     for priced in entries {
         let entry = priced.entry
@@ -205,15 +205,29 @@ private func topParties(_ entries: [PricedEntry], settings: Settings, excluded: 
         party.invoices.append((entry.issueDate + entry.ksefNumber, invoiceRow(priced, settings: settings, excluded: excluded)))
         accumulators[key] = party
     }
-    let rows = accumulators.filter { !$0.value.totals.isZero }.map { key, party in
-        (pln: party.totals.pln, row: PartyRow(
-            id: key, name: party.label ?? party.fallback, identifier: party.label == nil ? nil : party.identifier,
-            amount: formatTotals(party.totals), count: "\(party.count) \(invoicesLabel(party.count))",
-            invoices: party.invoices.sorted { $0.order > $1.order }.map(\.row)
+    let ranked = accumulators.map { (key: $0.key, name: $0.value.label ?? $0.value.fallback, party: $0.value) }.sorted {
+        if $0.party.totals.pln != $1.party.totals.pln { return $0.party.totals.pln > $1.party.totals.pln }
+        return $0.name != $1.name ? $0.name < $1.name : $0.key < $1.key
+    }
+    func newestFirst(_ invoices: [(order: String, row: InvoiceRow)]) -> [InvoiceRow] { invoices.sorted { $0.order > $1.order }.map(\.row) }
+    var rows = ranked.prefix(topPartyCount).map { item in
+        PartyRow(
+            id: item.key, name: item.name, identifier: item.party.label == nil ? nil : item.party.identifier,
+            amount: formatTotals(item.party.totals), count: "\(item.party.count) \(invoicesLabel(item.party.count))",
+            invoices: newestFirst(item.party.invoices)
+        )
+    }
+    let rest = ranked.dropFirst(topPartyCount)
+    if !rest.isEmpty {
+        var totals = Totals()
+        for item in rest { for (currency, sum) in item.party.totals.sums { totals.addGrosze(sum, currency) } }
+        let count = rest.reduce(0) { $0 + $1.party.count }
+        rows.append(PartyRow(
+            id: "remainder", name: remainderName, identifier: nil, amount: formatTotals(totals),
+            count: "\(count) \(invoicesLabel(count))", invoices: newestFirst(rest.flatMap(\.party.invoices))
         ))
     }
-    let ranked = rows.sorted { $0.pln != $1.pln ? $0.pln > $1.pln : $0.row.name < $1.row.name }
-    return ranked.prefix(topPartyCount).map(\.row)
+    return rows
 }
 
 private func yearContent(
@@ -228,8 +242,12 @@ private func yearContent(
         year: year,
         months: (0..<lastMonthShown).map { byMonth[$0].row(monthNames[$0]) },
         total: total.row("Razem"),
-        suppliers: topParties(ofYear.filter { $0.entry.subjectType == .buyer }, settings: settings, excluded: excluded),
-        clients: topParties(ofYear.filter { $0.entry.subjectType == .seller }, settings: settings, excluded: excluded),
+        suppliers: topParties(
+            ofYear.filter { $0.entry.subjectType == .buyer }, settings: settings, excluded: excluded, remainderName: "Pozostali dostawcy"
+        ),
+        clients: topParties(
+            ofYear.filter { $0.entry.subjectType == .seller }, settings: settings, excluded: excluded, remainderName: "Pozostali klienci"
+        ),
         captionNote: total.excludedPurchases > 0 ? "* zawiera faktury pominięte w szacunku." : nil
     )
 }
