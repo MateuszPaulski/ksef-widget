@@ -164,8 +164,9 @@ public func run(_ options: RunOptions) async -> RunSummary {
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
     var announced = summary.saved.isEmpty
-    let quietQuit = quitStopped && summary.saved.isEmpty && reportNotes.isEmpty
-    if !quietQuit, summary.status != .complete || !summary.saved.isEmpty || !reportNotes.isEmpty {
+    let quietQuit = quitStopped && summary.saved.isEmpty
+    let notifies = !quietQuit && (summary.status != .complete || !summary.saved.isEmpty)
+    if notifies || !reportNotes.isEmpty {
         do {
             try appendReport(
                 dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment, notes: reportNotes)
@@ -174,10 +175,12 @@ public func run(_ options: RunOptions) async -> RunSummary {
         } catch {
             log("could not write the report: \(errorMessage(error))")
         }
-        if repeatedFailure { log("repeated failure, notification skipped") }
-        if !repeatedFailure, let notification = formatNotification(summary),
-           await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
-            announced = true
+        if notifies {
+            if repeatedFailure { log("repeated failure, notification skipped") }
+            if !repeatedFailure, let notification = formatNotification(summary),
+               await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
+                announced = true
+            }
         }
     }
     if let markURL = options.announceMarkURL, let openedStore, announced {
@@ -193,7 +196,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
         let finishedAt = now()
         var invoices: [WidgetInvoice] = []
         do {
-            invoices = try readIndex(dataDir: dataDir).map { widgetInvoice($0, settings.environment) }
+            invoices = try readIndex(dataDir: dataDir, truncate: false).map { widgetInvoice($0, settings.environment) }
         } catch {
             log("could not read the index for the widget: \(errorMessage(error))")
         }

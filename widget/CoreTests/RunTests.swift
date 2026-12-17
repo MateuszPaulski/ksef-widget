@@ -1379,6 +1379,32 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(try text(reportURL(r.dataDir)).components(separatedBy: "Usunięto uszkodzoną").count, 2)
     }
 
+    func testAQuitBeforeAnythingWasSavedStillReportsATornLineButStaysQuiet() async throws {
+        let quit = Locked(true)
+        let r = rig(invoices: [fakeInvoice(1)], stopRequested: { quit.value })
+        try prepare(r, saved: [], markLines: nil)
+        try Data("{\"ksefNumber\":".utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .partial)
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Usunięto uszkodzoną ostatnią linię pliku index.jsonl."))
+    }
+
+    func testARefusedFolderKeepsItsTornIndexLine() async throws {
+        let r = rig(invoices: [fakeInvoice(1)])
+        try writeIdentity(r.dataDir, nip: "1111111111", environment: "test")
+        let index = r.dataDir.appendingPathComponent("index.jsonl")
+        let torn = Data("{\"ksefNumber\":".utf8)
+        try torn.write(to: index)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .failed)
+        XCTAssertEqual(try Data(contentsOf: index), torn)
+    }
+
     func testATornLedgerLineIsNotedInTheReportToo() async throws {
         let r = rig(invoices: [fakeInvoice(1)])
         _ = await KsefCore.run(r.options)
