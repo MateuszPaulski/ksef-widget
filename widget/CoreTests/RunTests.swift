@@ -1353,6 +1353,62 @@ final class RunTests: XCTestCase {
         XCTAssertTrue(r.logs.value.contains("sales skipped \(quoted(sale)): Skrót pobranej faktury \(sale) nie zgadza się z metadanymi KSeF"))
     }
 
+    func testSalesInvoicesThatFailedBeforeAreTriedAfterTheNewerOnes() async throws {
+        let sales = (1...6).map(fakeInvoice)
+        let failing = Set(sales.prefix(3).map(\.metadata.ksefNumber))
+        let stillFailing = Locked(true)
+        let r = rig(salesInvoices: sales, downloadStatus: { number in
+            stillFailing.value && failing.contains(number) ? FakeDownloadAnswer(status: 200, body: "tampered") : nil
+        })
+        func order(since: Int) async -> [String] {
+            await r.fake.ksefRequests.dropFirst(since).map { String($0.dropFirst("/invoices/ksef/".count)) }
+        }
+        func saleFile(_ n: Int) -> URL { r.dataDir.appendingPathComponent("sales/2026/11/\(sales[n - 1].metadata.ksefNumber).xml") }
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.salesSkipped, sales.prefix(3).map(\.metadata.ksefNumber))
+        let firstOrder = await order(since: 0)
+        XCTAssertEqual(firstOrder, sales.prefix(3).map(\.metadata.ksefNumber))
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("sales")))
+
+        var options = r.options
+        options.salesFailedBefore = Set(first.salesSkipped)
+        let secondStart = await r.fake.ksefRequests.count
+
+        let second = await KsefCore.run(options)
+
+        let secondOrder = await order(since: secondStart)
+        XCTAssertEqual(secondOrder, (sales.suffix(3) + sales.prefix(3)).map(\.metadata.ksefNumber))
+        XCTAssertEqual(second.salesSkipped, sales.prefix(3).map(\.metadata.ksefNumber))
+        for n in 4...6 { XCTAssertEqual(try Data(contentsOf: saleFile(n)), sales[n - 1].xml) }
+        XCTAssertFalse(exists(saleFile(1)))
+
+        stillFailing.value = false
+        let thirdStart = await r.fake.ksefRequests.count
+
+        let third = await KsefCore.run(options)
+
+        let thirdOrder = await order(since: thirdStart)
+        XCTAssertEqual(thirdOrder, sales.prefix(3).map(\.metadata.ksefNumber))
+        XCTAssertEqual(third.salesSkipped, [])
+        XCTAssertNil(third.salesProblem)
+        for n in 1...3 { XCTAssertEqual(try Data(contentsOf: saleFile(n)), sales[n - 1].xml) }
+    }
+
+    func testTheSalesFailureMemoryNeverReordersThePurchases() async throws {
+        let purchases = [fakeInvoice(1), fakeInvoice(2)]
+        let r = rig(invoices: purchases)
+        var options = r.options
+        options.salesFailedBefore = [purchases[0].metadata.ksefNumber]
+
+        let summary = await KsefCore.run(options)
+
+        XCTAssertEqual(summary.saved.map(\.ksefNumber), purchases.map(\.metadata.ksefNumber))
+        let requested = await r.fake.ksefRequests
+        XCTAssertEqual(requested, purchases.map { "/invoices/ksef/\($0.metadata.ksefNumber)" })
+    }
+
     func testAnUnreadableSalesIndexNeverBlocksPurchases() async throws {
         let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
         try writeSalesIndex(r, "{\"ksefNumber\":\"x\"}\n")

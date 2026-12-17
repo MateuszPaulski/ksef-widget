@@ -8,6 +8,7 @@ final class AppState {
     private(set) var runInProgress = false
     private(set) var runFinishedCount = 0
     private(set) var salesProblem: String?
+    @ObservationIgnored private(set) var salesFailedBefore: Set<String> = []
     private(set) var summary: SummaryContent?
     private(set) var exclusionNotice: SummaryNotice?
     @ObservationIgnored private var loaded: SummaryStamp?
@@ -19,6 +20,7 @@ final class AppState {
     func runEnded(_ summary: RunSummary?) {
         runInProgress = false
         salesProblem = nextSalesProblem(previous: salesProblem, after: summary)
+        salesFailedBefore = nextSalesFailed(previous: salesFailedBefore, after: summary)
         exclusionNotice = nil
         runFinishedCount += 1
     }

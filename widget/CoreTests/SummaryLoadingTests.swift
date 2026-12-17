@@ -97,4 +97,17 @@ final class SummaryLoadingTests: XCTestCase {
         XCTAssertEqual(nextSalesProblem(previous: "X", after: summary(.failed, problem: nil)), "X")
         XCTAssertEqual(nextSalesProblem(previous: "X", after: nil), "X", "a setup failure never reached KSeF")
     }
+
+    func testTheSalesFailuresOfRunsAreKeptAsAUnionAndNeverLostToAStoppedRun() {
+        func summary(_ status: RunStatus, skipped: [String]) -> RunSummary {
+            var summary = RunSummary(startedAt: Date(), status: status, reason: nil, failureKey: nil, saved: [], checked: nil)
+            summary.salesSkipped = skipped
+            return summary
+        }
+        XCTAssertEqual(nextSalesFailed(previous: [], after: summary(.complete, skipped: ["A", "B"])), ["A", "B"])
+        XCTAssertEqual(nextSalesFailed(previous: ["A"], after: summary(.complete, skipped: ["B"])), ["A", "B"])
+        XCTAssertEqual(nextSalesFailed(previous: ["A"], after: summary(.complete, skipped: [])), ["A"], "a number that now succeeds is saved, so it never comes back")
+        XCTAssertEqual(nextSalesFailed(previous: ["A"], after: summary(.partial, skipped: [])), ["A"])
+        XCTAssertEqual(nextSalesFailed(previous: ["A"], after: nil), ["A"], "a setup failure never reached KSeF")
+    }
 }

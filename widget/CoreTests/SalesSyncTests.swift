@@ -32,7 +32,7 @@ final class SalesSyncTests: XCTestCase {
     }
 
     private func sync(
-        _ ledger: Ledger, _ store: Store, tamper: Set<String> = [], stopAfter: Int? = nil,
+        _ ledger: Ledger, _ store: Store, tamper: Set<String> = [], failedBefore: Set<String> = [], stopAfter: Int? = nil,
         tokenValidUntil: String = FAR, nowValue: (@Sendable () -> Date)? = nil,
         download: (@Sendable (String) async throws -> Data)? = nil
     ) async -> SalesOutcome {
@@ -41,7 +41,7 @@ final class SalesSyncTests: XCTestCase {
         let logs = logs!
         let xml = Dictionary(uniqueKeysWithValues: (1...12).map { (fakeInvoice($0).metadata.ksefNumber, fakeInvoice($0).xml) })
         return await syncSalesXml(
-            ledger: ledger, store: store, tokenValidUntil: tokenValidUntil,
+            ledger: ledger, store: store, tokenValidUntil: tokenValidUntil, failedBefore: failedBefore,
             download: { number in
                 downloads.update { $0.append(number) }
                 if let download { return try await download(number) }
@@ -155,7 +155,7 @@ final class SalesSyncTests: XCTestCase {
 
         let outcome = await sync(ledger, try store(), tamper: Set(numbers([1, 3])))
 
-        XCTAssertEqual(outcome, SalesOutcome(saved: 2, problem: mismatch(1)))
+        XCTAssertEqual(outcome, SalesOutcome(saved: 2, problem: mismatch(1), skipped: numbers([1, 3])))
         XCTAssertEqual(downloads.value, numbers([1, 2, 3, 4]))
         XCTAssertEqual(try salesIndex().count, 2)
         XCTAssertFalse(exists(dataDir.appendingPathComponent("sales/2026/11/\(numbers([1])[0]).xml")))
@@ -172,8 +172,26 @@ final class SalesSyncTests: XCTestCase {
 
         let outcome = await sync(ledger, try store(), tamper: Set(numbers([1, 2, 3, 4])))
 
-        XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: mismatch(1)))
+        XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: mismatch(1), skipped: numbers([1, 2, 3])))
         XCTAssertEqual(downloads.value, numbers([1, 2, 3]))
+    }
+
+    func testSalesThatFailedBeforeComeAfterTheOthersEachGroupOldestFirst() async throws {
+        let ledger = try ledger((1...5).map { try saleEntry($0) })
+
+        let outcome = await sync(ledger, try store(), failedBefore: Set(numbers([1, 3])))
+
+        XCTAssertEqual(outcome, SalesOutcome(saved: 5, problem: nil))
+        XCTAssertEqual(downloads.value, numbers([2, 4, 5, 1, 3]))
+    }
+
+    func testAFailedBeforeSaleThatNowFailsAgainIsSkippedAfterTheOthersAreSaved() async throws {
+        let ledger = try ledger((1...6).map { try saleEntry($0) })
+
+        let outcome = await sync(ledger, try store(), tamper: Set(numbers([1, 2, 3])), failedBefore: Set(numbers([1, 2, 3])))
+
+        XCTAssertEqual(outcome, SalesOutcome(saved: 3, problem: mismatch(1), skipped: numbers([1, 2, 3])))
+        XCTAssertEqual(downloads.value, numbers([4, 5, 6, 1, 2, 3]))
     }
 
     private func failing(_ ledger: Ledger, _ errors: [Int: any Error]) async throws -> SalesOutcome {
@@ -221,7 +239,7 @@ final class SalesSyncTests: XCTestCase {
 
         let outcome = try await failing(ledger, [1: apiError(404), 2: KsefError("Brak połączenia z KSeF: x")])
 
-        XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: apiError(404).errorDescription))
+        XCTAssertEqual(outcome, SalesOutcome(saved: 0, problem: apiError(404).errorDescription, skipped: numbers([1])))
         XCTAssertEqual(downloads.value.count, 2)
     }
 

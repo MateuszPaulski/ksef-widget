@@ -22,6 +22,8 @@ public struct RunSummary: Sendable {
     let checked: DryRunCounts?
     /// Why the sales XML step stopped; nothing else about sales reaches the report, the notification or the snapshot.
     public internal(set) var salesProblem: String? = nil
+    /// KSeF numbers of the sales invoices skipped in this run; the caller passes them back as `salesFailedBefore`.
+    public internal(set) var salesSkipped: [String] = []
 }
 
 func formatAmount(_ amount: Double, _ currency: String) -> String {

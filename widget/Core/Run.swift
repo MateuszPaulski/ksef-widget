@@ -17,13 +17,16 @@ public struct RunOptions: Sendable {
     public var stopRequested: @Sendable () -> Bool
     /// Called right after the snapshot is written, so the widget can reload before the sales step ends.
     public var snapshotWritten: (@Sendable () -> Void)?
+    /// KSeF numbers of sales invoices that failed in earlier runs; the sales step tries them after all others.
+    public var salesFailedBefore: Set<String>
 
     public init(
         settings: Settings, certificateURL: URL, keyURL: URL, keyPassword: String, transport: any HTTPTransport,
         sleep: @escaping @Sendable (Int) async -> Void, now: @escaping @Sendable () -> Date,
         notify: @escaping @Sendable (String, String) async throws -> Void, log: @escaping @Sendable (String) -> Void,
         snapshotURL: URL, dryRun: Bool = false, announceMarkURL: URL? = nil,
-        stopRequested: @escaping @Sendable () -> Bool = { false }, snapshotWritten: (@Sendable () -> Void)? = nil
+        stopRequested: @escaping @Sendable () -> Bool = { false }, snapshotWritten: (@Sendable () -> Void)? = nil,
+        salesFailedBefore: Set<String> = []
     ) {
         self.settings = settings
         self.certificateURL = certificateURL
@@ -39,6 +42,7 @@ public struct RunOptions: Sendable {
         self.announceMarkURL = announceMarkURL
         self.stopRequested = stopRequested
         self.snapshotWritten = snapshotWritten
+        self.salesFailedBefore = salesFailedBefore
     }
 }
 
@@ -57,6 +61,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var quitStopped = false
     var reportNotes: [String] = []
     var salesProblem: String?
+    var salesSkipped: [String] = []
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
     var syncSalesAfterSnapshot: (() async -> Void)?
 
@@ -157,11 +162,14 @@ public func run(_ options: RunOptions) async -> RunSummary {
             }
             syncSalesAfterSnapshot = {
                 do {
-                    salesProblem = await syncSalesXml(
+                    let outcome = await syncSalesXml(
                         ledger: try Ledger.open(dataDir: dataDir, truncate: false), store: store, tokenValidUntil: accessToken.validUntil,
+                        failedBefore: options.salesFailedBefore,
                         download: { try await downloadInvoice(http: http, token: accessToken.token, ksefNumber: $0) },
                         now: now, sleep: options.sleep, stopRequested: options.stopRequested, log: log
-                    ).problem
+                    )
+                    salesProblem = outcome.problem
+                    salesSkipped = outcome.skipped
                 } catch {
                     salesProblem = errorMessage(error)
                     log("sales download stopped: \(errorMessage(error))")
@@ -234,6 +242,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     // Last: it can take minutes on a backfill, and the snapshot does not depend on it.
     if let syncSalesAfterSnapshot { await syncSalesAfterSnapshot() }
     summary.salesProblem = salesProblem
+    summary.salesSkipped = salesSkipped
     log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }

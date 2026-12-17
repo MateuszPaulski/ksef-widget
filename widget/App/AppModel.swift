@@ -66,7 +66,8 @@ final class AppModel {
             notify: { try await Notifier.post($0, $1) }, log: { logger.notice("\($0, privacy: .public)") },
             snapshotURL: paths.snapshot, dryRun: dryRun, announceMarkURL: paths.announceMark,
             stopRequested: { [stopSignal = gate.stopSignal] in stopSignal.isRequested },
-            snapshotWritten: { WidgetCenter.shared.reloadTimelines(ofKind: "KsefInvoices") }
+            snapshotWritten: { WidgetCenter.shared.reloadTimelines(ofKind: "KsefInvoices") },
+            salesFailedBefore: state.salesFailedBefore
         )
         return await run(options)
     }

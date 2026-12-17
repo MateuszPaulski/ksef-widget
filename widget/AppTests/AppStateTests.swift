@@ -26,4 +26,14 @@ final class AppStateTests: XCTestCase {
 
         XCTAssertNil(state.exclusionNotice)
     }
+
+    func testNoSalesFailuresAreRememberedAtStartOrAfterARunThatNeverReachedKsef() {
+        let state = AppState()
+        XCTAssertEqual(state.salesFailedBefore, [])
+
+        state.runBegan()
+        state.runEnded(nil)
+
+        XCTAssertEqual(state.salesFailedBefore, [])
+    }
 }

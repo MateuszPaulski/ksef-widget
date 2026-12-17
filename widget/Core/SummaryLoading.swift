@@ -56,3 +56,8 @@ public func nextSalesProblem(previous: String?, after summary: RunSummary?) -> S
     guard let summary, summary.status == .complete else { return previous }
     return summary.salesProblem
 }
+
+/// The sales invoices that failed in this session: the union of every run's skipped numbers, kept in memory only.
+public func nextSalesFailed(previous: Set<String>, after summary: RunSummary?) -> Set<String> {
+    previous.union(summary?.salesSkipped ?? [])
+}
