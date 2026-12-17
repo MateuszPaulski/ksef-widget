@@ -315,7 +315,7 @@ Pinned copy (`N` = `daysLeft`):
 #### 7.6 Display text (P14)
 
 `Shared/DisplayText.swift` is compiled into `KsefCore`, the app, the extension and the test bundles: one implementation. It defines `displayText(_ raw: String, limit: Int) -> String`:
-1. every scalar of category Cc becomes a space;
+1. every scalar of category Cc, Zl or Zp (controls, U+2028 and U+2029) becomes a space;
 2. U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069 are removed;
 3. the result is trimmed;
 4. if longer than `limit` `Character`s, it is cut to `limit - 1` plus `…`.
