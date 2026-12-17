@@ -45,5 +45,4 @@ The app folder `~/Library/Application Support/local.ksef-daily-fetch.KsefWidget/
 - The dead-man notification (P11) waits for the owner's 2-minute delivery check.
 - PR B (month breakdown, tax estimates) is planned in `docs/superpowers/plans/2026-12-15-ksef-months-and-taxes.md`.
 - Notifications and the Markdown report do not apply `displayText` yet: their formats are byte-pinned display goldens.
-- A setup failure (`reportSetupFailure`) writes a snapshot with no invoices, so the widget and the menu show no rows until the next run that reaches KSeF; carrying the previous rows over is a follow-up.
 - New hard-to-reverse decisions go to `docs/adr/NNNN-slug.md` plus a row in `ADR.md`.

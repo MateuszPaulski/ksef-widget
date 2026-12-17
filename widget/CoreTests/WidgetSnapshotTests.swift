@@ -128,6 +128,47 @@ final class WidgetSnapshotTests: XCTestCase {
         }
     }
 
+    func testReadPreviousRowsReturnsTheRowsInIndexOrder() throws {
+        let url = try snapshotFile()
+        let summary = YearSummaryLine(text: "2026 netto", warning: true)
+        try writeSnapshot(
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now, yearSummary: summary, credentialNotice: "n"), to: url
+        )
+
+        let previous = readPreviousRows(url)
+
+        XCTAssertEqual(previous.invoices, Array(ten().suffix(8)))
+        XCTAssertEqual(previous.yearSummary, summary)
+        XCTAssertEqual(previous.credentialNotice, "n")
+        let rebuilt = buildSnapshot(status: .failed, reason: "x", failureKey: "x", invoices: previous.invoices, now: now)
+        XCTAssertEqual(rebuilt.invoices, buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now).invoices)
+    }
+
+    func testReadPreviousRowsToleratesMissingFieldsAndSkipsBrokenRows() throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        let good = "{\"ksefNumber\":\"K1\",\"seller\":\"A\",\"amount\":\"1,00 PLN\",\"issueDate\":\"2026-11-20\",\"viewUrl\":\"https://qr.ksef.mf.gov.pl/x\"}"
+        try Data("{\"invoices\":[\(good),{\"ksefNumber\":\"K2\"},3,null]}".utf8).write(to: url)
+
+        let previous = readPreviousRows(url)
+
+        XCTAssertEqual(previous.invoices.map(\.ksefNumber), ["K1"])
+        XCTAssertNil(previous.invoices[0].sellerNip)
+        XCTAssertNil(previous.yearSummary)
+        XCTAssertNil(previous.credentialNotice)
+    }
+
+    func testReadPreviousRowsIsEmptyForAMissingOrMalformedFile() throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        XCTAssertTrue(readPreviousRows(url).invoices.isEmpty)
+        for text in ["{\"invoices\"", "null", "[]", "{\"invoices\":{},\"yearSummary\":{\"text\":1},\"credentialNotice\":false}"] {
+            try Data(text.utf8).write(to: url)
+            let previous = readPreviousRows(url)
+            XCTAssertTrue(previous.invoices.isEmpty, text)
+            XCTAssertNil(previous.yearSummary, text)
+            XCTAssertNil(previous.credentialNotice, text)
+        }
+    }
+
     func testWritesTheTypeScriptBytes() throws {
         let golden = try FormatsFixture.load()
         let entries = try golden.indexLines.map { try JSONDecoder().decode(IndexEntry.self, from: Data($0.utf8)) }

@@ -99,3 +99,28 @@ func readPreviousFailure(_ url: URL) -> (failureKey: String, today: String)? {
     else { return nil }
     return (failureKey, today)
 }
+
+/// What a failure that never reached the invoice folder keeps from the snapshot on disk: its rows in index order (as
+/// `buildSnapshot` takes them), the year summary and the credential notice. A missing or malformed file, field or
+/// row yields nothing for it.
+func readPreviousRows(_ url: URL) -> (invoices: [WidgetInvoice], yearSummary: YearSummaryLine?, credentialNotice: String?) {
+    guard let object = readSnapshotObject(url) else { return ([], nil, nil) }
+    let invoices = (object["invoices"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).flatMap(previousInvoice) }
+    let summary = (object["yearSummary"] as? [String: Any]).flatMap { fields -> YearSummaryLine? in
+        guard let text = fields["text"] as? String, let warning = fields["warning"] as? Bool else { return nil }
+        return YearSummaryLine(text: text, warning: warning)
+    }
+    return (invoices.reversed(), summary, object["credentialNotice"] as? String)
+}
+
+private func previousInvoice(_ fields: [String: Any]) -> WidgetInvoice? {
+    guard let ksefNumber = fields["ksefNumber"] as? String, let seller = fields["seller"] as? String,
+          let amount = fields["amount"] as? String, let issueDate = fields["issueDate"] as? String,
+          let viewUrl = fields["viewUrl"] as? String
+    else { return nil }
+    return WidgetInvoice(
+        ksefNumber: ksefNumber, seller: seller, sellerNip: fields["sellerNip"] as? String,
+        invoiceNumber: fields["invoiceNumber"] as? String ?? "", amount: amount, issueDate: issueDate,
+        savedAt: fields["savedAt"] as? String ?? "", viewUrl: viewUrl
+    )
+}

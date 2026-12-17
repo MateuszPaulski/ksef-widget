@@ -854,6 +854,75 @@ final class RunTests: XCTestCase {
         XCTAssertTrue(logs.value.contains { $0.contains("repeated failure, notification skipped") })
     }
 
+    private func previousSnapshot(at url: URL, notice: String? = "Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach.") throws {
+        let entries = [1, 2].map { n in
+            IndexEntry(
+                ksefNumber: "K\(n)", invoiceNumber: "FV/\(n)", issueDate: "2026-11-20", sellerNip: "1111111111", sellerName: "Sprzedawca \(n)",
+                grossAmount: 1230, currency: "PLN", permanentStorageDate: "2026-11-20T09:00:00.1234567+00:00",
+                invoiceHash: "UtQp9Gpc51y+u3xApZjIjgkpZ01js+J8KflSPW8WzIE=", file: "invoices/2026/11/K\(n).xml", savedAt: "2026-11-26T12:00:00.000Z"
+            )
+        }
+        try writeSnapshot(
+            buildSnapshot(
+                status: .complete, reason: nil, failureKey: nil, invoices: entries.map { widgetInvoice($0, .test) }, now: START.addingTimeInterval(-3600),
+                yearSummary: YearSummaryLine(text: "2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN", warning: false), credentialNotice: notice
+            ),
+            to: url
+        )
+    }
+
+    func testASetupFailureKeepsThePreviousRowsSummaryAndNotice() async throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        try previousSnapshot(at: url)
+        let before = try jsonObject(url)
+
+        await reportSetupFailure(setupMessage, snapshotURL: url, now: START, notify: { _, _ in }, log: { _ in })
+
+        let after = try jsonObject(url)
+        XCTAssertEqual(after["status"] as? String, "failed")
+        XCTAssertEqual(after["reason"] as? String, setupMessage)
+        XCTAssertEqual(after["failureKey"] as? String, setupMessage)
+        XCTAssertEqual(after["updatedAt"] as? String, KsefTime.iso(START))
+        for key in ["invoices", "yearSummary", "credentialNotice"] {
+            XCTAssertEqual(NSDictionary(dictionary: [key: try XCTUnwrap(after[key])]), NSDictionary(dictionary: [key: try XCTUnwrap(before[key])]), key)
+        }
+        let decoded = try SnapshotFile.decode(Data(contentsOf: url))
+        XCTAssertEqual(decoded.status, .failed)
+        XCTAssertEqual(decoded.invoices.map(\.ksefNumber), ["K2", "K1"])
+        XCTAssertEqual(decoded.yearSummary?.text, "2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN")
+        XCTAssertNotNil(decoded.credentialNotice)
+    }
+
+    func testASetupFailureWithoutAUsablePreviousSnapshotWritesNoRows() async throws {
+        let folder = try temporaryDirectory()
+        for previous in [nil, "{\"status\":\"complete\"", "null", "[1,2]", "{\"invoices\":\"x\",\"yearSummary\":3,\"credentialNotice\":4}"] {
+            let url = folder.appendingPathComponent("widget-\(UUID().uuidString).json")
+            if let previous { try Data(previous.utf8).write(to: url) }
+
+            await reportSetupFailure(setupMessage, snapshotURL: url, now: START, notify: { _, _ in }, log: { _ in })
+
+            let written = try jsonObject(url)
+            XCTAssertEqual(written["status"] as? String, "failed", previous ?? "none")
+            XCTAssertEqual((written["invoices"] as? [Any])?.count, 0, previous ?? "none")
+            XCTAssertNil(written["yearSummary"], previous ?? "none")
+            XCTAssertNil(written["credentialNotice"], previous ?? "none")
+        }
+    }
+
+    func testARepeatedSetupFailureStaysQuietAndKeepsTheRows() async throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        try previousSnapshot(at: url)
+        let notifications = Locked(0)
+
+        for _ in 0..<2 {
+            await reportSetupFailure(setupMessage, snapshotURL: url, now: START, notify: { _, _ in notifications.update { $0 += 1 } }, log: { _ in })
+        }
+
+        XCTAssertEqual(notifications.value, 1)
+        XCTAssertEqual(try SnapshotFile.decode(Data(contentsOf: url)).invoices.map(\.ksefNumber), ["K2", "K1"])
+        XCTAssertNotNil(try jsonObject(url)["yearSummary"])
+    }
+
     private func markURL() -> URL { root.appendingPathComponent("announced-\(UUID().uuidString).json") }
 
     /// A folder as an earlier run left it: identity, checkpoint, the saved invoices, and optionally a mark.

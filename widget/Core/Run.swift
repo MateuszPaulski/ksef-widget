@@ -183,7 +183,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
 }
 
 /// For a problem found before a run can start (settings, credential files, Keychain): the same notify-once-a-day
-/// rule and a failed snapshot, so the widget does not show stale data.
+/// rule and a failed snapshot that keeps the previous rows, summary and notice, so the owner's data stays visible.
 public func reportSetupFailure(
     _ message: String, snapshotURL: URL, now: Date,
     notify: @Sendable (String, String) async throws -> Void, log: @Sendable (String) -> Void
@@ -194,8 +194,13 @@ public func reportSetupFailure(
     } else {
         await notifyLogging("KSeF: błąd pobierania faktur", message, notify: notify, log: log)
     }
+    let previous = readPreviousRows(snapshotURL)
     writeSnapshotLogging(
-        buildSnapshot(status: .failed, reason: message, failureKey: message, invoices: [], now: now), to: snapshotURL, log: log
+        buildSnapshot(
+            status: .failed, reason: message, failureKey: message, invoices: previous.invoices, now: now,
+            yearSummary: previous.yearSummary, credentialNotice: previous.credentialNotice
+        ),
+        to: snapshotURL, log: log
     )
 }
 
