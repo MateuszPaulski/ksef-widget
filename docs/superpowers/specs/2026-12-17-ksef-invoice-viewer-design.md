@@ -194,7 +194,7 @@ public struct InvoiceRef: Hashable, Sendable {
     public let knownViewUrl: URL?   // the caller's allow-listed KSeF link, used only when the index has none
     public init(side: InvoiceSide, ksefNumber: String, knownViewUrl: URL?)
 }
-public func openInvoice(_ ref: InvoiceRef, settings: Settings, now: Date) -> InvoiceOpenResult
+public func openInvoice(_ ref: InvoiceRef, settings: Settings) -> InvoiceOpenResult
 ```
 
 `openInvoice` only reads. It runs off the main thread and takes these steps in order. Every message below is pinned character for character.
