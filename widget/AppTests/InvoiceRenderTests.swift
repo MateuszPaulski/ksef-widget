@@ -121,6 +121,14 @@ final class InvoiceRenderTests: XCTestCase {
         try render(.failure(pending), name: "invoice-sale-pending", height: 500)
     }
 
+    func testRenderNotConfigured() throws {
+        let notConfigured = InvoiceFailure.notConfigured(viewUrl: viewUrl)
+        XCTAssertNil(notConfigured.folderURL)
+        XCTAssertNil(notConfigured.fileURL)
+        XCTAssertEqual(notConfigured.viewUrl, viewUrl)
+        try render(.failure(notConfigured), name: "invoice-not-configured", height: 500)
+    }
+
     func testRenderDoctype() throws {
         guard case .failure(let read) = result(Data("<!DOCTYPE x><Faktura/>".utf8)) else { return XCTFail("a DOCTYPE must not parse") }
         XCTAssertEqual(read.kind, .doctype)

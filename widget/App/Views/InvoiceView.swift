@@ -68,7 +68,7 @@ struct InvoiceFailureView: View {
             HStack(spacing: 8) {
                 if let url = failure.viewUrl { actionButton("Otwórz w KSeF") { actions.openLink(url) } }
                 if let url = failure.fileURL { actionButton("Pokaż w Finderze") { actions.showInFinder(url) } }
-                actionButton("Otwórz folder faktur") { actions.openFolder(failure.folderURL) }
+                if let url = failure.folderURL { actionButton("Otwórz folder faktur") { actions.openFolder(url) } }
             }
         }
         .padding(20)

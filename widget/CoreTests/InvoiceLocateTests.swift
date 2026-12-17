@@ -185,6 +185,16 @@ final class InvoiceLocateTests: XCTestCase {
         XCTAssertNil(refused.fileURL)
     }
 
+    func testTheNotConfiguredFailureHasNoFolderToOpen() {
+        let known = URL(string: "https://qr-test.ksef.mf.gov.pl/invoice/x")
+        let failure = InvoiceFailure.notConfigured(viewUrl: known)
+        XCTAssertEqual(failure.kind, .folder)
+        XCTAssertEqual(failure.text, menuStatusLine(.notConfigured))
+        XCTAssertEqual(failure.viewUrl, known)
+        XCTAssertNil(failure.fileURL)
+        XCTAssertNil(failure.folderURL)
+    }
+
     func testMissingFileNotInIndexAndPendingSale() throws {
         let invoiceHash = try purchase(invoiceFixture("fa3-vat"), write: false)
         let missing = try failure(open(purchaseRef()))

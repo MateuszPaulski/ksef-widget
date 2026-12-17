@@ -65,10 +65,7 @@ final class InvoiceWindowController {
         if let settings = settings() {
             state.load(refs[index], settings: settings)
         } else {
-            state.fail(InvoiceFailure(
-                kind: .folder, text: menuStatusLine(.notConfigured), tone: .error, viewUrl: refs[index].allowedKnownViewUrl,
-                fileURL: nil, folderURL: AppPaths.current.defaultDataDir
-            ))
+            state.fail(.notConfigured(viewUrl: refs[index].allowedKnownViewUrl))
         }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)

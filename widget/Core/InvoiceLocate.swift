@@ -28,15 +28,21 @@ public struct InvoiceFailure: Equatable, Sendable {
     public let tone: SummaryTone
     public let viewUrl: URL?
     public let fileURL: URL?
-    public let folderURL: URL
+    /// Nil when there is no invoice folder to offer, so the window shows no button for it.
+    public let folderURL: URL?
 
-    public init(kind: InvoiceFailureKind, text: String, tone: SummaryTone, viewUrl: URL?, fileURL: URL?, folderURL: URL) {
+    public init(kind: InvoiceFailureKind, text: String, tone: SummaryTone, viewUrl: URL?, fileURL: URL?, folderURL: URL?) {
         self.kind = kind
         self.text = text
         self.tone = tone
         self.viewUrl = viewUrl
         self.fileURL = fileURL
         self.folderURL = folderURL
+    }
+
+    /// Without settings there is no invoice folder: the default one may not be the owner's.
+    public static func notConfigured(viewUrl: URL?) -> InvoiceFailure {
+        InvoiceFailure(kind: .folder, text: menuStatusLine(.notConfigured), tone: .error, viewUrl: viewUrl, fileURL: nil, folderURL: nil)
     }
 }
 
