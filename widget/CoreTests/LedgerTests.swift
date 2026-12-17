@@ -171,7 +171,7 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), torn)
     }
 
-    func testARollbackBuildReadsTheV2Ledger() throws {
+    func testTheV1ShapedReaderStillDecodesV2LedgerLinesAndState() throws {
         struct V1Entry: Decodable, Equatable {
             let ksefNumber: String
             let subjectType: String
@@ -182,10 +182,17 @@ final class LedgerTests: XCTestCase {
             let grossAmount: Double
             let vatAmount: Double
         }
+        struct V1State: Decodable, Equatable {
+            let Subject2: String?
+            let completeAt: String?
+        }
         let dir = try temporaryDirectory()
         let ledger = try Ledger.open(dataDir: dir)
         try ledger.add(ledgerEntry(metadata(), subject: .buyer))
         try ledger.add(ledgerEntry(metadata(LATER, buyer: Buyer(identifier: .init(type: "VatUe", value: "DE1"), name: "K")), subject: .seller))
+        try ledger.setSince(2025)
+        try ledger.writeCheckpoint(.buyer, "a")
+        try ledger.writeCompleteAt(instant("2026-11-26T13:00:41.123Z"))
 
         let lines = try text(dir.appendingPathComponent("ledger.jsonl")).split(separator: "\n")
         let decoded = try lines.map { try JSONDecoder().decode(V1Entry.self, from: Data($0.utf8)) }
@@ -193,6 +200,8 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(decoded.map(\.ksefNumber), [NUMBER, LATER])
         XCTAssertEqual(decoded.map(\.netAmount), [43.6, 43.6])
         XCTAssertEqual(decoded.map(\.subjectType), ["Subject2", "Subject1"])
+        let state = try JSONDecoder().decode(V1State.self, from: Data(contentsOf: dir.appendingPathComponent("ledger-state.json")))
+        XCTAssertEqual(state, V1State(Subject2: "a", completeAt: "2026-11-26T13:00:41.123Z"))
     }
 
     func testSinceFollowsCompleteAtAndSurvivesRewrites() throws {

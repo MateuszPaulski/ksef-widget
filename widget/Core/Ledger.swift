@@ -70,6 +70,13 @@ private struct LedgerState: Decodable {
     }
 }
 
+/// True when `ledger-state.json` is readable and has no `since`; an unreadable state is left for `Ledger.open` to report.
+func ledgerStateLacksSince(_ dataDir: URL) -> Bool {
+    guard let data = try? readIfExists(dataDir.appendingPathComponent("ledger-state.json")),
+          let state = try? JSONDecoder().decode(LedgerState.self, from: data) else { return false }
+    return state.since == nil
+}
+
 /// Used by one run at a time.
 final class Ledger {
     private let dataDir: URL

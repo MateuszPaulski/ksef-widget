@@ -64,10 +64,9 @@ public func run(_ options: RunOptions) async -> RunSummary {
         var folderVersion = try checkDataFolder(dataDir, settings: settings)
         folderChecked = true
         if folderVersion == nil && !options.dryRun {
-            try writeDataFolderMarker(dataDir, settings: settings)
-            folderVersion = currentFormatVersion
+            folderVersion = try stampFolderWithoutMarker(dataDir, settings: settings)
         }
-        let upgradeLedger = folderVersion == 1
+        let upgradeLedger = ledgerNeedsRebuild(dataDir, formatVersion: folderVersion)
         let store = try Store.open(dataDir: dataDir, now: now, truncate: !options.dryRun, log: log)
         openedStore = store
         if store.tornLineDropped && !options.dryRun { reportNotes.append(tornLineNote("index.jsonl")) }

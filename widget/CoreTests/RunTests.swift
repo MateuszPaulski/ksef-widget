@@ -796,6 +796,7 @@ final class RunTests: XCTestCase {
         let r = rig(invoices: [fakeInvoice(1)])
         _ = await KsefCore.run(baseline.options)
         try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
+        try Data(versionTwoIdentity.utf8).write(to: r.dataDir.appendingPathComponent("identity.json"))
         try Data("{\"ksefNumber\":\n".utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
 
         let summary = await KsefCore.run(r.options)
@@ -954,6 +955,151 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
         let queries = await metadataQueries(r)
         XCTAssertEqual(queries, 17)
+    }
+
+    /// The rebuild's whole contract in one place: backups untouched, the new files complete, nothing announced twice,
+    /// and the next run idle (three queries, no second backup).
+    private func assertRebuiltOnceThenIdle(
+        _ r: Rig, backups: (ledger: String, state: String), file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete, file: file, line: line)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), backups.ledger, file: file, line: line)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), backups.state, file: file, line: line)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity, file: file, line: line)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025, file: file, line: line)
+        XCTAssertNotNil(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["completeAt"], file: file, line: line)
+        let rebuilt = try ledgerLines(r.dataDir)
+        XCTAssertEqual(rebuilt.count, 2, file: file, line: line)
+        XCTAssertTrue(rebuilt.allSatisfy { $0.contains("\"invoiceHash\":") && $0.contains("\"counterpartyType\":") }, file: file, line: line)
+        let firstQueries = await metadataQueries(r)
+        XCTAssertEqual(firstQueries, 17, file: file, line: line)
+        let announcedAfterFirst = r.notifications.value.count
+
+        _ = await KsefCore.run(r.options)
+
+        let secondQueries = await metadataQueries(r)
+        XCTAssertEqual(secondQueries - firstQueries, 3, file: file, line: line)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")), file: file, line: line)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1-2.json")), file: file, line: line)
+        XCTAssertEqual(r.notifications.value.count, announcedAfterFirst, file: file, line: line)
+        XCTAssertEqual(try ledgerLines(r.dataDir).count, 2, file: file, line: line)
+    }
+
+    private func prepareFolderWithoutIdentity(_ r: Rig, files: [String: String]) throws {
+        try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
+        try Data("{\"checkpoint\":\"\(HWM)\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        for (name, content) in files { try Data(content.utf8).write(to: r.dataDir.appendingPathComponent(name)) }
+    }
+
+    func testAFolderWithLedgerFilesAndNoIdentityIsRebuiltOnce() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-b.json"))
+        try prepareFolderWithoutIdentity(r, files: ["ledger.jsonl": v1Purchase + v1Sale, "ledger-state.json": v1State])
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State))
+    }
+
+    func testAFolderWithOnlyALedgerFileAndNoIdentityIsRebuiltOnce() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try prepareFolderWithoutIdentity(r, files: ["ledger.jsonl": v1Purchase + v1Sale])
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        let firstQueries = await metadataQueries(r)
+        XCTAssertEqual(firstQueries, 17)
+        _ = await KsefCore.run(r.options)
+        let secondQueries = await metadataQueries(r)
+        XCTAssertEqual(secondQueries - firstQueries, 3)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+    }
+
+    func testAVersionTwoFolderWhoseLedgerStateLostSinceIsRebuiltOnce() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-c.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity, "ledger.jsonl": v1Purchase + v1Sale, "ledger-state.json": v1State,
+        ])
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State))
+    }
+
+    func testAnOlderBuildThatWroteIntoAVersionTwoFolderIsRebuiltWithNamesAndSalesXml() async throws {
+        let r = rig(invoices: [fakeInvoice(1), fakeInvoice(2)], salesInvoices: [fakeInvoice(7)])
+        try prepareFolderWithoutIdentity(r, files: ["identity.json": versionTwoIdentity, "ledger-state.json": v1State])
+        let purchaseTwo = String(v1Purchase.replacingOccurrences(of: "000001123456", with: "000002123456"))
+        let scratch = try temporaryDirectory()
+        try Ledger.open(dataDir: scratch).add(ledgerEntry(fakeInvoice(1).metadata, subject: .buyer))
+        let v2Line = try text(scratch.appendingPathComponent("ledger.jsonl"))
+        try Data((v2Line + purchaseTwo + v1Sale).utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
+        XCTAssertNil(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"])
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertNil(summary.salesProblem)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v2Line + purchaseTwo + v1Sale)
+        let rebuilt = try ledgerLines(r.dataDir)
+        XCTAssertEqual(rebuilt.count, 3)
+        XCTAssertTrue(rebuilt.allSatisfy { $0.contains("\"invoiceHash\":") && $0.contains("\"counterpartyName\":") })
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        let saleXml = r.dataDir.appendingPathComponent("sales/2026/11/\(fakeInvoice(7).metadata.ksefNumber).xml")
+        XCTAssertEqual(try Data(contentsOf: saleXml), fakeInvoice(7).xml)
+    }
+
+    func testAVersionTwoFolderWithItsSinceIsNeverRebuilt() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity,
+            "ledger-state.json": String(v1State.dropLast(2)) + ",\"since\":2025}\n",
+        ])
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1.json")))
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+    }
+
+    func testACrashBetweenTheTwoRenamesStillRebuildsAndKeepsTheBackupNamesTogether() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try writeIdentity(r.dataDir, nip: "5265877635", environment: "test")
+        try Data("{\"checkpoint\":\"\(HWM)\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        try Data((v1Purchase + v1Sale).utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
+        try Data(v1State.utf8).write(to: r.dataDir.appendingPathComponent("ledger-state-v1.json"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1-2.json")))
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 17)
+        XCTAssertEqual(try ledgerLines(r.dataDir).count, 2)
+    }
+
+    func testTheRebuildOnNewYearsDayStartsAtThePreviousYear() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], start: instant("2027-01-01T10:00:00Z"))
+        try prepareV1Folder(r)
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2026)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        let firstQueries = await metadataQueries(r)
+        XCTAssertEqual(firstQueries, 11)
+
+        _ = await KsefCore.run(r.options)
+
+        let secondQueries = await metadataQueries(r)
+        XCTAssertEqual(secondQueries - firstQueries, 3)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
     }
 
     func testNoUpgradeAfterAFailedLoginOrInADryRun() async throws {
