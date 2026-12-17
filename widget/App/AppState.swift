@@ -9,6 +9,7 @@ final class AppState {
     private(set) var runFinishedCount = 0
     private(set) var salesProblem: String?
     private(set) var summary: SummaryContent?
+    private(set) var exclusionNotice: SummaryNotice?
     @ObservationIgnored private var loaded: SummaryStamp?
     @ObservationIgnored private var loading: SummaryStamp?
     @ObservationIgnored private var edits = 0
@@ -18,10 +19,15 @@ final class AppState {
     func runEnded(_ summary: RunSummary?) {
         runInProgress = false
         salesProblem = nextSalesProblem(previous: salesProblem, after: summary)
+        exclusionNotice = nil
         runFinishedCount += 1
     }
 
-    func exclusionChanged() { edits += 1 }
+    /// `failure` is what `storeExclusion` returned: a successful toggle clears an earlier one.
+    func exclusionChanged(failure: SummaryNotice?) {
+        edits += 1
+        exclusionNotice = failure
+    }
 
     func loadSummaryIfNeeded(settings: Settings, paths: AppPaths) {
         let wanted = SummaryStamp(runsFinished: runFinishedCount, edits: edits, settings: settings)

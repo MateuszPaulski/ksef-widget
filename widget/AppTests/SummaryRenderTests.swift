@@ -179,6 +179,12 @@ final class SummaryRenderTests: XCTestCase {
         try render(try hostile(), name: "summary-hostile-dark", expanded: [EVIL], appearance: .darkAqua)
     }
 
+    func testRenderExclusionWriteError() throws {
+        let notice = exclusionWriteNotice(NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Nie można zapisać pliku estimate-exclusions.json: brak uprawnień"]))
+        XCTAssertEqual(notice.tone, .error)
+        try render(try realistic(), name: "summary-exclusion-error", exclusionNotice: notice)
+    }
+
     func testRenderPending() throws {
         let content = try pending()
         XCTAssertEqual(content.years, [])
@@ -192,12 +198,13 @@ final class SummaryRenderTests: XCTestCase {
     }
 
     private func render(
-        _ content: SummaryContent, name: String, expanded: Set<String> = [ORANGE], appearance: NSAppearance.Name = .aqua
+        _ content: SummaryContent, name: String, expanded: Set<String> = [ORANGE], appearance: NSAppearance.Name = .aqua,
+        exclusionNotice: SummaryNotice? = nil
     ) throws {
         guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
             throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PNGs")
         }
-        let body = SummaryBody(content: content, loadingText: nil, expanded: expanded, toggleExclusion: { _, _ in }, open: { _ in })
+        let body = SummaryBody(content: content, loadingText: nil, exclusionNotice: exclusionNotice, expanded: expanded, toggleExclusion: { _, _ in }, open: { _ in })
             .frame(width: 760)
             .background(Color(nsColor: .windowBackgroundColor))
         let view = NSHostingView(rootView: body)

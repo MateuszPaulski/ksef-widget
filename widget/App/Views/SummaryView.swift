@@ -18,6 +18,8 @@ private func noticeColor(_ tone: SummaryTone) -> Color {
 struct SummaryBody: View {
     let content: SummaryContent?
     let loadingText: String?
+    /// A failed exclusion write, above everything else.
+    var exclusionNotice: SummaryNotice?
     /// False while a run is in progress: a toggle then would be stored but not shown until the run ends.
     var togglesEnabled = true
     /// Party ids that start expanded.
@@ -28,6 +30,9 @@ struct SummaryBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if let exclusionNotice {
+                Text(verbatim: exclusionNotice.text).foregroundStyle(noticeColor(exclusionNotice.tone)).fixedSize(horizontal: false, vertical: true)
+            }
             if let loadingText {
                 Text(verbatim: loadingText).foregroundStyle(.secondary)
             }
@@ -280,6 +285,7 @@ struct SummaryView: View {
             SummaryBody(
                 content: state.summary,
                 loadingText: summaryStatusText(runInProgress: state.runInProgress, hasContent: state.summary != nil),
+                exclusionNotice: state.exclusionNotice,
                 togglesEnabled: !state.runInProgress, toggleExclusion: toggleExclusion, open: open
             )
         }

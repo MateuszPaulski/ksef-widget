@@ -57,6 +57,34 @@ final class SummaryLoadingTests: XCTestCase {
         XCTAssertEqual(readEstimateExclusions(file).excluded, [])
     }
 
+    func testAFailedExclusionWriteGivesAnErrorNotice() throws {
+        let blocker = try temporaryDirectory().appendingPathComponent("blocker")
+        try Data("x".utf8).write(to: blocker)
+        let row = InvoiceRow(id: A, text: "t", amount: "1,00 PLN", url: nil, excludable: true, excluded: false)
+
+        let notice = try XCTUnwrap(storeExclusion(of: row, excluded: true, url: blocker.appendingPathComponent("estimate-exclusions.json")))
+
+        XCTAssertEqual(notice.tone, .error)
+        XCTAssertTrue(notice.text.hasPrefix("Nie udało się zapisać zmiany „Pomiń w szacunku”: "), notice.text)
+        XCTAssertGreaterThan(notice.text.count, "Nie udało się zapisać zmiany „Pomiń w szacunku”: ".count)
+    }
+
+    func testASuccessfulOrIgnoredExclusionLeavesNoNotice() throws {
+        let file = try temporaryDirectory().appendingPathComponent("estimate-exclusions.json")
+        func row(excludable: Bool) -> InvoiceRow { InvoiceRow(id: A, text: "t", amount: "1,00 PLN", url: nil, excludable: excludable, excluded: false) }
+
+        XCTAssertNil(storeExclusion(of: row(excludable: true), excluded: true, url: file))
+        XCTAssertEqual(readEstimateExclusions(file).excluded, [A])
+        XCTAssertNil(storeExclusion(of: row(excludable: false), excluded: true, url: file))
+    }
+
+    func testTheReasonInTheNoticeIsDisplaySafeAndShort() {
+        let notice = exclusionWriteNotice(KsefError("\u{202E}" + String(repeating: "x", count: 300)))
+
+        XCTAssertFalse(notice.text.contains("\u{202E}"))
+        XCTAssertEqual(notice.text, "Nie udało się zapisać zmiany „Pomiń w szacunku”: " + String(repeating: "x", count: 199) + "…")
+    }
+
     func testTheSalesProblemFollowsOnlyARunThatReachedTheSalesStep() {
         func summary(_ status: RunStatus, problem: String?) -> RunSummary {
             var summary = RunSummary(startedAt: Date(), status: status, reason: nil, failureKey: nil, saved: [], checked: nil)

@@ -46,12 +46,9 @@ final class SummaryWindowController {
     }
 
     private func toggle(_ row: InvoiceRow, excluded: Bool) {
-        do {
-            try setExclusion(of: row, excluded: excluded, url: app.paths.estimateExclusions)
-        } catch {
-            logger.notice("could not store the exclusion: \(errorMessage(error), privacy: .public)")
-        }
-        app.state.exclusionChanged()
+        let failure = storeExclusion(of: row, excluded: excluded, url: app.paths.estimateExclusions)
+        if let failure { logger.notice("could not store the exclusion: \(failure.text, privacy: .public)") }
+        app.state.exclusionChanged(failure: failure)
         reload()
     }
 }

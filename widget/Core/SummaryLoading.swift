@@ -35,6 +35,22 @@ public func setExclusion(of row: InvoiceRow, excluded: Bool, url: URL) throws ->
     return true
 }
 
+/// Shown above the content when the exclusion list could not be written, until the next successful toggle or the reload after a run.
+public func exclusionWriteNotice(_ error: any Error) -> SummaryNotice {
+    let reason = displayText(errorMessage(error), limit: 200)
+    return SummaryNotice(text: "Nie udało się zapisać zmiany „Pomiń w szacunku”: \(reason)", tone: .error)
+}
+
+/// `setExclusion`, with the failure turned into the notice the window shows; nil when nothing went wrong.
+public func storeExclusion(of row: InvoiceRow, excluded: Bool, url: URL) -> SummaryNotice? {
+    do {
+        try setExclusion(of: row, excluded: excluded, url: url)
+        return nil
+    } catch {
+        return exclusionWriteNotice(error)
+    }
+}
+
 /// A run that stopped before the sales step says nothing about it, so the previous problem stands.
 public func nextSalesProblem(previous: String?, after summary: RunSummary?) -> String? {
     guard let summary, summary.status == .complete else { return previous }
