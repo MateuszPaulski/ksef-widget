@@ -96,7 +96,7 @@ Where things live (the widget can read only the snapshot, the last item):
 
 ## Running
 
-The app fetches when the last run is an hour or more old. A background tick every 15 minutes checks that, and so does every launch and every wake from sleep, so a Mac that slept through an hour catches up when it wakes; relaunching within the hour of the last run does not fetch again. Only one run happens at a time. The menu-bar icon shows the status line and offers **Pobierz teraz** (a manual fetch, regardless of the hour), **Ustawienia…**, **Otwórz folder faktur** and **Zakończ**.
+The app fetches when the last run is an hour or more old. A background tick every 15 minutes checks that, and so does every launch and every wake from sleep, so a Mac that slept through an hour catches up when it wakes; relaunching within the hour of the last run does not fetch again. A damaged `settings.json` is due on the same schedule, so the run reports it as a setup failure (`shouldFetch()`, `ShellTests.testShouldFetch`); a missing one or one not yet verified is not. Only one run happens at a time. The menu-bar icon shows the status line and offers **Pobierz teraz** (a manual fetch, regardless of the hour), **Ustawienia…**, **Otwórz folder faktur** and **Zakończ**.
 
 The menu shows what the widget shows (`MenuModel.make()`, `MenuModelTests`), top to bottom:
 

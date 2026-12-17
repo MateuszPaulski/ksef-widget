@@ -21,9 +21,13 @@ public func loadSettingsState(_ url: URL) -> SettingsState {
     }
 }
 
+/// A damaged settings file is due like a verified one: the run is where it gets reported.
 public func shouldFetch(state: SettingsState, lastRunAt: Date?, now: Date) -> Bool {
-    guard let settings = state.settings, settings.verified else { return false }
-    return RunSchedule.isDue(lastRunAt: lastRunAt, now: now)
+    switch state {
+    case .missing: return false
+    case .ready(let settings) where !settings.verified: return false
+    default: return RunSchedule.isDue(lastRunAt: lastRunAt, now: now)
+    }
 }
 
 public struct MenuStatus: Equatable {

@@ -32,8 +32,12 @@ final class ShellTests: XCTestCase {
 
     func testShouldFetch() {
         XCTAssertFalse(shouldFetch(state: .missing, lastRunAt: nil, now: now))
-        XCTAssertFalse(shouldFetch(state: .broken, lastRunAt: nil, now: now))
         XCTAssertFalse(shouldFetch(state: .ready(settings(verified: false)), lastRunAt: nil, now: now))
+
+        // A damaged settings file still reaches the run, which reports it.
+        XCTAssertTrue(shouldFetch(state: .broken, lastRunAt: nil, now: now))
+        XCTAssertTrue(shouldFetch(state: .broken, lastRunAt: now.addingTimeInterval(-60 * 60), now: now))
+        XCTAssertFalse(shouldFetch(state: .broken, lastRunAt: now.addingTimeInterval(-59 * 60), now: now))
 
         let verified = SettingsState.ready(settings(verified: true))
         XCTAssertFalse(shouldFetch(state: verified, lastRunAt: now.addingTimeInterval(-59 * 60), now: now))
