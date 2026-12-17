@@ -10,7 +10,7 @@ The widget also shows a one-line summary of the current year at the bottom: net 
 
 - Only invoices that are present in KSeF: an invoice issued outside KSeF, or before KSeF applied, is not in it.
 - Net amounts, by issue date, for the current calendar year in Europe/Warsaw time. Gross amounts and VAT are not summed.
-- PLN is always shown; every other currency is listed separately (`+ <kwota> EUR`) and never converted. A currency whose sum is zero is not listed.
+- PLN is always shown; every other currency is listed separately (`+ <kwota> EUR`) and never converted. A currency whose sum is zero is not listed. A currency code in the ledger that is not three capital letters is shown as `?` in the year line too, so two different bad codes give two `?` sums (`YearSummaryTests.testAnUnexpectedCurrencyIsShownAsAQuestionMarkInTheYearLine`).
 - Correcting invoices count with the sign KSeF reports for them.
 - Advance and settlement invoices may count twice, if the issuer entered the full value on both; KSeF's documentation does not say how it fills the net amount for them, so compare the totals with the owner's own books.
 - The first run after updating to the summary window rebuilds the ledger from 1 January of the previous year, so until it completes the line shows `podsumowanie w przygotowaniu` (see Running). `stan na …` means the last refresh did not complete (see Desktop widget).
