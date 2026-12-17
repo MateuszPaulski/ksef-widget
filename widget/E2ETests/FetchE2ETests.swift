@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import KsefCore
 
@@ -62,6 +63,11 @@ func ledgerLines(_ dataDir: URL) throws -> [[String: Any]] {
     return try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
     }
+}
+
+func identityFormatVersion(_ dataDir: URL) throws -> Int? {
+    let identity = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: dataDir.appendingPathComponent("identity.json"))) as? [String: Any])
+    return identity["formatVersion"] as? Int
 }
 
 func snapshotYearSummary(_ snapshotURL: URL) throws -> (text: String?, warning: Bool?) {
@@ -149,6 +155,8 @@ final class FetchE2ETests: XCTestCase {
         let buyerLedger = try ledgerLines(dataDir)
         XCTAssertEqual(buyerLedger.count, 1)
         try assertLedgerLine(buyerLedger.first, subject: "Subject2", ksefNumber: ksefNumber)
+        try assertCounterparty(buyerLedger.first, id: sellerNip, name: "Sprzedawca Testowy Sp. z o.o.", invoiceNumber: invoiceNumber)
+        XCTAssertEqual(try identityFormatVersion(dataDir), 2)
         let buyerSummary = try snapshotYearSummary(dir.appendingPathComponent("widget.json"))
         XCTAssertEqual(buyerSummary.text, "\(year) netto · wydatki 43,60 PLN · przychody 0,00 PLN")
         XCTAssertEqual(buyerSummary.warning, false)
@@ -168,9 +176,10 @@ final class FetchE2ETests: XCTestCase {
         let sellerDataDir = dir.appendingPathComponent("seller-data")
         let sellerSnapshot = dir.appendingPathComponent("seller-widget.json")
         let sellerLogs = Locked<[String]>([])
+        let sellerNotifications = Locked<[(title: String, message: String)]>([])
         let sellerRun = await KsefCore.run(e2eRunOptions(
             nip: sellerNip, credentials: seller, dataDir: sellerDataDir, startDate: warsawDay(Date()),
-            snapshotURL: sellerSnapshot, sleep: wait, notifications: Locked([]), logs: sellerLogs
+            snapshotURL: sellerSnapshot, sleep: wait, notifications: sellerNotifications, logs: sellerLogs
         ))
         trace("seller run: status=\(sellerRun.status.rawValue) saved=\(sellerRun.saved.count) reason=\(sellerRun.reason ?? "-")")
         XCTAssertEqual(sellerRun.status, .complete, "\(sellerRun.reason ?? "")\n\(sellerLogs.value.joined(separator: "\n"))")
@@ -178,9 +187,31 @@ final class FetchE2ETests: XCTestCase {
         let sellerLedger = try ledgerLines(sellerDataDir)
         XCTAssertEqual(sellerLedger.count, 1)
         try assertLedgerLine(sellerLedger.first, subject: "Subject1", ksefNumber: ksefNumber)
+        try assertCounterparty(sellerLedger.first, id: buyerNip, name: "Nabywca Testowy", invoiceNumber: invoiceNumber)
+        XCTAssertEqual(try identityFormatVersion(sellerDataDir), 2)
+        XCTAssertEqual(sellerNotifications.value.count, 0, "sales are never announced")
+
+        let salesIndex = try String(contentsOf: sellerDataDir.appendingPathComponent("sales-index.jsonl"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
+        XCTAssertEqual(salesIndex.count, 1, "\(sellerLogs.value.joined(separator: "\n"))")
+        let sale = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(salesIndex[0].utf8)) as? [String: Any])
+        XCTAssertEqual(sale["ksefNumber"] as? String, ksefNumber)
+        XCTAssertEqual(sale["file"] as? String, "sales/\(day[0])/\(day[1])/\(ksefNumber).xml")
+        let saleXml = try Data(contentsOf: sellerDataDir.appendingPathComponent("sales/\(day[0])/\(day[1])/\(ksefNumber).xml"))
+        XCTAssertEqual(Data(SHA256.hash(data: saleXml)).base64EncodedString(), sale["invoiceHash"] as? String)
+        XCTAssertEqual(saleXml, xml, "saved sales XML differs from the XML that was sent")
         let sellerSummary = try snapshotYearSummary(sellerSnapshot)
         XCTAssertEqual(sellerSummary.text, "\(year) netto · wydatki 0,00 PLN · przychody 43,60 PLN")
         XCTAssertEqual(sellerSummary.warning, false)
+    }
+
+    private func assertCounterparty(_ line: [String: Any]?, id: String, name: String, invoiceNumber: String) throws {
+        let line = try XCTUnwrap(line)
+        XCTAssertEqual(line["counterpartyType"] as? String, "Nip")
+        XCTAssertEqual(line["counterpartyId"] as? String, id)
+        XCTAssertEqual(line["counterpartyName"] as? String, name)
+        XCTAssertEqual(line["invoiceNumber"] as? String, invoiceNumber)
+        XCTAssertFalse((line["invoiceHash"] as? String ?? "").isEmpty)
     }
 
     private func assertLedgerLine(_ line: [String: Any]?, subject: String, ksefNumber: String) throws {
