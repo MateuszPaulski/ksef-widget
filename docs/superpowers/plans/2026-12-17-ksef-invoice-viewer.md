@@ -60,7 +60,7 @@
   Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
   Claude-Session: https://claude.ai/code/session_01LsqcAj3XSPCgo5DWyuxt12
   ```
-- Public repository: nothing personal. Run `git grep -n <your login name>` → nothing before each commit. Fixtures use only invented names and checksum-invalid NIP-like numbers (`schema-notes.md`).
+- Public repository: nothing personal. Run `git grep -n <your login name>` → nothing before each commit. Fixtures use only invented names and checksum-invalid NIP-like numbers.
 - Do not edit:
   - other specs or plans;
   - `docs/adr/*`, except adding 0020 and 0021 in Task 8;
