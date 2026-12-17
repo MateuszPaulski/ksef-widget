@@ -9,6 +9,11 @@ struct MenuContent {
     let canOpenSummary: Bool
 }
 
+/// The row's own link rides on the item: its `representedObject` is the number, which is all the viewer trusts.
+private final class RowItem: NSMenuItem {
+    var knownViewUrl: URL?
+}
+
 /// Builds the menu's items and is their target. It holds no app state, so a test can build the items for fixture content.
 @MainActor
 final class MenuItemBuilder: NSObject {
@@ -17,16 +22,18 @@ final class MenuItemBuilder: NSObject {
     private let openSettings: () -> Void
     private let openInvoiceFolder: () -> Void
     private let openLink: (URL) -> Void
+    private let openInvoice: (InvoiceRef) -> Void
 
     init(
         fetchNow: @escaping () -> Void, openSummary: @escaping () -> Void, openSettings: @escaping () -> Void,
-        openInvoiceFolder: @escaping () -> Void, openLink: @escaping (URL) -> Void
+        openInvoiceFolder: @escaping () -> Void, openLink: @escaping (URL) -> Void, openInvoice: @escaping (InvoiceRef) -> Void
     ) {
         self.fetchNow = fetchNow
         self.openSummary = openSummary
         self.openSettings = openSettings
         self.openInvoiceFolder = openInvoiceFolder
         self.openLink = openLink
+        self.openInvoice = openInvoice
     }
 
     func items(for content: MenuContent) -> [NSMenuItem] {
@@ -44,10 +51,18 @@ final class MenuItemBuilder: NSObject {
         if !content.menu.rows.isEmpty || content.menu.emptyText != nil {
             items.append(.separator())
             for row in content.menu.rows {
-                let invoice = item(row.title, #selector(openRowClicked(_:)))
-                invoice.representedObject = row.url
-                invoice.isEnabled = row.url != nil
+                let invoice = RowItem(title: row.title, action: #selector(openInvoiceClicked(_:)), keyEquivalent: "")
+                invoice.target = self
+                invoice.representedObject = row.ksefNumber as NSString
+                invoice.knownViewUrl = row.url
                 items.append(invoice)
+                if let url = row.url {
+                    let browser = item("\(row.title) — w KSeF", #selector(openRowClicked(_:)))
+                    browser.representedObject = url
+                    browser.isAlternate = true
+                    browser.keyEquivalentModifierMask = [.option]
+                    items.append(browser)
+                }
             }
             if let emptyText = content.menu.emptyText { items.append(disabled(emptyText)) }
         }
@@ -87,6 +102,11 @@ final class MenuItemBuilder: NSObject {
     @objc private func openSummaryClicked() { openSummary() }
     @objc private func openSettingsClicked() { openSettings() }
     @objc private func openFolderClicked() { openInvoiceFolder() }
+
+    @objc private func openInvoiceClicked(_ sender: NSMenuItem) {
+        guard let number = sender.representedObject as? String else { return }
+        openInvoice(InvoiceRef(side: .purchase, ksefNumber: number, knownViewUrl: (sender as? RowItem)?.knownViewUrl))
+    }
 
     @objc private func openRowClicked(_ sender: NSMenuItem) {
         if let url = sender.representedObject as? URL { openLink(url) }

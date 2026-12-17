@@ -29,7 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             didVerify: { [weak self] in self?.tick("verified") }
         )
         let windows = WindowPresenter(
-            settingsWindow: settingsWindow, summaryWindow: SummaryWindowController(app: model, openLink: { [unowned self] in openLink($0) }),
+            settingsWindow: settingsWindow, summaryWindow: SummaryWindowController(
+                app: model, openLink: { [unowned self] in openLink($0) }, openInvoice: { [unowned self] in windows?.showInvoice([$0], at: 0) }
+            ),
             invoiceWindow: InvoiceWindowController(
                 openLink: { [unowned self] in openLink($0) }, openFolder: { [unowned self] _ in openInvoiceFolder() },
                 settings: { [unowned self] in model.settingsState.settings }
@@ -43,7 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openSummary: { windows.showSummary() },
                 openSettings: { windows.showSettings() },
                 openInvoiceFolder: { [unowned self] in openInvoiceFolder() },
-                openLink: { [unowned self] in openLink($0) }
+                openLink: { [unowned self] in openLink($0) },
+                openInvoice: { windows.showInvoice([$0], at: 0) }
             ),
             refreshFacts: { [unowned self] in refreshHealth() }
         )
@@ -83,9 +86,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // A widget click starts the app with the row's URL. Only allow-listed KSeF links are opened. Logs never carry
-    // the full URL: it contains a NIP.
+    // the full URL: it contains a NIP. A link that matches a stored invoice opens the viewer, any other the browser.
     func application(_ application: NSApplication, open urls: [URL]) {
-        urls.forEach(openLink)
+        urls.forEach(openWidgetLink)
+    }
+
+    private func openWidgetLink(_ url: URL) {
+        guard KsefLink.isAllowed(url), let settings = model.settingsState.settings else { return openLink(url) }
+        Task {
+            let ref = await Task.detached { invoiceRef(forViewUrl: url, settings: settings) }.value
+            if let ref {
+                windows?.showInvoice([ref], at: 0)
+            } else {
+                logger.notice("widget link not in the index")
+                openLink(url)
+            }
+        }
     }
 
     private func openLink(_ url: URL) {

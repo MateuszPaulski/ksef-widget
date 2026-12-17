@@ -7,11 +7,13 @@ import SwiftUI
 final class SummaryWindowController {
     private let app: AppModel
     private let openLink: (URL) -> Void
+    private let openInvoice: (InvoiceRef) -> Void
     private var window: NSWindow?
 
-    init(app: AppModel, openLink: @escaping (URL) -> Void) {
+    init(app: AppModel, openLink: @escaping (URL) -> Void, openInvoice: @escaping (InvoiceRef) -> Void) {
         self.app = app
         self.openLink = openLink
+        self.openInvoice = openInvoice
     }
 
     func show() {
@@ -32,7 +34,9 @@ final class SummaryWindowController {
     }
 
     private func build() {
-        let root = SummaryView(state: app.state, toggleExclusion: { [weak self] in self?.toggle($0, excluded: $1) }, open: openLink)
+        let root = SummaryView(
+            state: app.state, toggleExclusion: { [weak self] in self?.toggle($0, excluded: $1) }, open: openLink, openInvoice: openInvoice
+        )
         let hosting = NSHostingController(rootView: root)
         hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)

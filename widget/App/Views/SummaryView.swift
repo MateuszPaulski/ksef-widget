@@ -26,6 +26,7 @@ struct SummaryBody: View {
     var expanded: Set<String> = []
     let toggleExclusion: (InvoiceRow, Bool) -> Void
     let open: (URL) -> Void
+    let openInvoice: (InvoiceRef) -> Void
     @State private var selectedYear: Int?
 
     var body: some View {
@@ -46,12 +47,12 @@ struct SummaryBody: View {
                         yearHeader(content)
                         MonthTable(year: year)
                         PartyList(
-                            title: "Najwięksi dostawcy", parties: year.suppliers, expanded: expanded, togglesEnabled: togglesEnabled,
-                            toggleExclusion: toggleExclusion, open: open
+                            title: "Najwięksi dostawcy", side: .purchase, parties: year.suppliers, expanded: expanded, togglesEnabled: togglesEnabled,
+                            toggleExclusion: toggleExclusion, open: open, openInvoice: openInvoice
                         )
                         PartyList(
-                            title: "Najwięksi klienci", parties: year.clients, expanded: expanded, togglesEnabled: togglesEnabled,
-                            toggleExclusion: toggleExclusion, open: open
+                            title: "Najwięksi klienci", side: .sale, parties: year.clients, expanded: expanded, togglesEnabled: togglesEnabled,
+                            toggleExclusion: toggleExclusion, open: open, openInvoice: openInvoice
                         )
                     }
                     .id(year.year)
@@ -168,11 +169,13 @@ private struct MonthTable: View {
 
 private struct PartyList: View {
     let title: String
+    let side: InvoiceSide
     let parties: [PartyRow]
     let expanded: Set<String>
     let togglesEnabled: Bool
     let toggleExclusion: (InvoiceRow, Bool) -> Void
     let open: (URL) -> Void
+    let openInvoice: (InvoiceRef) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -182,8 +185,8 @@ private struct PartyList: View {
             }
             ForEach(parties) {
                 PartyView(
-                    party: $0, startsExpanded: expanded.contains($0.id), togglesEnabled: togglesEnabled,
-                    toggleExclusion: toggleExclusion, open: open
+                    party: $0, side: side, startsExpanded: expanded.contains($0.id), togglesEnabled: togglesEnabled,
+                    toggleExclusion: toggleExclusion, open: open, openInvoice: openInvoice
                 )
             }
         }
@@ -192,19 +195,24 @@ private struct PartyList: View {
 
 private struct PartyView: View {
     let party: PartyRow
+    let side: InvoiceSide
     let togglesEnabled: Bool
     let toggleExclusion: (InvoiceRow, Bool) -> Void
     let open: (URL) -> Void
+    let openInvoice: (InvoiceRef) -> Void
     @State private var isExpanded: Bool
 
     init(
-        party: PartyRow, startsExpanded: Bool, togglesEnabled: Bool, toggleExclusion: @escaping (InvoiceRow, Bool) -> Void,
-        open: @escaping (URL) -> Void
+        party: PartyRow, side: InvoiceSide, startsExpanded: Bool, togglesEnabled: Bool,
+        toggleExclusion: @escaping (InvoiceRow, Bool) -> Void, open: @escaping (URL) -> Void,
+        openInvoice: @escaping (InvoiceRef) -> Void
     ) {
         self.party = party
+        self.side = side
         self.togglesEnabled = togglesEnabled
         self.toggleExclusion = toggleExclusion
         self.open = open
+        self.openInvoice = openInvoice
         _isExpanded = State(initialValue: startsExpanded)
     }
 
@@ -212,7 +220,10 @@ private struct PartyView: View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(party.invoices) {
-                    InvoiceLine(row: $0, togglesEnabled: togglesEnabled, toggleExclusion: toggleExclusion, open: open)
+                    InvoiceLine(
+                        row: $0, side: side, togglesEnabled: togglesEnabled, toggleExclusion: toggleExclusion, open: open,
+                        openInvoice: openInvoice
+                    )
                 }
             }
             .padding(.top, 4)
@@ -233,17 +244,20 @@ private struct PartyView: View {
 
 private struct InvoiceLine: View {
     let row: InvoiceRow
+    let side: InvoiceSide
     let togglesEnabled: Bool
     let toggleExclusion: (InvoiceRow, Bool) -> Void
     let open: (URL) -> Void
+    let openInvoice: (InvoiceRef) -> Void
 
     var body: some View {
+        let url = KsefLink.allowedURL(row.url)
         HStack(spacing: 8) {
-            if let url = KsefLink.allowedURL(row.url) {
-                Button { open(url) } label: { text }.buttonStyle(.link)
-            } else {
-                text
-            }
+            Button { openInvoice(InvoiceRef(side: side, ksefNumber: row.id, knownViewUrl: url)) } label: { text }
+                .buttonStyle(.link)
+                .contextMenu {
+                    if let url { Button { open(url) } label: { Text(verbatim: "Otwórz w KSeF") } }
+                }
             Spacer(minLength: 8)
             Text(verbatim: row.amount)
                 .font(amountFont)
@@ -278,6 +292,7 @@ struct SummaryView: View {
     let state: AppState
     let toggleExclusion: (InvoiceRow, Bool) -> Void
     let open: (URL) -> Void
+    let openInvoice: (InvoiceRef) -> Void
 
     var body: some View {
         ScrollView {
@@ -285,7 +300,8 @@ struct SummaryView: View {
                 content: state.summary,
                 loadingText: summaryStatusText(runInProgress: state.runInProgress, hasContent: state.summary != nil),
                 exclusionNotice: state.exclusionNotice,
-                togglesEnabled: !state.runInProgress, toggleExclusion: toggleExclusion, open: open
+                togglesEnabled: !state.runInProgress, toggleExclusion: toggleExclusion, open: open,
+                openInvoice: openInvoice
             )
         }
         .frame(minWidth: 720, minHeight: 420)
