@@ -69,18 +69,34 @@ public func paginate(heights: [Double], pageHeight: Double, headers: [Int: Close
     return PageBreaks(pages: pages, repeatsHeader: repeats)
 }
 
-/// `Faktura <date> <number>.pdf`: at most 83 characters, inside the 100 the spec allows.
-public func pdfFileName(issueDate: String, invoiceNumber: String, ksefNumber: String) -> String {
-    var number = ""
-    for character in displayText(invoiceNumber, limit: 60) {
+private let fileNameBytes = 200
+private let fileNameTrim = CharacterSet(charactersIn: ".- ")
+
+private func fileNamePart(_ text: String) -> String {
+    var part = ""
+    for character in displayText(text, limit: 60) {
         let kept = character.isLetter || character.unicodeScalars.allSatisfy { $0.properties.numericType == .decimal }
             || " -_.,()".contains(character)
         let mapped: Character = kept ? character : "-"
-        if (mapped == "-" || mapped == " "), number.last == mapped { continue }
-        number.append(mapped)
+        if (mapped == "-" || mapped == " "), part.last == mapped { continue }
+        part.append(mapped)
     }
-    number = number.trimmingCharacters(in: CharacterSet(charactersIn: ".- "))
-    if number.isEmpty { number = ksefNumber }
-    let date = issueDate.wholeMatch(of: issueDatePattern) != nil ? issueDate + " " : ""
-    return "Faktura \(date)\(number).pdf"
+    return part.trimmingCharacters(in: fileNameTrim)
+}
+
+/// `Faktura <date> <number>.pdf`: at most 83 characters and 200 UTF-8 bytes (the file system refuses more), inside the 100
+/// characters the spec allows.
+public func pdfFileName(issueDate: String, invoiceNumber: String, ksefNumber: String) -> String {
+    var number = fileNamePart(invoiceNumber)
+    if number.isEmpty { number = fileNamePart(ksefNumber) }
+    let prefix = "Faktura " + (issueDate.wholeMatch(of: issueDatePattern) != nil ? issueDate + " " : "")
+    let suffix = ".pdf"
+    var room = fileNameBytes - prefix.utf8.count - suffix.utf8.count
+    var bounded = ""
+    for character in number {
+        room -= String(character).utf8.count
+        if room < 0 { break }
+        bounded.append(character)
+    }
+    return prefix + bounded.trimmingCharacters(in: fileNameTrim) + suffix
 }

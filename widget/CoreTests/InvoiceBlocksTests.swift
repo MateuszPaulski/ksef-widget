@@ -88,4 +88,22 @@ final class InvoiceBlocksTests: XCTestCase {
         XCTAssertEqual(name("ąę/1"), "Faktura 2026-12-10 ąę-1.pdf")
         XCTAssertEqual(name("FV/1", date: "2026/12/10"), "Faktura FV-1.pdf")
     }
+
+    func testPdfFileNameIsBoundedInBytesAtACharacterBoundary() {
+        let n = "1234567890-20261210-ABCDEF012345-01"
+        let cluster = "a\u{301}\u{302}\u{303}\u{304}"
+        let name = pdfFileName(issueDate: "2026-12-10", invoiceNumber: String(repeating: cluster, count: 60), ksefNumber: n)
+        XCTAssertLessThanOrEqual(name.utf8.count, 200)
+        XCTAssertTrue(name.hasPrefix("Faktura 2026-12-10 ") && name.hasSuffix(".pdf"))
+        let part = name.dropFirst("Faktura 2026-12-10 ".count).dropLast(".pdf".count)
+        XCTAssertEqual(part, Substring(String(repeating: cluster, count: 19)))
+
+        let plain = pdfFileName(issueDate: "2026-12-10", invoiceNumber: "FV/2026/12/0001", ksefNumber: n)
+        XCTAssertEqual(plain, "Faktura 2026-12-10 FV-2026-12-0001.pdf")
+    }
+
+    func testPdfFileNameFallbackIsFilteredLikeTheNumber() {
+        let name = pdfFileName(issueDate: "2026-12-10", invoiceNumber: "", ksefNumber: "a/b\u{202E}c:d")
+        XCTAssertEqual(name, "Faktura 2026-12-10 a-bc-d.pdf")
+    }
 }
