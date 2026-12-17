@@ -1,7 +1,7 @@
 # ADR-0019 — The XML of sales invoices is stored too, never announced, within a ceiling of the shared download cap
 
 Date: 2026-12-15
-Status: proposed
+Status: accepted
 
 ## Context
 
