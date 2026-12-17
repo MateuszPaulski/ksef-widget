@@ -227,7 +227,7 @@ Spec 7.10, 7.11 (file name). Size: medium. Verified headlessly: fully.
      | `FV/1` with issue date `2026/12/10` | `Faktura FV-1.pdf` |
 
   Run `CORE_TESTS` → compile failure.
-- [ ] **Step 2: Implement.** Then switch `InvoiceView`'s body to `ForEach(invoiceBlocks(document), id: \.self) { InvoiceBlockView(document: document, block: $0) }` inside the existing `LazyVStack`.
+- [ ] **Step 2: Implement.** Then switch `InvoiceView`'s body to `ForEach(invoiceBlocks(document), id: \.self) { InvoiceBlockView(document: document, block: $0) }` inside the existing body stack. C1 ended with a plain `VStack` for the body and a `LazyVStack` only around the line rows (one lazy stack around everything did not draw the tail sections offscreen; spec section 16): keep that shape, with the line blocks in the lazy part.
 - [ ] **Step 3: Verify.**
   - `TEST_RUNNER_SETTINGS_RENDER_DIR=<tmp> APP_TESTS`: the ten C1 invoice renders still pass. Compare each PNG with C1's by eye: same content, same order.
   - `GREEN`: `KsefCoreTests` start + 5.

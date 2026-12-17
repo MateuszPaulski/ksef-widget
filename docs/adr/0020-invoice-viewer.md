@@ -1,7 +1,7 @@
 # ADR-0020 — Invoices are shown by a native viewer built from the stored XML, and exported as PDF from the same views
 
 Date: 2026-12-17
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -67,3 +67,11 @@ Design: `docs/superpowers/specs/2026-12-17-ksef-invoice-viewer-design.md`.
 - **UNCONFIRMED, checked by the owner:**
   - whether Preview turns URL-like text in a saved PDF into links;
   - whether a notification click reaches a quit app.
+
+## Amendment (2026-12-17, from the reviews of PR C1)
+
+- The hash check proves agreement with the hash recorded in `index.jsonl` when the invoice was downloaded, not with KSeF itself: both live in the invoice folder. The viewer's texts say exactly that. An independent hash list outside the folder would close the gap and is left as a follow-up.
+- Bytes containing 0x00 are refused, so UTF-16 and UTF-32 cannot slip past the DOCTYPE scan. The file is opened with `O_NONBLOCK` as well.
+- Unknown element names, schema codes and currency codes that are not plain ASCII of a bounded length are never placed in the app's own notices and titles.
+- `displayText` keeps at most four combining marks per character and collapses runs of blank characters, for every caller.
+- The PDF and notification parts of decisions 4 and 5 are delivered by PR C2; this record is amended again with the outcome of its text-extraction check.

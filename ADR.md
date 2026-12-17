@@ -23,5 +23,5 @@ Hard-to-reverse decisions for this project. One record per file in `docs/adr/`; 
 | [ADR-0017](docs/adr/0017-credential-validity.md) | 2026-12-15 | accepted | Credential validity: reminders keyed by certificate fingerprint, sanitised snapshot text, the cause named after a failed login |
 | [ADR-0018](docs/adr/0018-ledger-v2-and-format-version.md) | 2026-12-15 | accepted | Ledger v2 lines, a folder format version, a rebuild from the previous year, dedupe on read and a tolerated torn last line (amends ADR-0013) |
 | [ADR-0019](docs/adr/0019-sales-invoice-xml.md) | 2026-12-15 | accepted | The XML of sales invoices is stored too, never announced, within a ceiling of the shared download cap (supersedes part of ADR-0013) |
-| [ADR-0020](docs/adr/0020-invoice-viewer.md) | 2026-12-17 | proposed | Invoices are shown by a native viewer built from the stored XML, and exported as PDF from the same views |
-| [ADR-0021](docs/adr/0021-checkpoint-index-entries.md) | 2026-12-17 | proposed | The checkpoint records the index's entry count, and a shrunk index is recovered and announced as one summary line |
+| [ADR-0020](docs/adr/0020-invoice-viewer.md) | 2026-12-17 | accepted | Invoices are shown by a native viewer built from the stored XML, and exported as PDF from the same views |
+| [ADR-0021](docs/adr/0021-checkpoint-index-entries.md) | 2026-12-17 | accepted | The checkpoint records the index's entry count, and a shrunk index is recovered and announced as one summary line |

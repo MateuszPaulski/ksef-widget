@@ -1,7 +1,7 @@
 # ADR-0021 — The checkpoint records the index's entry count, and a shrunk index is recovered and announced as one summary line
 
 Date: 2026-12-17
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -46,3 +46,11 @@ Design: `docs/superpowers/specs/2026-12-17-ksef-invoice-viewer-design.md` (7.9).
 - **Unannounced invoices at the moment of a loss** may not be announced one by one. The loss itself is announced.
 - **Rollback.** An older build ignores and drops both keys. The check is then off until the next checkpoint written by a newer build, and a recovery in progress is then announced as new invoices (at least once, which is safe).
 - **Cost.** A recovery costs metadata queries and downloads within the existing caps.
+
+## Amendment (2026-12-17, from the reviews of PR C1)
+
+- **Recovered after a crash.** Invoices re-downloaded by a run that died before announcing them are still recovered in the next run (entries after the announce mark with a storage date at or before `recoverUntil`), so the "never as a list of old invoices" consequence also holds across a crash. The price: a survivor that was unannounced before the loss is counted as recovered.
+- **Quit.** A run that detected the loss always sends the recovery notification, also when a quit stops it before any download.
+- **Damaged keys.** A wrong-typed `indexEntries` or `recoverUntil` is treated as missing, and a `recoverUntil` in the future is dropped, so a hand-edited `state.json` cannot fail every run or hide new invoices for good.
+- **Middle losses.** The report note itself now says that invoices removed from the middle do not come back and how to download everything again.
+- **Not covered.** The widget's count of today's new invoices and its newest rows include re-downloaded invoices on the day of a recovery. The 60-per-hour download cap is computed from the index, so it forgets downloads whose lines were lost.
