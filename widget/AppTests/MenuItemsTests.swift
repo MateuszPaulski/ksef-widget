@@ -119,6 +119,40 @@ final class MenuItemsTests: XCTestCase {
         XCTAssertEqual(row.representedObject as? URL, url)
     }
 
+    func testEveryEnabledItemHasAnActionAndTheBuilderAsItsTarget() throws {
+        let url = URL(string: "https://qr.ksef.mf.gov.pl/invoice/1")!
+        let items = build(content(
+            issues: [MenuModel.Line(text: "Certyfikat", warning: true, opensSettings: true), MenuModel.Line(text: "Inne", warning: true)],
+            summary: MenuModel.Line(text: "Podsumowanie roku", warning: false),
+            rows: [MenuModel.Row(title: "Z odnośnikiem", url: url), MenuModel.Row(title: "Bez odnośnika", url: nil)]
+        ))
+
+        let enabled = items.filter { $0.isEnabled && !$0.isSeparatorItem }
+        XCTAssertEqual(
+            enabled.map(\.title), ["Certyfikat", "Z odnośnikiem", "Pobierz teraz", "Podsumowanie…", "Ustawienia…", "Otwórz folder faktur", "Zakończ"]
+        )
+        for item in enabled {
+            let action = try XCTUnwrap(item.action, item.title)
+            if item.title == "Zakończ" {
+                XCTAssertEqual(action, #selector(NSApplication.terminate(_:)))
+                XCTAssertNil(item.target, "the application terminates itself")
+            } else {
+                XCTAssertTrue(item.target === builder, item.title)
+                XCTAssertTrue(builder.responds(to: action), "\(item.title): the builder does not implement \(action)")
+            }
+        }
+        for item in items where !item.isEnabled && !item.isSeparatorItem {
+            guard let action = item.action else { continue }
+            XCTAssertTrue(item.target === builder && builder.responds(to: action), item.title)
+        }
+    }
+
+    func testTheMainMenuItemsAllHaveActions() throws {
+        for submenu in makeMainMenu().items.compactMap(\.submenu) {
+            for item in submenu.items { XCTAssertNotNil(item.action, item.title) }
+        }
+    }
+
     func testTheMainMenuHasEditAndWindowMenusWithCmdW() throws {
         let menu = makeMainMenu()
 
