@@ -69,7 +69,7 @@ final class InvoiceWindowController {
     private let openLink: (URL) -> Void
     private let openFolder: (URL) -> Void
     private let settings: () -> KsefCore.Settings?
-    private let plainText: PlainTextPasteboard
+    private let plainText = PlainTextPasteboard.general
     private var resetCopied: Task<Void, Never>?
     private var window: NSWindow?
     private var refs: [InvoiceRef] = []
@@ -80,14 +80,10 @@ final class InvoiceWindowController {
         copyKsefNumber: { [weak self] in self?.copyKsefNumber($0) }, copyInvoice: { [weak self] in self?.copyInvoice($0) }
     )
 
-    init(
-        openLink: @escaping (URL) -> Void, openFolder: @escaping (URL) -> Void, settings: @escaping () -> KsefCore.Settings?,
-        pasteboard: PlainTextPasteboard = .general
-    ) {
+    init(openLink: @escaping (URL) -> Void, openFolder: @escaping (URL) -> Void, settings: @escaping () -> KsefCore.Settings?) {
         self.openLink = openLink
         self.openFolder = openFolder
         self.settings = settings
-        plainText = pasteboard
     }
 
     /// A new request replaces the refs the window holds.

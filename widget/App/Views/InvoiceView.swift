@@ -137,7 +137,7 @@ struct InvoiceBody: View {
                         }
                     }
                 case .issuer:
-                    if let section = document.tail.first(where: { $0.style == .issuer }) { InvoiceSectionView(section: section, ksefCopy: nil) }
+                    if let section = document.tail.first(where: { $0.style == .issuer }) { InvoiceSectionView(section: section) }
                 }
             }
         }
@@ -311,7 +311,7 @@ private struct InvoiceFieldRows: View {
 
 private struct InvoiceSectionView: View {
     let section: InvoiceSection
-    let ksefCopy: InvoiceKsefCopy?
+    var ksefCopy: InvoiceKsefCopy?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

@@ -23,10 +23,6 @@ public struct Settings: Codable, Equatable, Sendable {
     public var ryczaltRatePermille: Int?
     public var visibleInvoices: Int?
 
-    private enum CodingKeys: String, CodingKey {
-        case nip, environment, startDate, dataDir, verified, vatPeriod, ryczaltRatePermille, visibleInvoices
-    }
-
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         nip = try container.decode(String.self, forKey: .nip)
@@ -36,10 +32,9 @@ public struct Settings: Codable, Equatable, Sendable {
         verified = try container.decode(Bool.self, forKey: .verified)
         vatPeriod = try container.decodeIfPresent(VatPeriod.self, forKey: .vatPeriod)
         ryczaltRatePermille = try container.decodeIfPresent(Int.self, forKey: .ryczaltRatePermille)
-        visibleInvoices = (try? container.decodeIfPresent(Int.self, forKey: .visibleInvoices)) ?? nil
+        visibleInvoices = try? container.decodeIfPresent(Int.self, forKey: .visibleInvoices)
     }
 
-    /// `visibleInvoices` clamped to `visibleInvoicesRange`; 8 when missing.
     public var visibleInvoiceCount: Int { clampedVisibleInvoices(visibleInvoices) }
 
     public init(

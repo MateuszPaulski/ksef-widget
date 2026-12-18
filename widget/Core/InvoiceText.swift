@@ -48,9 +48,7 @@ private func cells(_ values: [String]) -> String { values.map(flat).joined(separ
 /// block's header and rows are separated by one newline; tables are tab-separated and the issuer's lines start with `| `.
 /// U+2068 and U+2069 stay: they keep right-to-left issuer text from reordering the app's own labels where it is pasted.
 public func invoicePlainText(_ document: InvoiceDocument) -> String {
-    let blocks = invoiceBlocks(document)
     var paragraphs = [flat(InvoiceLabels.note)]
-    var index = 0
 
     func section(_ part: InvoiceSectionPart) -> InvoiceSection {
         switch part {
@@ -59,9 +57,7 @@ public func invoicePlainText(_ document: InvoiceDocument) -> String {
         }
     }
 
-    while index < blocks.count {
-        let block = blocks[index]
-        index += 1
+    for block in invoiceBlocks(document) {
         switch block {
         case .notices:
             paragraphs.append(document.notices.map { flat($0.text) }.joined(separator: "\n"))
@@ -71,15 +67,7 @@ public func invoicePlainText(_ document: InvoiceDocument) -> String {
             let shown = section(part)
             paragraphs.append(([flat(shown.title)] + shown.fields.map(fieldLine)).joined(separator: "\n"))
         case .linesHeader(let orders):
-            var rows: [InvoiceLine] = []
-            while index < blocks.count, block.heads(blocks[index]) {
-                switch blocks[index] {
-                case .line(let position): rows.append(document.lines[position])
-                case .orderLine(let position): rows.append(document.orderLines[position])
-                default: break
-                }
-                index += 1
-            }
+            let rows = orders ? document.orderLines : document.lines
             let lines = [flat(InvoiceLabels.linesTitle(orders: orders)), cells(InvoiceLabels.lineColumns(gross: !orders && document.grossBased))]
                 + rows.map(lineRow)
             paragraphs.append(lines.joined(separator: "\n"))
@@ -90,12 +78,8 @@ public func invoicePlainText(_ document: InvoiceDocument) -> String {
         case .total:
             paragraphs.append(document.total.map(fieldLine).joined(separator: "\n"))
         case .issuerCaption:
-            var fields: [InvoiceField] = []
             let issuer = document.tail.first { $0.style == .issuer }
-            while index < blocks.count, block.heads(blocks[index]) {
-                if case .issuerField(let position) = blocks[index], let issuer { fields.append(issuer.fields[position]) }
-                index += 1
-            }
+            let fields = issuer?.fields ?? []
             let lines = [flat(issuer?.title ?? "")] + ([flat(InvoiceLabels.issuerCaption)] + fields.map(fieldLine)).map { "| " + $0 }
             paragraphs.append(lines.joined(separator: "\n"))
         case .line, .orderLine, .issuerField, .sectionCaption, .sectionField:

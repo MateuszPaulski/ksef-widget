@@ -18,7 +18,7 @@ struct WidgetSnapshot: Equatable {
     let failureKey: String?
     let today: String
     let savedToday: Int
-    let invoices: [WidgetInvoice]
+    var invoices: [WidgetInvoice]
     let yearSummary: YearSummaryLine?
     let credentialNotice: String?
     let credentialExpired: Bool
@@ -121,8 +121,8 @@ func readSnapshot(_ url: URL) -> WidgetSnapshot? {
     let summaryFields = optional("yearSummary", [String: Any].self)
     var summary: YearSummaryLine?
     if let fields = summaryFields.value {
-        guard let text = fields["text"] as? String, let warning = fields["warning"] as? Bool else { return nil }
-        summary = YearSummaryLine(text: text, warning: warning)
+        guard let line = yearSummaryLine(fields) else { return nil }
+        summary = line
     }
     guard reason.valid, failureKey.valid, notice.valid, expired.valid, summaryFields.valid else { return nil }
     return WidgetSnapshot(
@@ -135,9 +135,8 @@ func readSnapshot(_ url: URL) -> WidgetSnapshot? {
 /// Rebuilds the rows of the snapshot at `url` from the index for `settings.visibleInvoiceCount`, without a run. Every other
 /// field, `updatedAt` included, is kept: the schedule and the stale banner must still see the last run. False, with
 /// nothing written, when the snapshot or the index cannot be read.
-@discardableResult
 public func rewriteSnapshotRows(at url: URL, settings: Settings, log: @Sendable (String) -> Void) -> Bool {
-    guard let old = readSnapshot(url) else {
+    guard var snapshot = readSnapshot(url) else {
         log("snapshot rows not rewritten: the snapshot cannot be read")
         return false
     }
@@ -147,16 +146,9 @@ public func rewriteSnapshotRows(at url: URL, settings: Settings, log: @Sendable 
             log("snapshot rows not rewritten: the index cannot be read")
             return false
         }
-        let rows = index.suffix(settings.visibleInvoiceCount).reversed().map { widgetInvoice($0, settings.environment) }
-        try writeSnapshot(
-            WidgetSnapshot(
-                updatedAt: old.updatedAt, status: old.status, reason: old.reason, failureKey: old.failureKey, today: old.today,
-                savedToday: old.savedToday, invoices: Array(rows), yearSummary: old.yearSummary, credentialNotice: old.credentialNotice,
-                credentialExpired: old.credentialExpired
-            ),
-            to: url
-        )
-        log("snapshot rows rewritten count=\(rows.count)")
+        snapshot.invoices = index.suffix(settings.visibleInvoiceCount).reversed().map { widgetInvoice($0, settings.environment) }
+        try writeSnapshot(snapshot, to: url)
+        log("snapshot rows rewritten count=\(snapshot.invoices.count)")
         return true
     } catch {
         log("snapshot rows not rewritten: \(errorMessage(error))")
@@ -177,14 +169,15 @@ struct PreviousRows {
 func readPreviousRows(_ url: URL) -> PreviousRows {
     guard let object = readSnapshotObject(url) else { return PreviousRows() }
     let invoices = (object["invoices"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).flatMap(previousInvoice) }
-    let summary = (object["yearSummary"] as? [String: Any]).flatMap { fields -> YearSummaryLine? in
-        guard let text = fields["text"] as? String, let warning = fields["warning"] as? Bool else { return nil }
-        return YearSummaryLine(text: text, warning: warning)
-    }
     return PreviousRows(
         invoices: invoices.reversed(), today: object["today"] as? String, savedToday: object["savedToday"] as? Int,
-        yearSummary: summary
+        yearSummary: (object["yearSummary"] as? [String: Any]).flatMap(yearSummaryLine)
     )
+}
+
+private func yearSummaryLine(_ fields: [String: Any]) -> YearSummaryLine? {
+    guard let text = fields["text"] as? String, let warning = fields["warning"] as? Bool else { return nil }
+    return YearSummaryLine(text: text, warning: warning)
 }
 
 private func previousInvoice(_ fields: [String: Any]) -> WidgetInvoice? {

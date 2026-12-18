@@ -14,7 +14,7 @@ final class SettingsRenderTests: XCTestCase {
     private func form(
         nip: String = "", dataDir: String = "~/Documents/KSeF", stored: Bool = false, startAtLogin: Bool = false,
         needsApproval: Bool = false, notifications: Bool? = nil, credentialLine: CredentialLine? = nil, message: SettingsMessage? = nil,
-        vatPeriod: VatPeriod = .monthly, ryczaltRate: String = "", visibleInvoices: Int = 8
+        vatPeriod: VatPeriod = .monthly, ryczaltRate: String = "", visibleInvoices: Int = defaultVisibleInvoices
     ) -> SettingsForm {
         SettingsForm(
             nip: nip, environment: .prod, startDate: startDate(fromText: "2026-02-01")!, dataDir: dataDir,
