@@ -38,8 +38,9 @@ private func flat(_ text: String) -> String {
     return String(result)
 }
 
+/// A row with no label is indented by two spaces, so a value never starts a line and cannot pass for one of the app's own rows.
 private func fieldLine(_ field: InvoiceField) -> String {
-    field.label.isEmpty ? flat(field.value) : "\(flat(field.label)): \(flat(field.value))"
+    field.label.isEmpty ? "  " + flat(field.value) : "\(flat(field.label)): \(flat(field.value))"
 }
 
 private func cells(_ values: [String]) -> String { values.map(flat).joined(separator: "\t") }

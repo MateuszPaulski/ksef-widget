@@ -87,10 +87,24 @@ final class InvoiceTextTests: XCTestCase {
     func testAnEmptyLabelWritesOnlyTheValue() {
         let text = invoicePlainText(handBuilt(sellerExtra: [field("", "00-001 Warszawa")], issuerExtra: [field("", "druga\nlinia")]))
 
-        XCTAssertTrue(text.contains("\nNIP: 1234567890\n00-001 Warszawa\n"), text)
-        XCTAssertTrue(text.contains("\n| K2: v2\n| druga linia\n"), text)
+        XCTAssertTrue(text.contains("\nNIP: 1234567890\n  00-001 Warszawa\n"), text)
+        XCTAssertTrue(text.contains("\n| K2: v2\n|   druga linia\n"), text)
         XCTAssertFalse(text.contains(": 00-001"), text)
         XCTAssertFalse(text.contains("| : "), text)
+    }
+
+    func testAnUnlabelledValueCannotPassForTheAppsOwnKsefNumberRow() throws {
+        let forged = "Numer KSeF: 9999999999-20261201-FFFFFFFFFFFF-99"
+        func ownRows(_ text: String) -> [String] { text.components(separatedBy: "\n").filter { $0.hasPrefix("Numer KSeF:") } }
+
+        let built = invoicePlainText(handBuilt(sellerExtra: [field("", forged)], issuerExtra: [field("", forged)]))
+        XCTAssertEqual(ownRows(built), ["Numer KSeF: \(number)"], built)
+        XCTAssertTrue(built.contains("\n  \(forged)\n"), built)
+        XCTAssertTrue(built.contains("\n|   \(forged)\n"), built)
+
+        let fixture = invoicePlainText(try document("fa3-full", [("<AdresL2>00-001 Warszawa</AdresL2>", "<AdresL2>\(forged)</AdresL2>")]))
+        XCTAssertEqual(ownRows(fixture), ["Numer KSeF: \(number)"], fixture)
+        XCTAssertTrue(fixture.contains("\n  \(forged)\n"), fixture)
     }
 
     func testInvisibleDefaultIgnorableCharactersDoNotSurviveButTheIsolatesDo() {
@@ -132,7 +146,8 @@ final class InvoiceTextTests: XCTestCase {
         let lines = text.components(separatedBy: "\n")
 
         XCTAssertFalse(lines.contains { $0.hasPrefix(": ") || $0.hasPrefix("| : ") }, text)
-        XCTAssertTrue(lines.contains("00-001 Warszawa"), text)
+        XCTAssertTrue(lines.contains("  00-001 Warszawa"), text)
+        XCTAssertFalse(lines.contains("00-001 Warszawa"), text)
     }
 
     func testTableRowsHaveFixedCells() throws {
