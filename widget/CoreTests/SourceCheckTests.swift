@@ -9,7 +9,7 @@ func forbiddenSourceLines(in text: String) -> [String] {
 
 /// Every way the app could put something on a pasteboard, drag it or share it, other than through `PlainTextPasteboard`.
 let pasteboardTokens = [
-    "NSPasteboard", "setString(", ".pasteboard", ".onCopyCommand", ".draggable", ".onDrag(", ".copyable(", ".cuttable(", "NSItemProvider", "ShareLink", "NSSharingService",
+    "NSPasteboard", "setString(", ".pasteboard", ".onCopyCommand", ".draggable", ".onDrag", ".copyable(", ".cuttable(", "NSItemProvider", "ShareLink", "NSSharingService",
     "writeObjects(", "setData(", ".rtf", ".html", "NSPasteboard.PasteboardType(",
 ]
 
