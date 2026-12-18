@@ -38,7 +38,9 @@ private func flat(_ text: String) -> String {
     return String(result)
 }
 
-private func fieldLine(_ field: InvoiceField) -> String { "\(flat(field.label)): \(flat(field.value))" }
+private func fieldLine(_ field: InvoiceField) -> String {
+    field.label.isEmpty ? flat(field.value) : "\(flat(field.label)): \(flat(field.value))"
+}
 
 private func cells(_ values: [String]) -> String { values.map(flat).joined(separator: "\t") }
 

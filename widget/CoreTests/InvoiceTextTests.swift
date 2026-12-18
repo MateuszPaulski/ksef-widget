@@ -38,12 +38,14 @@ final class InvoiceTextTests: XCTestCase {
         )
     }
 
-    private func handBuilt(seller: String = "Acme\t\n\r\u{2028}Sp", issuerValue: String = "v2") -> InvoiceDocument {
+    private func handBuilt(
+        seller: String = "Acme\t\n\r\u{2028}Sp", issuerValue: String = "v2", sellerExtra: [InvoiceField] = [], issuerExtra: [InvoiceField] = []
+    ) -> InvoiceDocument {
         InvoiceDocument(
             title: "Faktura nr X", notices: [SummaryNotice(text: "Uwaga", tone: .warning)],
             head: [
                 InvoiceSection(title: "Dane z KSeF", fields: [field("Numer KSeF", number)], style: .ksef),
-                InvoiceSection(title: "Sprzedawca", fields: [field("Nazwa", seller), field("NIP", "1234567890")], style: .plain),
+                InvoiceSection(title: "Sprzedawca", fields: [field("Nazwa", seller), field("NIP", "1234567890")] + sellerExtra, style: .plain),
             ],
             grossBased: false,
             lines: [line(1, "Usługa\t\n\r\u{2028}x"), line(2, "Towar", details: "opis", beforeCorrection: true)],
@@ -57,7 +59,7 @@ final class InvoiceTextTests: XCTestCase {
             total: [field("Do zapłaty", "12,30 EUR"), field("Razem", "15,00 EUR")],
             tail: [
                 InvoiceSection(title: "Dodatkowe informacje", fields: [field("Uwagi", "Pilne")], style: .plain),
-                InvoiceSection(title: "Opis wystawcy", fields: [field("Klucz", "war\ntość"), field("K2", issuerValue)], style: .issuer),
+                InvoiceSection(title: "Opis wystawcy", fields: [field("Klucz", "war\ntość"), field("K2", issuerValue)] + issuerExtra, style: .issuer),
             ],
             viewUrl: nil, fileURL: URL(fileURLWithPath: "/tmp/x.xml"), ksefNumber: number, issueDate: "2026-12-10", invoiceNumber: "FV/1"
         )
@@ -80,6 +82,15 @@ final class InvoiceTextTests: XCTestCase {
         ].joined(separator: "\n") + "\n"
 
         XCTAssertEqual(invoicePlainText(handBuilt()), expected)
+    }
+
+    func testAnEmptyLabelWritesOnlyTheValue() {
+        let text = invoicePlainText(handBuilt(sellerExtra: [field("", "00-001 Warszawa")], issuerExtra: [field("", "druga\nlinia")]))
+
+        XCTAssertTrue(text.contains("\nNIP: 1234567890\n00-001 Warszawa\n"), text)
+        XCTAssertTrue(text.contains("\n| K2: v2\n| druga linia\n"), text)
+        XCTAssertFalse(text.contains(": 00-001"), text)
+        XCTAssertFalse(text.contains("| : "), text)
     }
 
     func testInvisibleDefaultIgnorableCharactersDoNotSurviveButTheIsolatesDo() {
@@ -114,6 +125,14 @@ final class InvoiceTextTests: XCTestCase {
             let found = try XCTUnwrap(text.range(of: "\n" + title + "\n", range: from..<text.endIndex), title)
             from = found.upperBound
         }
+    }
+
+    func testNoCopiedLineOfTheFullInvoiceStartsWithAnEmptyLabel() throws {
+        let text = invoicePlainText(try document("fa3-full"))
+        let lines = text.components(separatedBy: "\n")
+
+        XCTAssertFalse(lines.contains { $0.hasPrefix(": ") || $0.hasPrefix("| : ") }, text)
+        XCTAssertTrue(lines.contains("00-001 Warszawa"), text)
     }
 
     func testTableRowsHaveFixedCells() throws {
