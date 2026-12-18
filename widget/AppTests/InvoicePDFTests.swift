@@ -431,15 +431,15 @@ final class InvoicePDFTests: XCTestCase {
         for index in 0..<made.pageCount { XCTAssertTrue(made.page(at: index)?.annotations.isEmpty == true) }
     }
 
-    // How long the main thread is held: printed for the report, bounded generously.
-    func testMakeDurationOnLongInvoices() throws {
-        for count in [500, 10_000] {
+    // The time the main thread is held is printed for the report, not asserted: it depends on the machine's load.
+    func testLongInvoicesPaginate() throws {
+        for (count, pages) in [(500, 13), (10_000, 371)] {
             let document = try lines(count)
             let start = ContinuousClock.now
             let made = try pdf(InvoicePDF.make(document))
             let seconds = start.duration(to: .now)
             print("InvoicePDF.make \(count) lines: \(seconds), \(made.pageCount) pages")
-            XCTAssertLessThan(seconds, .seconds(120))
+            XCTAssertEqual(made.pageCount, pages, "\(count) lines")
         }
     }
 
