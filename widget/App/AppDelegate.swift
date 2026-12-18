@@ -63,8 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openSettings: { windows.showSettings() },
                 openInvoiceFolder: { [unowned self] in openInvoiceFolder() },
                 openLink: { [unowned self] in openLink($0) },
-                openInvoice: { windows.showInvoice([$0], at: 0) },
-                copyKsefNumber: { PlainTextPasteboard.general.writeKsefNumber($0) }
+                openInvoice: { windows.showInvoice([$0], at: 0) }
             ),
             refreshFacts: { [unowned self] in refreshHealth() }
         )

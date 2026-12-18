@@ -30,6 +30,8 @@ final class PlainTextPasteboardTests: XCTestCase {
 
         XCTAssertTrue(writer.writeKsefNumber(number))
         XCTAssertEqual(pasteboard.string(forType: .string), number)
+        XCTAssertEqual(pasteboard.pasteboardItems?.count, 1)
+        XCTAssertFalse((pasteboard.types ?? []).contains { $0 == .rtf || $0 == .html })
 
         XCTAssertFalse(writer.writeKsefNumber("K1"))
         XCTAssertFalse(writer.writeKsefNumber(number + "\n"))
