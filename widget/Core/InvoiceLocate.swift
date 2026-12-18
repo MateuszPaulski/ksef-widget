@@ -17,6 +17,30 @@ public struct InvoiceRef: Hashable, Sendable {
     public var allowedKnownViewUrl: URL? { knownViewUrl.flatMap { KsefLink.allowedURL($0.absoluteString) } }
 }
 
+/// At most this many numbers travel in a notification and are opened from one.
+let notificationInvoiceCap = 50
+
+/// A notification's `userInfo` is not trusted: only strings that whole-match the KSeF number pattern survive, each once, and
+/// reading stops at the cap.
+public func invoiceRefs(fromUserInfo userInfo: [AnyHashable: Any]) -> [InvoiceRef] {
+    let value = userInfo["ksefNumbers"]
+    if let strings = value as? [String] { return distinctRefs(strings) }
+    guard let items = value as? [Any] else { return [] }
+    return distinctRefs(items.lazy.compactMap { $0 as? String })
+}
+
+private func distinctRefs(_ numbers: some Sequence<String>) -> [InvoiceRef] {
+    var refs: [InvoiceRef] = []
+    var seen = Set<String>()
+    for number in numbers where !seen.contains(number) {
+        guard number.wholeMatch(of: ksefNumberPattern) != nil else { continue }
+        seen.insert(number)
+        refs.append(InvoiceRef(side: .purchase, ksefNumber: number, knownViewUrl: nil))
+        if refs.count == notificationInvoiceCap { break }
+    }
+    return refs
+}
+
 public enum InvoiceFailureKind: String, Sendable {
     case folder, number, notInIndex, salePending, date, missing, notRegular, unreadable, tooLarge, hash
     case encoding, doctype, complexity, malformed, unsupported
@@ -220,4 +244,28 @@ public func invoiceRef(forViewUrl url: URL, settings: Settings) -> InvoiceRef? {
         invoiceViewUrl(settings.environment, sellerNip: $0.sellerNip, issueDate: $0.issueDate, invoiceHash: $0.invoiceHash) == url.absoluteString
     }
     return match.map { InvoiceRef(side: .purchase, ksefNumber: $0.ksefNumber, knownViewUrl: url) }
+}
+
+/// A notification click can arrive before the window presenter exists (a click that launches the app): the last one is kept
+/// and handed out by `ready()`; a click is dropped only when a later one replaces it.
+public struct PendingInvoiceRefs: Sendable {
+    private var pending: [InvoiceRef]?
+    private var isReady = false
+
+    public init() {}
+
+    /// The refs to show now, or nil when they were kept for `ready()`.
+    public mutating func receive(_ refs: [InvoiceRef]) -> [InvoiceRef]? {
+        guard isReady else {
+            pending = refs
+            return nil
+        }
+        return refs
+    }
+
+    public mutating func ready() -> [InvoiceRef]? {
+        isReady = true
+        defer { pending = nil }
+        return pending
+    }
 }

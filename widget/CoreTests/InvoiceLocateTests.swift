@@ -292,4 +292,34 @@ final class InvoiceLocateTests: XCTestCase {
         let http = try XCTUnwrap(URL(string: string.replacingOccurrences(of: "https:", with: "http:")))
         XCTAssertNil(invoiceRef(forViewUrl: http, settings: settings()))
     }
+
+    func testInvoiceRefsFromUserInfoKeepOnlyValidNumbers() {
+        let n1 = "1234567890-20261210-ABCDEF012345-01", n2 = "1234567890-20261210-ABCDEF012345-02"
+        XCTAssertEqual(invoiceRefs(fromUserInfo: ["ksefNumbers": [n1, "../x", 5, n2, n1 + "\n", " " + n2]]), [purchaseRef(n1), purchaseRef(n2)])
+        XCTAssertEqual(invoiceRefs(fromUserInfo: [:]), [])
+        XCTAssertEqual(invoiceRefs(fromUserInfo: ["ksefNumbers": "N1"]), [])
+        XCTAssertEqual(invoiceRefs(fromUserInfo: ["other": [n1]]), [])
+        let many = (10...69).map { "1234567890-20261210-ABCDEF0123\($0)-01" }
+        XCTAssertEqual(many.count, 60)
+        XCTAssertEqual(invoiceRefs(fromUserInfo: ["ksefNumbers": many]).map(\.ksefNumber), Array(many.prefix(50)))
+    }
+
+    func testInvoiceRefsFromUserInfoCollapseDuplicatesKeepingTheFirstOccurrence() {
+        let n1 = "1234567890-20261210-ABCDEF012345-01", n2 = "1234567890-20261210-ABCDEF012345-02", n3 = "1234567890-20261210-ABCDEF012345-03"
+        XCTAssertEqual(
+            invoiceRefs(fromUserInfo: ["ksefNumbers": [n2, n1, n2, "x", n1, n3, n2]]).map(\.ksefNumber), [n2, n1, n3]
+        )
+        let distinct = (10...69).map { "1234567890-20261210-ABCDEF0123\($0)-01" }
+        let doubled = distinct.flatMap { [$0, $0] }
+        XCTAssertEqual(invoiceRefs(fromUserInfo: ["ksefNumbers": doubled]).map(\.ksefNumber), Array(distinct.prefix(50)))
+    }
+
+    func testInvoiceRefsFromUserInfoStopAfterTheFirstFiftyDistinctNumbers() {
+        let valid = (10...69).map { "1234567890-20261210-ABCDEF0123\($0)-01" }
+        let huge = valid + Array(repeating: "not a number", count: 2_000_000)
+        let start = ContinuousClock.now
+        let refs = invoiceRefs(fromUserInfo: ["ksefNumbers": huge])
+        XCTAssertEqual(refs.map(\.ksefNumber), Array(valid.prefix(50)))
+        XCTAssertLessThan(start.duration(to: .now), .seconds(0.5))
+    }
 }

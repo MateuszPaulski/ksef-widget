@@ -1,7 +1,9 @@
 import AppKit
 import KsefCore
 import Observation
+import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class InvoiceViewState {
@@ -12,9 +14,15 @@ final class InvoiceViewState {
     }
 
     private(set) var phase: Phase
+    var preparingPdf: Bool
+    var stepper: InvoiceStepper
     @ObservationIgnored private var request = 0
 
-    init(phase: Phase = .loading) { self.phase = phase }
+    init(phase: Phase = .loading, preparingPdf: Bool = false, stepper: InvoiceStepper = InvoiceStepper(count: 1, index: 0)) {
+        self.phase = phase
+        self.preparingPdf = preparingPdf
+        self.stepper = stepper
+    }
 
     func load(_ ref: InvoiceRef, settings: KsefCore.Settings) {
         request += 1
@@ -48,27 +56,47 @@ final class InvoiceViewState {
 @MainActor
 final class InvoiceWindowController {
     private let state = InvoiceViewState()
-    private let actions: InvoiceActions
+    private let openLink: (URL) -> Void
+    private let openFolder: (URL) -> Void
     private let settings: () -> KsefCore.Settings?
     private var window: NSWindow?
+    private var refs: [InvoiceRef] = []
+    private lazy var actions = InvoiceActions(
+        openLink: openLink, showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0]) }, openFolder: openFolder,
+        savePdf: { [weak self] in self?.savePdf($0) }, printPdf: { [weak self] in self?.printPdf($0) },
+        step: { [weak self] in self?.step($0) }
+    )
 
     init(openLink: @escaping (URL) -> Void, openFolder: @escaping (URL) -> Void, settings: @escaping () -> KsefCore.Settings?) {
-        actions = InvoiceActions(
-            openLink: openLink, showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0]) }, openFolder: openFolder
-        )
+        self.openLink = openLink
+        self.openFolder = openFolder
         self.settings = settings
     }
 
+    /// A new request replaces the refs the window holds.
     func show(_ refs: [InvoiceRef], at index: Int) {
         guard refs.indices.contains(index) else { return }
         if window == nil { build() }
-        if let settings = settings() {
-            state.load(refs[index], settings: settings)
-        } else {
-            state.fail(.notConfigured(viewUrl: refs[index].allowedKnownViewUrl))
-        }
+        self.refs = refs
+        state.stepper = InvoiceStepper(count: refs.count, index: index)
+        open(refs[index])
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func step(_ delta: Int) {
+        let target = state.stepper.index + delta
+        guard refs.indices.contains(target) else { return }
+        state.stepper.index = target
+        open(refs[target])
+    }
+
+    private func open(_ ref: InvoiceRef) {
+        if let settings = settings() {
+            state.load(ref, settings: settings)
+        } else {
+            state.fail(.notConfigured(viewUrl: ref.allowedKnownViewUrl))
+        }
     }
 
     private func build() {
@@ -82,5 +110,77 @@ final class InvoiceWindowController {
         window.setContentSize(NSSize(width: 820, height: 700))
         window.center()
         self.window = window
+    }
+
+    // MARK: PDF
+
+    private func savePdf(_ document: InvoiceDocument) {
+        preparePdf(document) { [weak self] data in self?.askWhereToSave(data, document) }
+    }
+
+    private func printPdf(_ document: InvoiceDocument) {
+        preparePdf(document) { [weak self] data in self?.print(data, document) }
+    }
+
+    /// Does nothing while another PDF is being made or when the window no longer shows this invoice.
+    private func preparePdf(_ document: InvoiceDocument, then use: @escaping (Data) -> Void) {
+        guard !state.preparingPdf, state.phase == .document(document) else { return }
+        state.preparingPdf = true
+        Task { [weak self] in
+            // A pause, not a yield: the window must draw the phase before `make` holds the main thread.
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self else { return }
+            defer { state.preparingPdf = false }
+            guard state.phase == .document(document) else { return }
+            do {
+                use(try InvoicePDF.make(document))
+            } catch {
+                showAlert(error)
+            }
+        }
+    }
+
+    private func askWhereToSave(_ data: Data, _ document: InvoiceDocument) {
+        guard let window else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = pdfFileName(issueDate: document.issueDate, invoiceNumber: document.invoiceNumber, ksefNumber: document.ksefNumber)
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try data.write(to: url, options: .atomic)
+            } catch {
+                self?.showAlert(error)
+            }
+        }
+    }
+
+    private func print(_ data: Data, _ document: InvoiceDocument) {
+        guard let window else { return }
+        let info = NSPrintInfo()
+        info.paperSize = InvoicePDF.pageSize
+        info.topMargin = 0
+        info.bottomMargin = 0
+        info.leftMargin = 0
+        info.rightMargin = 0
+        guard let pdf = PDFDocument(data: data),
+            let operation = pdf.printOperation(for: info, scalingMode: .pageScaleNone, autoRotate: false)
+        else { return showAlert(title: "Nie można wydrukować PDF", detail: nil) }
+        operation.jobTitle = InvoicePDF.printJobTitle(ksefNumber: document.ksefNumber)
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+
+    private func showAlert(_ error: any Error) {
+        let text = InvoicePDF.alertText(for: error)
+        showAlert(title: text.title, detail: text.detail)
+    }
+
+    private func showAlert(title: String, detail: String?) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail ?? ""
+        alert.beginSheetModal(for: window)
     }
 }

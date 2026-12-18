@@ -11,6 +11,7 @@ private struct Rig {
     let dataDir: URL
     let snapshotURL: URL
     let notifications: Locked<[(title: String, message: String)]>
+    let announced: Locked<[(title: String, message: String, numbers: [String])]>
     let logs: Locked<[String]>
 }
 
@@ -26,7 +27,7 @@ final class RunTests: XCTestCase {
         invoices: [FakeInvoice] = [], salesInvoices: [FakeInvoice] = [], authStatus: FakeAuthStatus? = nil, fetchError: (any Error)? = nil,
         downloadStatus: (@Sendable (String) -> FakeDownloadAnswer?)? = nil, metadataAnswer: (@Sendable (String) -> FakeDownloadAnswer?)? = nil,
         keyPassword: String? = nil, start: Date = START, dryRun: Bool = false, notify: (@Sendable (String, String) async throws -> Void)? = nil,
-        announceMarkURL: URL? = nil, stopRequested: @escaping @Sendable () -> Bool = { false }
+        announceMarkURL: URL? = nil, stopRequested: @escaping @Sendable () -> Bool = { false }, recordsNumbers: Bool = false
     ) -> Rig {
         let clock = FakeClock(start)
         let id = UUID().uuidString
@@ -37,8 +38,9 @@ final class RunTests: XCTestCase {
             downloadStatus: downloadStatus, fetchError: fetchError, salesInvoices: salesInvoices, metadataAnswer: metadataAnswer
         ))
         let notifications = Locked<[(title: String, message: String)]>([])
+        let announced = Locked<[(title: String, message: String, numbers: [String])]>([])
         let logs = Locked<[String]>([])
-        let options = RunOptions(
+        var options = RunOptions(
             settings: Settings(nip: "5265877635", environment: .test, startDate: "2026-11-01", dataDir: dataDir.path, verified: true),
             certificateURL: files.certificateURL, keyURL: files.keyURL, keyPassword: keyPassword ?? files.password,
             transport: fake, sleep: { clock.sleep($0) }, now: { clock.now },
@@ -46,7 +48,13 @@ final class RunTests: XCTestCase {
             log: { line in logs.update { $0.append(line) } },
             snapshotURL: snapshotURL, dryRun: dryRun, announceMarkURL: announceMarkURL, stopRequested: stopRequested
         )
-        return Rig(options: options, fake: fake, clock: clock, dataDir: dataDir, snapshotURL: snapshotURL, notifications: notifications, logs: logs)
+        if recordsNumbers {
+            options.notifyInvoices = { title, message, numbers in announced.update { $0.append((title, message, numbers)) } }
+        }
+        return Rig(
+            options: options, fake: fake, clock: clock, dataDir: dataDir, snapshotURL: snapshotURL, notifications: notifications,
+            announced: announced, logs: logs
+        )
     }
 
     private func certificateNotAfter() throws -> Date {
@@ -90,6 +98,71 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(r.notifications.value.first?.title, "KSeF: 2 nowe faktury")
         XCTAssertEqual(r.logs.value.count, 1)
         XCTAssertTrue(r.logs.value[0].contains("complete"))
+    }
+
+    func testRunPassesTheAnnouncedNumbers() async {
+        let invoices = [fakeInvoice(1), fakeInvoice(2)]
+        let r = rig(invoices: invoices, recordsNumbers: true)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.announced.value.count, 1)
+        XCTAssertEqual(r.announced.value[0].title, "KSeF: 2 nowe faktury")
+        XCTAssertEqual(r.announced.value[0].numbers, invoices.map(\.metadata.ksefNumber))
+        XCTAssertTrue(r.notifications.value.isEmpty)
+    }
+
+    func testAPartialRunPassesTheNumbersItSaved() async {
+        let invoices = [fakeInvoice(1), fakeInvoice(2)]
+        let second = invoices[1].metadata.ksefNumber
+        let r = rig(invoices: invoices, downloadStatus: { $0 == second ? FakeDownloadAnswer(status: 429, headers: ["Retry-After": "900"]) : nil }, recordsNumbers: true)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.announced.value.map(\.title), ["KSeF: pobrano częściowo (1)"])
+        XCTAssertEqual(r.announced.value[0].numbers, [invoices[0].metadata.ksefNumber])
+    }
+
+    func testAFailureNotificationCarriesNoNumbers() async {
+        let r = rig(authStatus: FakeAuthStatus(code: 460, description: "Błąd certyfikatu", details: nil), recordsNumbers: true)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.announced.value.map(\.title), ["KSeF: błąd pobierania faktur"])
+        XCTAssertEqual(r.announced.value[0].numbers, [])
+    }
+
+    func testAFailureAfterSavingCarriesNoNumbersEither() async {
+        let invoices = [fakeInvoice(1), fakeInvoice(2)]
+        let second = invoices[1].metadata.ksefNumber
+        let r = rig(invoices: invoices, downloadStatus: { $0 == second ? FakeDownloadAnswer(status: 500) : nil }, recordsNumbers: true)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.count, 1)
+        XCTAssertEqual(r.announced.value.map(\.title), ["KSeF: błąd pobierania faktur"])
+        XCTAssertEqual(r.announced.value[0].numbers, [])
+    }
+
+    func testTheRecoveryNotificationCarriesOnlyNewNumbers() async throws {
+        let markURL = root.appendingPathComponent("mark-numbers.json")
+        let r = rig(invoices: (1...4).map(fakeInvoice), announceMarkURL: markURL, recordsNumbers: true)
+        try seedACrashedRecovery(r, markURL: markURL)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.announced.value.map(\.title), ["KSeF: uzupełnianie pliku index.jsonl"])
+        XCTAssertEqual(r.announced.value[0].numbers, [fakeInvoice(4).metadata.ksefNumber])
+    }
+
+    func testNumbersAreCappedAtFifty() async {
+        let r = rig(invoices: (1...55).map(fakeInvoice), recordsNumbers: true)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.announced.value.count, 1)
+        XCTAssertEqual(r.announced.value[0].numbers.count, 50)
+        XCTAssertEqual(r.announced.value[0].numbers.first, fakeInvoice(1).metadata.ksefNumber)
     }
 
     func testASecondRunFindsNothingAndStaysQuiet() async throws {
@@ -2248,6 +2321,51 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(r.notifications.value.map(\.message), ["Sprzedawca 2: 200,50 PLN"])
         XCTAssertTrue(try text(reportURL(r.dataDir)).contains("FV/2"))
         XCTAssertEqual(mark(r)?.indexLines, 2)
+    }
+
+    // The same scenario as testTheMarkStaysWhenNothingCouldBeAnnounced, once with a throwing `notify` and once with a throwing
+    // `notifyInvoices`: nothing may differ.
+    func testAThrowingInvoiceNotificationLeavesTheMarkLikeAThrowingNotification() async throws {
+        struct Outcome: Equatable {
+            var status: RunStatus
+            var markAfterFailure: Int?
+            var markAfterRetry: Int?
+            var announcedMessages: [String]
+            var report: String
+        }
+        func scenario(throwingInvoiceNotification: Bool) async throws -> Outcome {
+            let failing: @Sendable (String, String) async throws -> Void = { _, _ in throw KsefError("Powiadomienia są wyłączone") }
+            let r = rig(notify: throwingInvoiceNotification ? nil : failing, announceMarkURL: markURL())
+            try prepare(r, saved: [1, 2], markLines: 1)
+            try Data().write(to: r.dataDir.appendingPathComponent("reports"))
+            var broken = r.options
+            if throwingInvoiceNotification { broken.notifyInvoices = { _, _, _ in throw KsefError("Powiadomienia są wyłączone") } }
+            let summary = await KsefCore.run(broken)
+            let afterFailure = mark(r)?.indexLines
+
+            try FileManager.default.removeItem(at: r.dataDir.appendingPathComponent("reports"))
+            let messages = Locked<[String]>([])
+            var working = broken
+            working.notify = { _, message in messages.update { $0.append(message) } }
+            if throwingInvoiceNotification {
+                working.notifyInvoices = { @Sendable _, message, _ in messages.update { $0.append(message) } }
+            } else {
+                working.notifyInvoices = nil
+            }
+            _ = await KsefCore.run(working)
+            return Outcome(
+                status: summary.status, markAfterFailure: afterFailure, markAfterRetry: mark(r)?.indexLines,
+                announcedMessages: messages.value, report: try text(reportURL(r.dataDir))
+            )
+        }
+
+        let plain = try await scenario(throwingInvoiceNotification: false)
+        let invoices = try await scenario(throwingInvoiceNotification: true)
+
+        XCTAssertEqual(plain.markAfterFailure, 1)
+        XCTAssertEqual(plain.markAfterRetry, 2)
+        XCTAssertEqual(plain.announcedMessages, ["Sprzedawca 2: 200,50 PLN"])
+        XCTAssertEqual(invoices, plain)
     }
 
     func testAQuitDuringARunAnnouncesWhatWasSaved() async throws {

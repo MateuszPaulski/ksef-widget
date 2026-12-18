@@ -9,6 +9,8 @@ public struct RunOptions: Sendable {
     public var sleep: @Sendable (Int) async -> Void  // milliseconds
     public var now: @Sendable () -> Date
     public var notify: @Sendable (String, String) async throws -> Void
+    /// When set, called instead of `notify` with the KSeF numbers of the new invoices the notification announces.
+    public var notifyInvoices: (@Sendable (String, String, [String]) async throws -> Void)?
     public var log: @Sendable (String) -> Void
     public var snapshotURL: URL
     public var dryRun: Bool
@@ -26,7 +28,7 @@ public struct RunOptions: Sendable {
         notify: @escaping @Sendable (String, String) async throws -> Void, log: @escaping @Sendable (String) -> Void,
         snapshotURL: URL, dryRun: Bool = false, announceMarkURL: URL? = nil,
         stopRequested: @escaping @Sendable () -> Bool = { false }, snapshotWritten: (@Sendable () -> Void)? = nil,
-        salesFailedBefore: Set<String> = []
+        salesFailedBefore: Set<String> = [], notifyInvoices: (@Sendable (String, String, [String]) async throws -> Void)? = nil
     ) {
         self.settings = settings
         self.certificateURL = certificateURL
@@ -36,6 +38,7 @@ public struct RunOptions: Sendable {
         self.sleep = sleep
         self.now = now
         self.notify = notify
+        self.notifyInvoices = notifyInvoices
         self.log = log
         self.snapshotURL = snapshotURL
         self.dryRun = dryRun
@@ -237,8 +240,16 @@ public func run(_ options: RunOptions) async -> RunSummary {
                     shrink: shrink, recovered: recovered, newInvoices: summary.saved.count, status: summary.status, reason: summary.reason
                 )
                 : formatNotification(summary)
+            // Never the numbers of a failed run: its notification reports the failure, and recovered invoices are not in `saved`.
+            let numbers = summary.status == .failed ? [] : summary.saved.prefix(notificationInvoiceCap).map(\.ksefNumber)
+            let send: @Sendable (String, String) async throws -> Void
+            if let notifyInvoices = options.notifyInvoices {
+                send = { title, message in try await notifyInvoices(title, message, numbers) }
+            } else {
+                send = options.notify
+            }
             if !repeatedFailure, let notification,
-               await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
+               await notifyLogging(notification.title, notification.message, notify: send, log: log) {
                 announced = true
             }
         }

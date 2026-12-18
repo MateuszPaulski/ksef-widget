@@ -67,7 +67,8 @@ final class AppModel {
             snapshotURL: paths.snapshot, dryRun: dryRun, announceMarkURL: paths.announceMark,
             stopRequested: { [stopSignal = gate.stopSignal] in stopSignal.isRequested },
             snapshotWritten: { WidgetCenter.shared.reloadTimelines(ofKind: "KsefInvoices") },
-            salesFailedBefore: state.salesFailedBefore
+            salesFailedBefore: state.salesFailedBefore,
+            notifyInvoices: { try await Notifier.post($0, $1, ksefNumbers: $2) }
         )
         return await run(options)
     }

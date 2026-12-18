@@ -14,6 +14,9 @@ struct InvoiceActions {
     let openLink: (URL) -> Void
     let showInFinder: (URL) -> Void
     let openFolder: (URL) -> Void
+    var savePdf: (InvoiceDocument) -> Void = { _ in }
+    var printPdf: (InvoiceDocument) -> Void = { _ in }
+    var step: (Int) -> Void = { _ in }
 }
 
 private func actionButton(_ title: String, _ action: @escaping () -> Void) -> some View {
@@ -26,6 +29,10 @@ struct InvoiceView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if state.stepper.isShown {
+                stepper(state.stepper)
+                Divider()
+            }
             switch state.phase {
             case .loading:
                 Text(verbatim: "Wczytywanie faktury…").foregroundStyle(.secondary).padding(20)
@@ -41,11 +48,28 @@ struct InvoiceView: View {
         .frame(minWidth: 640, minHeight: 480, alignment: .topLeading)
     }
 
+    private func stepper(_ stepper: InvoiceStepper) -> some View {
+        HStack(spacing: 8) {
+            Button { actions.step(-1) } label: { Text(verbatim: "‹") }.disabled(!stepper.canGoBack)
+            Text(verbatim: stepper.label).monospacedDigit()
+            Button { actions.step(1) } label: { Text(verbatim: "›") }.disabled(!stepper.canGoForward)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func toolbar(_ document: InvoiceDocument) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if let url = document.viewUrl { actionButton("Otwórz w KSeF") { actions.openLink(url) } }
-                actionButton("Pokaż w Finderze") { actions.showInFinder(document.fileURL) }
+                HStack(spacing: 8) {
+                    if let url = document.viewUrl { actionButton("Otwórz w KSeF") { actions.openLink(url) } }
+                    actionButton("Pokaż w Finderze") { actions.showInFinder(document.fileURL) }
+                    actionButton("Zapisz PDF…") { actions.savePdf(document) }.keyboardShortcut("s")
+                    actionButton("Drukuj…") { actions.printPdf(document) }.keyboardShortcut("p")
+                }
+                .disabled(state.preparingPdf)
+                if state.preparingPdf { Text(verbatim: "Przygotowywanie PDF…").foregroundStyle(.secondary) }
             }
             Text(verbatim: invoiceNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -82,23 +106,152 @@ struct InvoiceBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(document.notices.enumerated()), id: \.offset) { _, notice in
-                Text(verbatim: notice.text).foregroundStyle(noticeColor(notice.tone)).fixedSize(horizontal: false, vertical: true)
+            ForEach(screenGroups(invoiceBlocks(document)), id: \.self) { group in
+                switch group {
+                case .block(let block):
+                    InvoiceBlockView(document: document, block: block)
+                case .lines(let header, let rows):
+                    VStack(alignment: .leading, spacing: 6) {
+                        InvoiceBlockView(document: document, block: header)
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(rows, id: \.self) { InvoiceBlockView(document: document, block: $0) }
+                        }
+                    }
+                case .issuer:
+                    if let section = document.tail.first(where: { $0.style == .issuer }) { InvoiceSectionView(section: section) }
+                }
             }
-            Text(verbatim: document.title).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(document.head.enumerated()), id: \.offset) { _, section in InvoiceSectionView(section: section) }
-            if !document.lines.isEmpty {
-                InvoiceLinesTable(title: "Pozycje", lines: document.lines, gross: document.grossBased)
-            }
-            if !document.orderLines.isEmpty {
-                InvoiceLinesTable(title: "Pozycje zamówienia", lines: document.orderLines, gross: false)
-            }
-            if !document.vatRows.isEmpty { InvoiceVatTable(document: document) }
-            InvoiceTotalView(fields: document.total)
-            ForEach(Array(document.tail.enumerated()), id: \.offset) { _, section in InvoiceSectionView(section: section) }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The screen keeps a table in one stack and the issuer box in one frame; the PDF breaks both between blocks.
+private enum ScreenGroup: Hashable {
+    case block(InvoiceBlock)
+    case lines(header: InvoiceBlock, rows: [InvoiceBlock])
+    case issuer
+}
+
+private func screenGroups(_ blocks: [InvoiceBlock]) -> [ScreenGroup] {
+    var groups: [ScreenGroup] = []
+    var index = 0
+    while index < blocks.count {
+        let block = blocks[index]
+        index += 1
+        switch block {
+        case .linesHeader:
+            var rows: [InvoiceBlock] = []
+            while index < blocks.count, block.heads(blocks[index]) {
+                rows.append(blocks[index])
+                index += 1
+            }
+            groups.append(.lines(header: block, rows: rows))
+        case .issuerCaption:
+            while index < blocks.count, block.heads(blocks[index]) { index += 1 }
+            groups.append(.issuer)
+        default:
+            groups.append(.block(block))
+        }
+    }
+    return groups
+}
+
+extension InvoiceBlock {
+    /// A caption or table header heads these rows: the screen groups them, the PDF repeats it on every page they continue.
+    func heads(_ row: InvoiceBlock) -> Bool {
+        switch (self, row) {
+        case (.linesHeader, .line), (.linesHeader, .orderLine), (.sectionCaption, .sectionField), (.issuerCaption, .issuerField): true
+        default: false
+        }
+    }
+}
+
+/// Pinned text, 7 pt: every PDF page says that it is not the official visualisation.
+struct InvoicePdfFooter: View {
+    let ksefNumber: String
+    let page: Int
+    let pageCount: Int
+
+    var body: some View {
+        Text(verbatim: "Numer KSeF \(ksefNumber) · Podgląd pliku XML z KSeF, nie oficjalna wizualizacja · Strona \(page) z \(pageCount)")
+            .font(.system(size: 7))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+}
+
+/// One block of the invoice, drawn the same on the screen and in the PDF.
+struct InvoiceBlockView: View {
+    let document: InvoiceDocument
+    let block: InvoiceBlock
+
+    var body: some View {
+        switch block {
+        case .notices:
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(document.notices.enumerated()), id: \.offset) { _, notice in
+                    Text(verbatim: notice.text).foregroundStyle(noticeColor(notice.tone)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .title:
+            Text(verbatim: document.title).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+        case .section(let part):
+            InvoiceSectionView(section: section(part))
+        case .linesHeader(let orders):
+            InvoiceLinesHeader(title: orders ? "Pozycje zamówienia" : "Pozycje", gross: !orders && document.grossBased)
+        case .line(let index):
+            InvoiceLineRow(line: document.lines[index])
+        case .orderLine(let index):
+            InvoiceLineRow(line: document.orderLines[index])
+        case .vat:
+            InvoiceVatTable(document: document)
+        case .total:
+            InvoiceTotalView(fields: document.total)
+        case .sectionCaption(let part):
+            Text(verbatim: section(part).title).font(.headline)
+        case .sectionField(let part, let index):
+            let section = section(part)
+            InvoiceFieldRows(fields: [section.fields[index]], boldLabels: section.style == .ksef)
+        case .issuerCaption:
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: issuerTitle).font(.headline)
+                Text(verbatim: issuerCaption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .issuerRule()
+            }
+        case .issuerField(let index):
+            InvoiceFieldRows(fields: [issuerFields[index]]).issuerRule()
+        }
+    }
+
+    private func section(_ part: InvoiceSectionPart) -> InvoiceSection {
+        switch part {
+        case .head(let index): document.head[index]
+        case .tail(let index): document.tail[index]
+        }
+    }
+
+    private var issuerSection: InvoiceSection? { document.tail.first { $0.style == .issuer } }
+    private var issuerTitle: String { issuerSection?.title ?? "" }
+    private var issuerFields: [InvoiceField] { issuerSection?.fields ?? [] }
+}
+
+/// The PDF cannot frame a box that a page break would cut, so each issuer block carries a dashed rule on its left edge.
+private extension View {
+    func issuerRule() -> some View {
+        padding(.leading, 10).overlay(alignment: .leading) {
+            VerticalRule().stroke(.secondary, style: StrokeStyle(lineWidth: 1, dash: [5, 3])).frame(width: 1)
+        }
+    }
+}
+
+private struct VerticalRule: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path {
+            $0.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            $0.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        }
     }
 }
 
@@ -164,60 +317,64 @@ private let discountWidth: CGFloat = 64
 private let rateWidth: CGFloat = 56
 private let valueWidth: CGFloat = 96
 
-private struct InvoiceLinesTable: View {
+private struct InvoiceLinesHeader: View {
     let title: String
-    let lines: [InvoiceLine]
     let gross: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: title).font(.headline)
-            cells(
+            lineCells(
                 "Lp.", "Nazwa", "Ilość", "J.m.", gross ? "Cena jedn. brutto" : "Cena jedn. netto", "Rabat", "Stawka",
                 gross ? "Wartość brutto" : "Wartość netto", header: true
             )
             Divider()
-            LazyVStack(alignment: .leading, spacing: 4) {
-                ForEach(lines) { line in
-                    cells(line.number, line.name, line.quantity, line.unit, line.unitPrice, line.discount, line.rate, line.value, line: line)
-                    Divider()
-                }
-            }
         }
     }
+}
 
-    private func cells(
-        _ number: String, _ name: String, _ quantity: String, _ unit: String, _ price: String, _ discount: String, _ rate: String,
-        _ value: String, header: Bool = false, line: InvoiceLine? = nil
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            cell(number, width: numberWidth, alignment: .leading, header: header)
-            VStack(alignment: .leading, spacing: 2) {
-                cell(name, alignment: .leading, header: header)
-                if line?.beforeCorrection == true {
-                    Text(verbatim: "przed korektą").font(.caption.weight(.semibold)).foregroundStyle(.orange)
-                }
-                if let details = line?.details {
-                    Text(verbatim: details).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            cell(quantity, width: quantityWidth, alignment: .trailing, header: header)
-            cell(unit, width: unitWidth, alignment: .leading, header: header)
-            cell(price, width: priceWidth, alignment: .trailing, header: header)
-            cell(discount, width: discountWidth, alignment: .trailing, header: header)
-            cell(rate, width: rateWidth, alignment: .trailing, header: header)
-            cell(value, width: valueWidth, alignment: .trailing, header: header)
+private struct InvoiceLineRow: View {
+    let line: InvoiceLine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            lineCells(line.number, line.name, line.quantity, line.unit, line.unitPrice, line.discount, line.rate, line.value, line: line)
+            Divider()
         }
     }
+}
 
-    private func cell(_ text: String, width: CGFloat? = nil, alignment: Alignment, header: Bool) -> some View {
-        Text(verbatim: text)
-            .font(header ? .subheadline.weight(.semibold) : .callout.monospacedDigit())
-            .multilineTextAlignment(alignment == .trailing ? .trailing : .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(width: width, alignment: alignment)
+private func lineCells(
+    _ number: String, _ name: String, _ quantity: String, _ unit: String, _ price: String, _ discount: String, _ rate: String,
+    _ value: String, header: Bool = false, line: InvoiceLine? = nil
+) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+        lineCell(number, width: numberWidth, alignment: .leading, header: header)
+        VStack(alignment: .leading, spacing: 2) {
+            lineCell(name, alignment: .leading, header: header)
+            if line?.beforeCorrection == true {
+                Text(verbatim: "przed korektą").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+            }
+            if let details = line?.details {
+                Text(verbatim: details).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        lineCell(quantity, width: quantityWidth, alignment: .trailing, header: header)
+        lineCell(unit, width: unitWidth, alignment: .leading, header: header)
+        lineCell(price, width: priceWidth, alignment: .trailing, header: header)
+        lineCell(discount, width: discountWidth, alignment: .trailing, header: header)
+        lineCell(rate, width: rateWidth, alignment: .trailing, header: header)
+        lineCell(value, width: valueWidth, alignment: .trailing, header: header)
     }
+}
+
+private func lineCell(_ text: String, width: CGFloat? = nil, alignment: Alignment, header: Bool) -> some View {
+    Text(verbatim: text)
+        .font(header ? .subheadline.weight(.semibold) : .callout.monospacedDigit())
+        .multilineTextAlignment(alignment == .trailing ? .trailing : .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: width, alignment: alignment)
 }
 
 private struct InvoiceVatTable: View {
