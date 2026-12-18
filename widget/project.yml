@@ -10,6 +10,7 @@ settings:
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     GENERATE_INFOPLIST_FILE: YES
+    KSEF_BUILD: dev
 targets:
   SnapshotProbe:
     type: tool
@@ -27,13 +28,14 @@ targets:
   KsefCore:
     type: library.static
     platform: macOS
-    sources: [Core]
+    sources: [Core, Shared/DisplayText.swift]
   KsefCoreTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - path: CoreTests
         excludes: ["Fixtures/**"]
+      - Shared/Snapshot.swift
     dependencies:
       - target: KsefCore
   KsefE2ETests:
@@ -54,17 +56,21 @@ targets:
     sources:
       - AppTests
       - path: App
-        excludes: ["main.swift"]
-      - Shared/KsefLink.swift
+        excludes: ["main.swift", "Info.plist"]
+      - Shared
     dependencies:
       - target: KsefCore
   KsefWidget:
     type: application
     platform: macOS
-    sources: [App, Shared/KsefLink.swift]
+    sources:
+      - path: App
+        excludes: ["Info.plist"]
+      - Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.ksef-daily-fetch.KsefWidget
+        INFOPLIST_FILE: App/Info.plist
         INFOPLIST_KEY_LSUIElement: YES
         INFOPLIST_KEY_CFBundleDisplayName: KSeF
         PRODUCT_NAME: KSeF

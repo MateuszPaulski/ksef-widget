@@ -58,7 +58,6 @@ public func run(_ options: RunOptions) async -> RunSummary {
         let hasMarker = try checkDataFolder(dataDir, settings: settings)
         folderChecked = true
         if !hasMarker && !options.dryRun { try writeDataFolderMarker(dataDir, settings: settings) }
-        let credentials = try loadCredentials(certificateURL: options.certificateURL, keyURL: options.keyURL, password: options.keyPassword)
         let store = try Store.open(dataDir: dataDir, now: now)
         openedStore = store
         if !options.dryRun, let markURL = options.announceMarkURL {
@@ -69,10 +68,21 @@ public func run(_ options: RunOptions) async -> RunSummary {
                 saveAnnounceMark(indexLines: store.entries.count, dataDir: dataDir, to: markURL, log: log)
             }
         }
+        // After the unannounced entries are read: a wrong key must still announce what an earlier run saved.
+        let credentials = try loadCredentials(certificateURL: options.certificateURL, keyURL: options.keyURL, password: options.keyPassword)
         let http = KsefHTTP(apiBase: settings.environment.apiBase, transport: options.transport, sleep: options.sleep)
-        let accessToken = try await authenticate(
-            http: http, credentials: credentials, nip: settings.nip, environment: settings.environment, now: now, sleep: options.sleep
-        )
+        let accessToken: AccessToken
+        do {
+            accessToken = try await authenticate(
+                http: http, credentials: credentials, nip: settings.nip, environment: settings.environment, now: now, sleep: options.sleep
+            )
+        } catch {
+            if let notAfter = credentials.certificate.notAfter, now() >= notAfter {
+                log("login failed with an expired certificate: \(errorMessage(error))")
+                throw KsefError(expiredCredentialReason(notAfter))
+            }
+            throw error
+        }
         let query: (Subject) -> Query = { subject in
             { window, pageOffset in
                 try await queryMetadata(http: http, token: accessToken.token, subject: subject, window: window, pageOffset: pageOffset)
@@ -159,10 +169,12 @@ public func run(_ options: RunOptions) async -> RunSummary {
         } catch {
             log("could not read the index for the widget: \(errorMessage(error))")
         }
+        let credential = snapshotCredential(certificateURL: options.certificateURL, now: finishedAt)
         writeSnapshotLogging(
             buildSnapshot(
                 status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
-                yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil
+                yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil,
+                credentialNotice: credential.notice, credentialExpired: credential.expired
             ),
             to: options.snapshotURL, log: log
         )
@@ -171,10 +183,16 @@ public func run(_ options: RunOptions) async -> RunSummary {
     return summary
 }
 
+private func snapshotCredential(certificateURL: URL?, now: Date) -> (notice: String?, expired: Bool) {
+    guard let certificateURL, let validity = credentialValidity(certificateURL: certificateURL, now: now) else { return (nil, false) }
+    return (credentialSnapshotNotice(validity), validity.expired)
+}
+
 /// For a problem found before a run can start (settings, credential files, Keychain): the same notify-once-a-day
-/// rule and a failed snapshot, so the widget does not show stale data.
+/// rule and a failed snapshot that keeps the previous rows and summary, so the owner's data stays visible. The
+/// credential notice is recomputed from the certificate, never copied: it may have expired or been replaced since.
 public func reportSetupFailure(
-    _ message: String, snapshotURL: URL, now: Date,
+    _ message: String, snapshotURL: URL, certificateURL: URL?, now: Date,
     notify: @Sendable (String, String) async throws -> Void, log: @Sendable (String) -> Void
 ) async {
     log("setup failed: \(message)")
@@ -183,8 +201,15 @@ public func reportSetupFailure(
     } else {
         await notifyLogging("KSeF: błąd pobierania faktur", message, notify: notify, log: log)
     }
+    let previous = readPreviousRows(snapshotURL)
+    let credential = snapshotCredential(certificateURL: certificateURL, now: now)
     writeSnapshotLogging(
-        buildSnapshot(status: .failed, reason: message, failureKey: message, invoices: [], now: now), to: snapshotURL, log: log
+        buildSnapshot(
+            status: .failed, reason: message, failureKey: message, invoices: previous.invoices, now: now,
+            yearSummary: previous.yearSummary, credentialNotice: credential.notice, credentialExpired: credential.expired,
+            savedToday: previous.today == warsawDay(now) ? previous.savedToday : nil
+        ),
+        to: snapshotURL, log: log
     )
 }
 

@@ -14,7 +14,7 @@ struct OpensslFailure: Error, CustomStringConvertible {
 
 enum TestCredentials {
     /// Self-signed certificate + encrypted PKCS#8 key, as /usr/bin/openssl produces them.
-    static func make(nip: String, keyType: KeyType, rsaBits: Int = 2048, in dir: URL) throws -> TestCredentialFiles {
+    static func make(nip: String, keyType: KeyType, rsaBits: Int = 2048, days: Int = 30, in dir: URL) throws -> TestCredentialFiles {
         let password = (0..<12).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
         let certificateURL = dir.appendingPathComponent("\(nip).crt")
         let keyURL = dir.appendingPathComponent("\(nip).key")
@@ -24,7 +24,7 @@ enum TestCredentials {
         try runOpenssl(
             ["req", "-x509"] + keyArguments + [
                 "-keyout", keyURL.path, "-out", certificateURL.path,
-                "-days", "30", "-passout", "pass:\(password)",
+                "-days", String(days), "-passout", "pass:\(password)",
                 "-subj", "/GN=Jan/SN=Testowy/serialNumber=TINPL-\(nip)/CN=Jan Testowy/C=PL",
             ]
         )

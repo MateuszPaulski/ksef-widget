@@ -86,6 +86,26 @@ final class RenderTests: XCTestCase {
         try render(snapshot, isLarge: true, name: "large-summary-failed")
     }
 
+    func testRenderMediumCredential() throws {
+        try render(Fixtures.snapshot(credentialNotice: Self.credentialNotice), isLarge: false, name: "medium-credential")
+    }
+
+    func testRenderMediumCredentialDark() throws {
+        try render(Fixtures.snapshot(credentialNotice: Self.credentialNotice), isLarge: false, name: "medium-credential-dark", dark: true)
+    }
+
+    func testRenderMediumCredentialSummary() throws {
+        let snapshot = Fixtures.snapshot(yearSummary: Self.plainSummary, credentialNotice: Self.credentialNotice)
+        try render(snapshot, isLarge: false, name: "medium-credential-summary")
+    }
+
+    func testRenderLargeCredentialSummary() throws {
+        let snapshot = Fixtures.snapshot(invoiceCount: 8, yearSummary: Self.plainSummary, credentialNotice: Self.credentialNotice)
+        try render(snapshot, isLarge: true, name: "large-credential-summary")
+    }
+
+    private static let credentialNotice = "Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
+
     private static let plainSummary = Snapshot.YearSummary(
         text: "2026 netto · wydatki 48\u{a0}210,55 PLN · przychody 182\u{a0}400,00 PLN", warning: false)
 

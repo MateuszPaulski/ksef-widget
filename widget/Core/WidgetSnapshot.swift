@@ -5,6 +5,7 @@ let snapshotInvoices = 8
 struct WidgetInvoice: Equatable {
     let ksefNumber: String
     let seller: String
+    let sellerNip: String?
     let invoiceNumber: String
     let amount: String
     let issueDate: String
@@ -21,12 +22,15 @@ struct WidgetSnapshot: Equatable {
     let savedToday: Int
     let invoices: [WidgetInvoice]
     let yearSummary: YearSummaryLine?
+    let credentialNotice: String?
+    let credentialExpired: Bool
 }
 
 func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> WidgetInvoice {
     WidgetInvoice(
         ksefNumber: entry.ksefNumber,
-        seller: sellerLabel(Seller(nip: entry.sellerNip, name: entry.sellerName)),
+        seller: sellerDisplayName(entry.sellerName ?? "", nip: entry.sellerNip, limit: 200),
+        sellerNip: entry.sellerNip,
         invoiceNumber: entry.invoiceNumber,
         amount: formatAmount(entry.grossAmount, entry.currency),
         issueDate: entry.issueDate,
@@ -37,15 +41,17 @@ func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> Widge
 
 /// `invoices` are in index order, oldest first.
 func buildSnapshot(
-    status: RunStatus, reason: String?, failureKey: String?, invoices: [WidgetInvoice], now: Date, yearSummary: YearSummaryLine? = nil
+    status: RunStatus, reason: String?, failureKey: String?, invoices: [WidgetInvoice], now: Date, yearSummary: YearSummaryLine? = nil,
+    credentialNotice: String? = nil, credentialExpired: Bool = false, savedToday carriedSavedToday: Int? = nil
 ) -> WidgetSnapshot {
     let today = warsawDay(now)
-    let savedToday = invoices.filter { invoice in
+    let savedToday = carriedSavedToday ?? invoices.filter { invoice in
         KsefTime.millis(invoice.savedAt).map { warsawDay(KsefTime.date(millis: $0)) == today } ?? false
     }.count
     return WidgetSnapshot(
         updatedAt: KsefTime.iso(now), status: status, reason: reason, failureKey: failureKey, today: today,
-        savedToday: savedToday, invoices: Array(invoices.suffix(snapshotInvoices).reversed()), yearSummary: yearSummary
+        savedToday: savedToday, invoices: Array(invoices.suffix(snapshotInvoices).reversed()), yearSummary: yearSummary,
+        credentialNotice: credentialNotice, credentialExpired: credentialExpired
     )
 }
 
@@ -57,25 +63,28 @@ extension WidgetSnapshot {
         fields.append(("today", .string(today)))
         fields.append(("savedToday", .number(Double(savedToday))))
         fields.append(("invoices", .array(invoices.map { invoice in
-            .object([
-                ("ksefNumber", .string(invoice.ksefNumber)),
-                ("seller", .string(invoice.seller)),
+            var members: [(String, JSONValue)] = [("ksefNumber", .string(invoice.ksefNumber)), ("seller", .string(invoice.seller))]
+            if let sellerNip = invoice.sellerNip { members.append(("sellerNip", .string(sellerNip))) }
+            members += [
                 ("invoiceNumber", .string(invoice.invoiceNumber)),
                 ("amount", .string(invoice.amount)),
                 ("issueDate", .string(invoice.issueDate)),
                 ("savedAt", .string(invoice.savedAt)),
                 ("viewUrl", .string(invoice.viewUrl)),
-            ])
+            ]
+            return .object(members)
         })))
         if let yearSummary {
             fields.append(("yearSummary", .object([("text", .string(yearSummary.text)), ("warning", .bool(yearSummary.warning))])))
         }
+        if let credentialNotice { fields.append(("credentialNotice", .string(credentialNotice))) }
+        if credentialExpired { fields.append(("credentialExpired", .bool(true))) }
         return .object(fields)
     }
 }
 
 func writeSnapshot(_ snapshot: WidgetSnapshot, to url: URL) throws {
-    try writeAtomic(Data((snapshot.json.pretty() + "\n").utf8), to: url)
+    try writePrivately(Data((snapshot.json.pretty() + "\n").utf8), to: url)
 }
 
 func readSnapshotObject(_ url: URL) -> [String: Any]? {
@@ -91,4 +100,39 @@ func readPreviousFailure(_ url: URL) -> (failureKey: String, today: String)? {
           let today = object["today"] as? String
     else { return nil }
     return (failureKey, today)
+}
+
+struct PreviousRows {
+    var invoices: [WidgetInvoice] = []
+    var today: String?
+    var savedToday: Int?
+    var yearSummary: YearSummaryLine?
+}
+
+/// What a failure that never reached the invoice folder keeps from the snapshot on disk: its rows in index order (as
+/// `buildSnapshot` takes them), its day and the count saved that day (the rows hold at most `snapshotInvoices`) and the
+/// year summary. A missing or malformed file, field or row yields nothing for it.
+func readPreviousRows(_ url: URL) -> PreviousRows {
+    guard let object = readSnapshotObject(url) else { return PreviousRows() }
+    let invoices = (object["invoices"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).flatMap(previousInvoice) }
+    let summary = (object["yearSummary"] as? [String: Any]).flatMap { fields -> YearSummaryLine? in
+        guard let text = fields["text"] as? String, let warning = fields["warning"] as? Bool else { return nil }
+        return YearSummaryLine(text: text, warning: warning)
+    }
+    return PreviousRows(
+        invoices: invoices.reversed(), today: object["today"] as? String, savedToday: object["savedToday"] as? Int,
+        yearSummary: summary
+    )
+}
+
+private func previousInvoice(_ fields: [String: Any]) -> WidgetInvoice? {
+    guard let ksefNumber = fields["ksefNumber"] as? String, let seller = fields["seller"] as? String,
+          let amount = fields["amount"] as? String, let issueDate = fields["issueDate"] as? String,
+          let viewUrl = fields["viewUrl"] as? String
+    else { return nil }
+    return WidgetInvoice(
+        ksefNumber: ksefNumber, seller: seller, sellerNip: fields["sellerNip"] as? String,
+        invoiceNumber: fields["invoiceNumber"] as? String ?? "", amount: amount, issueDate: issueDate,
+        savedAt: fields["savedAt"] as? String ?? "", viewUrl: viewUrl
+    )
 }

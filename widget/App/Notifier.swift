@@ -14,9 +14,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, Sendable {
         return center
     }
 
-    static func isAuthorized() async -> Bool {
-        let status = await center().notificationSettings().authorizationStatus
-        return status == .authorized || status == .provisional
+    static func settings() async -> (allowed: Bool, alertStyleNone: Bool) {
+        let settings = await center().notificationSettings()
+        let status = settings.authorizationStatus
+        return (status == .authorized || status == .provisional, settings.alertStyle == .none)
     }
 
     /// Prompts only while the owner has not been asked yet.
@@ -28,7 +29,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, Sendable {
     }
 
     static func post(_ title: String, _ body: String) async throws {
-        guard await isAuthorized() else { throw NotificationsDisabled() }
+        guard await settings().allowed else { throw NotificationsDisabled() }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

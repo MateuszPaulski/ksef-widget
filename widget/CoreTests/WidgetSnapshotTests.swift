@@ -26,7 +26,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(
             widgetInvoice(entry(1, "2026-11-26T13:00:39.000Z"), .prod),
             WidgetInvoice(
-                ksefNumber: "K1", seller: "Sprzedawca 1", invoiceNumber: "FV/1", amount: "1230,00 PLN", issueDate: "2026-11-20",
+                ksefNumber: "K1", seller: "Sprzedawca 1", sellerNip: "1111111111", invoiceNumber: "FV/1", amount: "1230,00 PLN", issueDate: "2026-11-20",
                 savedAt: "2026-11-26T13:00:39.000Z",
                 viewUrl: "https://qr.ksef.mf.gov.pl/invoice/1111111111/20-11-2026/UtQp9Gpc51y-u3xApZjIjgkpZ01js-J8KflSPW8WzIE"
             )
@@ -35,6 +35,13 @@ final class WidgetSnapshotTests: XCTestCase {
 
     func testWidgetInvoiceFallsBackToTheNIP() {
         XCTAssertEqual(widgetInvoice(entry(1, "2026-11-26T13:00:39.000Z", named: false), .prod).seller, "NIP 1111111111")
+    }
+
+    func testWidgetInvoiceFallsBackToTheNIPWhenNothingVisibleIsLeftOfTheName() {
+        for name in ["\u{200E}", " \u{202E}\u{200B} ", "\n"] {
+            XCTAssertEqual(widgetInvoice(entry(1, "2026-11-26T13:00:39.000Z", sellerName: name), .prod).seller, "NIP 1111111111", name)
+        }
+        XCTAssertEqual(widgetInvoice(entry(1, "2026-11-26T13:00:39.000Z", sellerName: "\u{202E}Acme\n"), .prod).seller, "Acme")
     }
 
     func testKeepsTheNewest8NewestFirst() {
@@ -86,6 +93,7 @@ final class WidgetSnapshotTests: XCTestCase {
                 {
                   "ksefNumber": "K1",
                   "seller": "Sprzedawca 1",
+                  "sellerNip": "1111111111",
                   "invoiceNumber": "FV/1",
                   "amount": "1230,00 PLN",
                   "issueDate": "2026-11-20",
@@ -127,6 +135,44 @@ final class WidgetSnapshotTests: XCTestCase {
         }
     }
 
+    func testReadPreviousRowsReturnsTheRowsInIndexOrder() throws {
+        let url = try snapshotFile()
+        let summary = YearSummaryLine(text: "2026 netto", warning: true)
+        try writeSnapshot(
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now, yearSummary: summary), to: url
+        )
+
+        let previous = readPreviousRows(url)
+
+        XCTAssertEqual(previous.invoices, Array(ten().suffix(8)))
+        XCTAssertEqual(previous.yearSummary, summary)
+        let rebuilt = buildSnapshot(status: .failed, reason: "x", failureKey: "x", invoices: previous.invoices, now: now)
+        XCTAssertEqual(rebuilt.invoices, buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now).invoices)
+    }
+
+    func testReadPreviousRowsToleratesMissingFieldsAndSkipsBrokenRows() throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        let good = "{\"ksefNumber\":\"K1\",\"seller\":\"A\",\"amount\":\"1,00 PLN\",\"issueDate\":\"2026-11-20\",\"viewUrl\":\"https://qr.ksef.mf.gov.pl/x\"}"
+        try Data("{\"invoices\":[\(good),{\"ksefNumber\":\"K2\"},3,null]}".utf8).write(to: url)
+
+        let previous = readPreviousRows(url)
+
+        XCTAssertEqual(previous.invoices.map(\.ksefNumber), ["K1"])
+        XCTAssertNil(previous.invoices[0].sellerNip)
+        XCTAssertNil(previous.yearSummary)
+    }
+
+    func testReadPreviousRowsIsEmptyForAMissingOrMalformedFile() throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        XCTAssertTrue(readPreviousRows(url).invoices.isEmpty)
+        for text in ["{\"invoices\"", "null", "[]", "{\"invoices\":{},\"yearSummary\":{\"text\":1},\"credentialNotice\":false}"] {
+            try Data(text.utf8).write(to: url)
+            let previous = readPreviousRows(url)
+            XCTAssertTrue(previous.invoices.isEmpty, text)
+            XCTAssertNil(previous.yearSummary, text)
+        }
+    }
+
     func testWritesTheTypeScriptBytes() throws {
         let golden = try FormatsFixture.load()
         let entries = try golden.indexLines.map { try JSONDecoder().decode(IndexEntry.self, from: Data($0.utf8)) }
@@ -140,7 +186,75 @@ final class WidgetSnapshotTests: XCTestCase {
             to: url
         )
 
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), golden.snapshotJson)
+        // Changed by ADR-0017 under ADR-0015 rule 5: every invoice gains its sellerNip and the sellers are display-safe.
+        var expected = golden.snapshotJson
+        for entry in entries {
+            let raw = entry.sellerName ?? "NIP \(entry.sellerNip)"
+            expected = expected.replacingOccurrences(
+                of: "      \"seller\": \(JSONValue.string(raw).compact()),\n",
+                with: "      \"seller\": \(JSONValue.string(displayText(raw, limit: 200)).compact()),\n"
+                    + "      \"sellerNip\": \(JSONValue.string(entry.sellerNip).compact()),\n"
+            )
+        }
+        XCTAssertNotEqual(expected, golden.snapshotJson)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), expected)
+    }
+
+    func testWritesTheCredentialNoticeAndSellerNipLast() throws {
+        let golden = try FormatsFixture.load()
+        let acme = try JSONDecoder().decode(IndexEntry.self, from: Data(golden.indexLines[0].utf8))
+        let notice = "Certyfikat KSeF wygasa 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
+        let url = try snapshotFile()
+
+        try writeSnapshot(
+            buildSnapshot(
+                status: .complete, reason: nil, failureKey: nil, invoices: [widgetInvoice(acme, .prod)], now: now,
+                yearSummary: YearSummaryLine(text: "2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN", warning: false),
+                credentialNotice: notice
+            ),
+            to: url
+        )
+
+        let written = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(written.contains("      \"seller\": \"Acme Sp. z o.o.\",\n      \"sellerNip\": \"\(acme.sellerNip)\",\n"))
+        XCTAssertTrue(written.hasSuffix("  },\n  \"credentialNotice\": \"\(notice)\"\n}\n"))
+    }
+
+    func testWritesCredentialExpiredAfterTheNoticeOnlyWhenExpired() throws {
+        let url = try snapshotFile()
+        let notice = "Certyfikat KSeF wygasł 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
+
+        try writeSnapshot(
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: notice, credentialExpired: true), to: url
+        )
+        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).hasSuffix("  \"credentialNotice\": \"\(notice)\",\n  \"credentialExpired\": true\n}\n"))
+
+        try writeSnapshot(
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now, credentialNotice: notice), to: url
+        )
+        XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("credentialExpired"))
+    }
+
+    func testTheSnapshotIsPrivate() throws {
+        let url = try snapshotFile()
+
+        try writeSnapshot(buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now), to: url)
+
+        XCTAssertEqual(try permissions(url.deletingLastPathComponent()), 0o700)
+        XCTAssertEqual(try permissions(url), 0o600)
+    }
+
+    func testAnExistingSnapshotFolderBecomesPrivate() throws {
+        let folder = try temporaryDirectory().appendingPathComponent("old")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let url = folder.appendingPathComponent("widget.json")
+        try Data("{}".utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+
+        try writeSnapshot(buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: [], now: now), to: url)
+
+        XCTAssertEqual(try permissions(folder), 0o700)
+        XCTAssertEqual(try permissions(url), 0o600)
     }
 
     func testWritesTheYearSummaryAfterTheInvoices() throws {

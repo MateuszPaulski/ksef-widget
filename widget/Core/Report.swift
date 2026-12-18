@@ -99,7 +99,7 @@ private func asciiLowercased(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
     ("A"..."Z").contains(scalar) ? Unicode.Scalar(scalar.value + 32)! : scalar
 }
 
-private let warsawCalendar: Calendar = {
+let warsawCalendar: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "Europe/Warsaw")!
     return calendar

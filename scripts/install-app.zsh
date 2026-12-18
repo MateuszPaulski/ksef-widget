@@ -7,6 +7,13 @@ app_running() {
   [[ -n $(lsappinfo find bundleid="$1" 2>/dev/null) ]]
 }
 
+# Keeps the installed bundle as <name>-previous.zip next to it, so a bad update can be undone.
+keep_previous() {
+  local installed=$1
+  [[ -e $installed ]] || return 0
+  ditto -c -k --keepParent "$installed" "${installed:h}/${installed:t:r}-previous.zip"
+}
+
 install_app() {
   local id=$1 built=$2 installed=$3 i
   if app_running "$id"; then
@@ -18,6 +25,7 @@ install_app() {
     fi
   fi
   mkdir -p ${installed:h} || return 1
+  keep_previous "$installed" || return 1
   rm -rf "$installed" ${installed:h}/KsefWidget.app
   ditto "$built" "$installed" || return 1
   $LSREGISTER -u "$built"

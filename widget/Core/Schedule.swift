@@ -35,6 +35,8 @@ public final class StopSignal: @unchecked Sendable {
 @MainActor
 public final class RunGate {
     public private(set) var isRunning = false
+    /// When the running body started; nil when idle.
+    public private(set) var startedAt: Date?
     public let stopSignal = StopSignal()
 
     public init() {}
@@ -43,7 +45,11 @@ public final class RunGate {
     public func runIfIdle(_ body: () async -> Void) async -> Bool {
         guard !isRunning, !stopSignal.isRequested else { return false }
         isRunning = true
-        defer { isRunning = false }
+        startedAt = Date()
+        defer {
+            isRunning = false
+            startedAt = nil
+        }
         await body()
         return true
     }

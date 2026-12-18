@@ -5,19 +5,6 @@ import WidgetKit
 
 let logger = Logger(subsystem: "local.ksef-daily-fetch.app", category: "app")
 
-enum SettingsState {
-    case missing, broken
-    case ready(Settings)
-
-    var settings: Settings? {
-        if case .ready(let settings) = self { settings } else { nil }
-    }
-
-    var isConfigured: Bool {
-        if case .missing = self { false } else { true }
-    }
-}
-
 private struct SetupError: LocalizedError {
     let errorDescription: String?
 }
@@ -28,39 +15,51 @@ final class AppModel {
     let paths = AppPaths.current
     let gate = RunGate()
     var notificationsAllowed: Bool?
+    private(set) var alertStyleNone = false
     private(set) var lastRunEnd: Date?
-    private var keyPassword: String?
+    let passwords = PasswordCache()
     private let transport = URLSessionTransport()
 
-    var settingsState: SettingsState {
-        do {
-            return try SettingsFile.load(paths.settings).map(SettingsState.ready) ?? .missing
-        } catch {
-            return .broken
+    var settingsState: SettingsState { loadSettingsState(paths.settings) }
+
+    func refreshNotificationSettings() async {
+        let settings = await Notifier.settings()
+        notificationsAllowed = settings.allowed
+        alertStyleNone = settings.allowed && settings.alertStyleNone
+    }
+
+    /// Reads local files only; the notification facts are the last known ones.
+    func healthFacts(now: Date) -> HealthFacts {
+        let configured = settingsState.isConfigured
+        let credential = credentialValidity(certificateURL: paths.certificate, now: now).flatMap { validity in
+            credentialMenuLine(validity).map { CredentialFact(menuLine: $0, expired: validity.expired) }
         }
+        let loginItem: LoginItemFact
+        switch LoginItem.status {
+        case .enabled: loginItem = .enabled
+        case .requiresApproval: loginItem = .needsApproval
+        default: loginItem = .off
+        }
+        return HealthFacts(
+            runStartedAt: gate.startedAt, notificationsAllowed: configured ? notificationsAllowed : nil,
+            alertStyleNone: configured && alertStyleNone, loginItem: loginItem, credential: credential
+        )
     }
 
-    func cache(password: String) {
-        keyPassword = password
+    func refreshPasswordCache(saved: Bool, typed: String) async {
+        await KsefCore.refreshPasswordCache(passwords, saved: saved, typed: typed, read: Self.readKeychain)
     }
 
-    /// After a credential change the Keychain, not memory, is the source of truth.
-    func forgetPassword() {
-        keyPassword = nil
-    }
-
-    func password() async throws -> String {
-        if let keyPassword { return keyPassword }
-        // SecItemCopyMatching blocks, and may wait for the owner at a Keychain prompt.
-        let read = try await Task.detached { try KeychainSecretStore().readKeyPassword() }.value
-        keyPassword = read
-        return read
+    // SecItemCopyMatching blocks, and may wait for the owner at a Keychain prompt.
+    private static let readKeychain: @Sendable () async throws -> String = {
+        try await Task.detached { try KeychainSecretStore().readKeyPassword() }.value
     }
 
     /// Must run inside the gate. A dry run lists the first window and writes nothing.
-    func perform(_ settings: Settings, dryRun: Bool) async throws -> RunSummary {
+    func perform(_ settings: Settings, dryRun: Bool, trigger: String) async throws -> RunSummary {
+        let keyPassword = try await keyPasswordForRun(trigger: trigger, cache: passwords, read: Self.readKeychain)
         let options = RunOptions(
-            settings: settings, certificateURL: paths.certificate, keyURL: paths.key, keyPassword: try await password(),
+            settings: settings, certificateURL: paths.certificate, keyURL: paths.key, keyPassword: keyPassword,
             transport: transport, sleep: { try? await Task.sleep(for: .milliseconds($0)) }, now: { Date() },
             notify: { try await Notifier.post($0, $1) }, log: { logger.notice("\($0, privacy: .public)") },
             snapshotURL: paths.snapshot, dryRun: dryRun, announceMarkURL: paths.announceMark,
@@ -80,17 +79,22 @@ final class AppModel {
             guard let settings = try SettingsFile.load(paths.settings) else {
                 throw SetupError(errorDescription: menuStatusLine(.notConfigured))
             }
-            let summary = try await perform(settings, dryRun: false)
+            let summary = try await perform(settings, dryRun: false, trigger: trigger)
             status = summary.status.rawValue
             saved = summary.saved.count
         } catch {
             await reportSetupFailure(
-                errorMessage(error), snapshotURL: paths.snapshot, now: Date(), notify: { try await Notifier.post($0, $1) },
+                errorMessage(error), snapshotURL: paths.snapshot, certificateURL: paths.certificate, now: Date(),
+                notify: { try await Notifier.post($0, $1) },
                 log: { logger.notice("\($0, privacy: .public)") }
             )
         }
         lastRunEnd = Date()
         WidgetCenter.shared.reloadTimelines(ofKind: "KsefInvoices")
+        await remindCredentialExpiry(
+            certificateURL: paths.certificate, stateURL: paths.credentialReminder, now: Date(),
+            notify: { try await Notifier.post($0, $1) }, log: { logger.notice("\($0, privacy: .public)") }
+        )
         logger.notice("run finished trigger=\(trigger, privacy: .public) status=\(status, privacy: .public) saved=\(saved)")
     }
 }

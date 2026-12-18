@@ -13,12 +13,12 @@ final class SettingsRenderTests: XCTestCase {
 
     private func form(
         nip: String = "", dataDir: String = "~/Documents/KSeF", stored: Bool = false, startAtLogin: Bool = false,
-        needsApproval: Bool = false, notifications: Bool? = nil, message: SettingsMessage? = nil
+        needsApproval: Bool = false, notifications: Bool? = nil, credentialLine: CredentialLine? = nil, message: SettingsMessage? = nil
     ) -> SettingsForm {
         SettingsForm(
             nip: nip, environment: .prod, startDate: startDate(fromText: "2026-02-01")!, dataDir: dataDir,
             certificateName: nil, keyName: nil, password: "", hasStoredCredentials: stored, startAtLogin: startAtLogin,
-            loginNeedsApproval: needsApproval, notificationsAllowed: notifications, message: message
+            loginNeedsApproval: needsApproval, notificationsAllowed: notifications, credentialLine: credentialLine, message: message
         )
     }
 
@@ -49,6 +49,31 @@ final class SettingsRenderTests: XCTestCase {
             ),
             name: "settings-needs-approval"
         )
+    }
+
+    func testRenderCredentialWarning() throws {
+        try render(credentialForm(Self.expiringLine), name: "settings-credential-warning")
+    }
+
+    func testRenderCredentialWarningDark() throws {
+        try render(credentialForm(Self.expiringLine), name: "settings-credential-warning-dark", appearance: .darkAqua)
+    }
+
+    func testRenderCredentialExpired() throws {
+        let line = CredentialLine(
+            text: "Wygasł 26.12.2026 19:29 — pobieranie nie działa. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.",
+            tone: .expired
+        )
+        try render(credentialForm(line), name: "settings-credential-expired")
+    }
+
+    private static let expiringLine = CredentialLine(
+        text: "Ważny do 26.12.2026 19:29 — wygasa za 12 dni. Wygeneruj nowy certyfikat w Aplikacji Podatnika KSeF i wybierz go tutaj.",
+        tone: .warning
+    )
+
+    private func credentialForm(_ line: CredentialLine) -> SettingsForm {
+        form(nip: "5265877635", stored: true, startAtLogin: true, notifications: true, credentialLine: line)
     }
 
     private func render(_ form: SettingsForm, name: String, appearance: NSAppearance.Name = .aqua) throws {

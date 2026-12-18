@@ -315,7 +315,7 @@ Pinned copy (`N` = `daysLeft`):
 #### 7.6 Display text (P14)
 
 `Shared/DisplayText.swift` is compiled into `KsefCore`, the app, the extension and the test bundles: one implementation. It defines `displayText(_ raw: String, limit: Int) -> String`:
-1. every scalar of category Cc becomes a space;
+1. every scalar of category Cc, Zl or Zp (controls, U+2028 and U+2029) becomes a space;
 2. U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069 are removed;
 3. the result is trimmed;
 4. if longer than `limit` `Character`s, it is cut to `limit - 1` plus `…`.
@@ -404,6 +404,16 @@ The order, top to bottom:
 Items 4–6 are omitted when there are no rows and no empty text. Titles are plain `NSMenuItem.title`, never `attributedTitle`. The builder is `Shared/MenuModel.swift`, tested in `KsefWidgetTests`.
 
 ### PR B — months and estimates (F2)
+
+#### 7.11.1 Amendments from the PR A reviews (2026-12-17)
+
+These replace the wording above where they differ.
+- **Display text (7.6).** Line and paragraph separators also become spaces. A result with no visible scalar (default-ignorable code points and U+2800 count as invisible) is the empty string, and at most `limit * 4` scalars are kept before the `Character` cut. A seller whose sanitised name is empty is shown as `NIP <nip>` (`Sprzedawca bez nazwy` without a NIP). The failure reason in the menu's status line and in the banner, and the amount in a menu row, go through `displayText` too.
+- **Setup failures (7.5).** `reportSetupFailure` carries the previous snapshot's invoices and year summary over, and the day's saved count when the day is the same. The credential notice and the expired flag are computed from the stored certificate, as in a run.
+- **Expired credential in the widget (7.5, 7.8).** The snapshot gains an optional `credentialExpired` (written as `true` after `credentialNotice`, only when expired). Without live facts, a notice with that flag is `credentialExpired`, an error, ordered before `partial`.
+- **Failure banner (7.8).** A failure whose reason has no visible text shows `Błąd pobierania` without the colon.
+- **Triggers (7.9).** A damaged `settings.json` follows the hourly due rule, so the failure is reported. The launch run is unattended: the launch read fills the cache, and a declined read is not asked again. After a failed **Zapisz** that included credentials, the cache is refilled from the Keychain.
+- **Run order (6.2).** `run()` opens the store and collects unannounced entries before it loads the credentials.
 
 #### 7.12 Settings (P2 pattern)
 

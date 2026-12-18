@@ -18,6 +18,7 @@ struct SettingsForm: Equatable {
     var startAtLogin: Bool
     var loginNeedsApproval: Bool
     var notificationsAllowed: Bool?
+    var credentialLine: CredentialLine?
     var message: SettingsMessage?
 }
 
@@ -87,7 +88,17 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(width: 150)
             }
-            row("Certyfikat (.crt)") { fileRow(name: form.certificateName, choose: actions.chooseCertificate) }
+            row("Certyfikat (.crt)") {
+                VStack(alignment: .leading, spacing: 4) {
+                    fileRow(name: form.certificateName, choose: actions.chooseCertificate)
+                    if let line = form.credentialLine {
+                        Text(verbatim: line.text)
+                            .font(.caption)
+                            .foregroundStyle(color(for: line.tone))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
             row("Klucz prywatny (.key)") { fileRow(name: form.keyName, choose: actions.chooseKey) }
             row("Hasło klucza") {
                 PassphraseField(
@@ -168,6 +179,9 @@ struct SettingsView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Text(verbatim: versionLine(Bundle.main.infoDictionary))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(20)
         .frame(width: 560, alignment: .leading)
@@ -177,6 +191,14 @@ struct SettingsView: View {
 
     /// The latest start date `Settings.validate` accepts: the current UTC day.
     private var latestStartDate: Date { startDate(fromText: defaultStartDateText(now: Date())) ?? Date() }
+
+    private func color(for tone: CredentialTone) -> Color {
+        switch tone {
+        case .normal: .secondary
+        case .warning: .orange
+        case .expired: .red
+        }
+    }
 
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
