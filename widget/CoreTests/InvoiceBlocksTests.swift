@@ -106,4 +106,26 @@ final class InvoiceBlocksTests: XCTestCase {
         let name = pdfFileName(issueDate: "2026-12-10", invoiceNumber: "", ksefNumber: "a/b\u{202E}c:d")
         XCTAssertEqual(name, "Faktura 2026-12-10 a-bc-d.pdf")
     }
+
+    func testPdfFileNameFallsBackToTheKsefNumberWhenTheByteBoundLeavesNothing() {
+        let n = "1234567890-20261210-ABCDEF012345-01"
+        let expected = "Faktura 2026-12-10 \(n).pdf"
+        let oversized = [
+            ("a hangul jamo run", String(repeating: "\u{1100}", count: 100)),
+            ("a letter with 300 joiners", "a" + String(repeating: "\u{200D}", count: 300)),
+        ]
+        for (label, number) in oversized {
+            let name = pdfFileName(issueDate: "2026-12-10", invoiceNumber: number, ksefNumber: n)
+            XCTAssertEqual(name, expected, label)
+            XCTAssertLessThanOrEqual(name.utf8.count, 200, label)
+        }
+    }
+
+    func testPdfFileNameTrimsWhatTheByteBoundLeavesAtTheEnd() {
+        let n = "1234567890-20261210-ABCDEF012345-01"
+        let number = String(repeating: "日", count: 58) + ".日"
+        let name = pdfFileName(issueDate: "2026-12-10", invoiceNumber: number, ksefNumber: n)
+        XCTAssertEqual(name, "Faktura 2026-12-10 " + String(repeating: "日", count: 58) + ".pdf")
+        XCTAssertLessThanOrEqual(name.utf8.count, 200)
+    }
 }

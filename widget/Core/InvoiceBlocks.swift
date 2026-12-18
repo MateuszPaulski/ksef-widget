@@ -85,18 +85,21 @@ private func fileNamePart(_ text: String) -> String {
 }
 
 /// `Faktura <date> <number>.pdf`: at most 83 characters and 200 UTF-8 bytes (the file system refuses more), inside the 100
-/// characters the spec allows.
+/// characters the spec allows. A number the filter or the byte bound leaves empty is replaced by the KSeF number.
 public func pdfFileName(issueDate: String, invoiceNumber: String, ksefNumber: String) -> String {
-    var number = fileNamePart(invoiceNumber)
-    if number.isEmpty { number = fileNamePart(ksefNumber) }
     let prefix = "Faktura " + (issueDate.wholeMatch(of: issueDatePattern) != nil ? issueDate + " " : "")
     let suffix = ".pdf"
-    var room = fileNameBytes - prefix.utf8.count - suffix.utf8.count
-    var bounded = ""
-    for character in number {
-        room -= String(character).utf8.count
-        if room < 0 { break }
-        bounded.append(character)
+    func bounded(_ text: String) -> String {
+        var room = fileNameBytes - prefix.utf8.count - suffix.utf8.count
+        var result = ""
+        for character in text {
+            room -= String(character).utf8.count
+            if room < 0 { break }
+            result.append(character)
+        }
+        return result.trimmingCharacters(in: fileNameTrim)
     }
-    return prefix + bounded.trimmingCharacters(in: fileNameTrim) + suffix
+    var stem = bounded(fileNamePart(invoiceNumber))
+    if stem.isEmpty { stem = bounded(fileNamePart(ksefNumber)) }
+    return prefix + stem + suffix
 }
