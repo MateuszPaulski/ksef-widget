@@ -347,7 +347,8 @@ final class InvoiceDocumentTests: XCTestCase {
 
         let document = buildInvoiceDocument(root, schema: invoiceSchema(root), facts: facts)
 
-        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        // About 0.3 s normally; the quadratic code this guards against took 55 s, and a loaded or sleeping Mac runs 15 times slower.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 20)
         let names = (1...10).map { iso("Nowy\($0)") }.joined(separator: ", ")
         XCTAssertEqual(document.notices, [SummaryNotice(
             text: "Część danych faktury nie jest pokazana (" + names + " i inne) — pełną treść zobaczysz w KSeF.", tone: .warning
