@@ -142,7 +142,11 @@ public func rewriteSnapshotRows(at url: URL, settings: Settings, log: @Sendable 
         return false
     }
     do {
-        let index = try readIndex(dataDir: URL(fileURLWithPath: settings.dataDir), truncate: false)
+        // An absent index is an unreadable folder (say, an unmounted volume), not an empty one: keep the rows on disk.
+        guard let index = try readIndexLines(dataDir: URL(fileURLWithPath: settings.dataDir), truncate: false)?.items else {
+            log("snapshot rows not rewritten: the index cannot be read")
+            return false
+        }
         let rows = index.suffix(settings.visibleInvoiceCount).reversed().map { widgetInvoice($0, settings.environment) }
         try writeSnapshot(
             WidgetSnapshot(

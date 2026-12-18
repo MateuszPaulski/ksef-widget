@@ -410,6 +410,22 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertTrue(logs.value.contains { $0.hasPrefix("snapshot rows not rewritten: ") })
     }
 
+    func testAMissingIndexRewritesNothingButAnEmptyOneEmptiesTheRows() throws {
+        let dataDir = try temporaryDirectory().appendingPathComponent("data")
+        let url = try snapshotFile()
+        try writeSnapshot(rewriteSnapshot(limit: 8), to: url)
+        let before = try Data(contentsOf: url)
+        let logs = Locked<[String]>([])
+
+        XCTAssertFalse(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 3), log: { line in logs.update { $0.append(line) } }))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        XCTAssertEqual(logs.value, ["snapshot rows not rewritten: the index cannot be read"])
+
+        try writeIndex(dataDir, "")
+        XCTAssertTrue(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 3), log: { _ in }))
+        XCTAssertEqual((try jsonObject(url)["invoices"] as? [Any])?.count, 0)
+    }
+
     func testRewritingNeverChangesTheIndex() throws {
         let dataDir = try temporaryDirectory().appendingPathComponent("data")
         let lines = (1...10).map { entry($0, "2026-11-26T12:00:00.000Z").jsonLine }
