@@ -79,11 +79,12 @@ public func saveSettings(
     return settings
 }
 
-/// True when Zapisz must rewrite the snapshot's rows: a previous settings file existed, the NIP, environment and folder
-/// are unchanged, and the effective count changed.
+/// True when Zapisz must rewrite the snapshot's rows: a previous settings file existed, the saved settings are verified, the
+/// NIP, environment and folder are unchanged, and the effective count changed. Unverified settings were never accepted by
+/// a run, so their environment's links must not reach the rows.
 public func snapshotRowsNeedRewrite(previous: Settings?, saved: Settings) -> Bool {
     guard let previous else { return false }
-    return previous.nip == saved.nip && previous.environment == saved.environment && previous.dataDir == saved.dataDir
+    return saved.verified && previous.nip == saved.nip && previous.environment == saved.environment && previous.dataDir == saved.dataDir
         && previous.visibleInvoiceCount != saved.visibleInvoiceCount
 }
 

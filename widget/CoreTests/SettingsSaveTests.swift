@@ -244,8 +244,10 @@ final class SettingsSaveTests: XCTestCase {
     }
 
     func testSnapshotRowsNeedRewrite() {
-        func settings(_ count: Int?, nip: String = "5265877635", environment: KsefEnvironment = .prod, dataDir: String = "/tmp/a") -> Settings {
-            Settings(nip: nip, environment: environment, startDate: "2026-02-01", dataDir: dataDir, verified: true, visibleInvoices: count)
+        func settings(
+            _ count: Int?, nip: String = "5265877635", environment: KsefEnvironment = .prod, dataDir: String = "/tmp/a", verified: Bool = true
+        ) -> Settings {
+            Settings(nip: nip, environment: environment, startDate: "2026-02-01", dataDir: dataDir, verified: verified, visibleInvoices: count)
         }
 
         XCTAssertTrue(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12)))
@@ -257,6 +259,8 @@ final class SettingsSaveTests: XCTestCase {
         XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, nip: "1234563218")))
         XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, environment: .test)))
         XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, dataDir: "/tmp/b")))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8, verified: false), saved: settings(12, verified: false)))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, verified: false)))
     }
 
     func testChangingNipEnvironmentOrCredentialsResetsVerified() throws {
