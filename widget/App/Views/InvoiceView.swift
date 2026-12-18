@@ -247,6 +247,14 @@ struct InvoiceBlockView: View {
     private var issuerFields: [InvoiceField] { issuerSection?.fields ?? [] }
 }
 
+private extension View {
+    /// An empty `Text` that is selectable grows by one line on screen, so the screen keeps the empty ones out of the selection.
+    @ViewBuilder
+    nonisolated func unselectable(when empty: Bool) -> some View {
+        if empty { textSelection(.disabled) } else { self }
+    }
+}
+
 /// The PDF cannot frame a box that a page break would cut, so each issuer block carries a dashed rule on its left edge.
 private extension View {
     func issuerRule() -> some View {
@@ -278,6 +286,7 @@ private struct InvoiceFieldRows: View {
                         .fontWeight(boldLabels ? .bold : .regular)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .unselectable(when: field.label.isEmpty)
                         .frame(width: labelWidth, alignment: .leading)
                     let value = Text(verbatim: field.value)
                         .font(field.monospaced ? .body.monospaced() : .body)
@@ -395,6 +404,7 @@ private func lineCell(_ text: String, width: CGFloat? = nil, alignment: Alignmen
         .font(header ? .subheadline.weight(.semibold) : .callout.monospacedDigit())
         .multilineTextAlignment(alignment == .trailing ? .trailing : .leading)
         .fixedSize(horizontal: false, vertical: true)
+        .unselectable(when: text.isEmpty)
         .frame(width: width, alignment: alignment)
 }
 
