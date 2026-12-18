@@ -447,13 +447,16 @@ final class InvoicePDFTests: XCTestCase {
 
     // The time the main thread is held is printed for the report, not asserted: it depends on the machine's load.
     func testLongInvoicesPaginate() throws {
-        for (count, pages) in [(500, 13), (10_000, 371)] {
+        // A range, not the exact count: the heights come from system text measurement, which a macOS update can shift slightly.
+        for (count, expected) in [(500, 11...16), (10_000, 300...450)] {
             let document = try lines(count)
             let start = ContinuousClock.now
             let made = try pdf(InvoicePDF.make(document))
             let seconds = start.duration(to: .now)
             print("InvoicePDF.make \(count) lines: \(seconds), \(made.pageCount) pages")
-            XCTAssertEqual(made.pageCount, pages, "\(count) lines")
+            let computed = try XCTUnwrap(InvoicePDF.pageBreaks(for: document)).pages.count
+            XCTAssertEqual(made.pageCount, computed, "\(count) lines")
+            XCTAssertTrue(expected.contains(made.pageCount), "\(count) lines: \(made.pageCount) pages")
         }
     }
 
