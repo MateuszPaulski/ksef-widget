@@ -145,6 +145,16 @@ final class InvoiceRenderTests: XCTestCase {
         try render(state: InvoiceViewState(phase: .document(document), preparingPdf: true), name: "invoice-toolbar-preparing", height: 500)
     }
 
+    func testRenderKsefNumberCopied() throws {
+        let document = try document("fa3-full")
+        try render(state: InvoiceViewState(phase: .document(document), copied: .ksefNumber), name: "invoice-ksef-copied", height: 700)
+    }
+
+    func testRenderToolbarAfterCopyingTheInvoice() throws {
+        let document = try document("fa3-full")
+        try render(state: InvoiceViewState(phase: .document(document), copied: .invoice), name: "invoice-toolbar-copied", height: 500)
+    }
+
     func testRenderStepperWithThreeInvoices() throws {
         let document = try document("fa3-full")
         try render(state: InvoiceViewState(phase: .document(document), stepper: InvoiceStepper(count: 3, index: 1)), name: "invoice-stepper", height: 500)

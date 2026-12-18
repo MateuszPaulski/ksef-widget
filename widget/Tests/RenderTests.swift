@@ -21,6 +21,10 @@ final class RenderTests: XCTestCase {
         try render(Fixtures.snapshot(invoiceCount: 8), isLarge: true, name: "large")
     }
 
+    func testRenderLargeHundredInvoices() throws {
+        try render(Fixtures.snapshot(invoiceCount: 100), isLarge: true, name: "large-100")
+    }
+
     func testRenderLargeDark() throws {
         try render(Fixtures.snapshot(invoiceCount: 8), isLarge: true, name: "large-dark", dark: true)
     }

@@ -30,6 +30,13 @@ final class MenuModelTests: XCTestCase {
         )
     }
 
+    func testListsEveryRowOfALongerSnapshot() {
+        let snapshot = Fixtures.snapshot(invoiceCount: 100)
+        let rows = make(snapshot).rows
+        XCTAssertEqual(rows.count, 100)
+        XCTAssertEqual(rows.map(\.ksefNumber), snapshot.invoices.map(\.ksefNumber))
+    }
+
     func testRowsCarryTheSnapshotKsefNumber() {
         let snapshot = Fixtures.snapshot(invoiceCount: 2)
         XCTAssertEqual(make(snapshot).rows.map(\.ksefNumber), snapshot.invoices.map(\.ksefNumber))

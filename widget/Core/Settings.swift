@@ -4,6 +4,15 @@ public enum VatPeriod: String, Codable, Sendable {
     case monthly, quarterly
 }
 
+public let defaultVisibleInvoices = 8
+public let visibleInvoicesRange = 1...100
+
+func clampedVisibleInvoices(_ value: Int?) -> Int {
+    min(max(value ?? defaultVisibleInvoices, visibleInvoicesRange.lowerBound), visibleInvoicesRange.upperBound)
+}
+
+/// Every key but `visibleInvoices` is strict. That one is read leniently (anything that is not an `Int` counts as missing, as
+/// the recovery keys of `State` do): it is a cosmetic count, and a hand-edited value must cost the count, never every run.
 public struct Settings: Codable, Equatable, Sendable {
     public var nip: String
     public var environment: KsefEnvironment
@@ -12,10 +21,25 @@ public struct Settings: Codable, Equatable, Sendable {
     public var verified: Bool
     public var vatPeriod: VatPeriod?
     public var ryczaltRatePermille: Int?
+    public var visibleInvoices: Int?
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        nip = try container.decode(String.self, forKey: .nip)
+        environment = try container.decode(KsefEnvironment.self, forKey: .environment)
+        startDate = try container.decode(String.self, forKey: .startDate)
+        dataDir = try container.decode(String.self, forKey: .dataDir)
+        verified = try container.decode(Bool.self, forKey: .verified)
+        vatPeriod = try container.decodeIfPresent(VatPeriod.self, forKey: .vatPeriod)
+        ryczaltRatePermille = try container.decodeIfPresent(Int.self, forKey: .ryczaltRatePermille)
+        visibleInvoices = try? container.decodeIfPresent(Int.self, forKey: .visibleInvoices)
+    }
+
+    public var visibleInvoiceCount: Int { clampedVisibleInvoices(visibleInvoices) }
 
     public init(
         nip: String, environment: KsefEnvironment, startDate: String, dataDir: String, verified: Bool,
-        vatPeriod: VatPeriod? = nil, ryczaltRatePermille: Int? = nil
+        vatPeriod: VatPeriod? = nil, ryczaltRatePermille: Int? = nil, visibleInvoices: Int? = nil
     ) {
         self.nip = nip
         self.environment = environment
@@ -24,6 +48,7 @@ public struct Settings: Codable, Equatable, Sendable {
         self.verified = verified
         self.vatPeriod = vatPeriod
         self.ryczaltRatePermille = ryczaltRatePermille
+        self.visibleInvoices = visibleInvoices
     }
 }
 
@@ -111,6 +136,7 @@ public enum SettingsFile {
         ]
         if let vatPeriod = settings.vatPeriod { fields.append(("vatPeriod", .string(vatPeriod.rawValue))) }
         if let permille = settings.ryczaltRatePermille { fields.append(("ryczaltRatePermille", .number(Double(permille)))) }
+        if settings.visibleInvoices != nil { fields.append(("visibleInvoices", .number(Double(settings.visibleInvoiceCount)))) }
         let json = JSONValue.object(fields)
         try writePrivately(Data((json.pretty() + "\n").utf8), to: url)
     }

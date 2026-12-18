@@ -38,7 +38,7 @@ extension IndexEntry {
         )
     }
 
-    fileprivate var jsonLine: String {
+    var jsonLine: String {
         JSONValue.object([
             ("ksefNumber", .string(ksefNumber)),
             ("invoiceNumber", .string(invoiceNumber)),

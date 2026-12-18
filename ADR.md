@@ -25,3 +25,4 @@ Hard-to-reverse decisions for this project. One record per file in `docs/adr/`; 
 | [ADR-0019](docs/adr/0019-sales-invoice-xml.md) | 2026-12-15 | accepted | The XML of sales invoices is stored too, never announced, within a ceiling of the shared download cap (supersedes part of ADR-0013) |
 | [ADR-0020](docs/adr/0020-invoice-viewer.md) | 2026-12-17 | accepted | Invoices are shown by a native viewer built from the stored XML, and exported as PDF from the same views |
 | [ADR-0021](docs/adr/0021-checkpoint-index-entries.md) | 2026-12-17 | accepted | The checkpoint records the index's entry count, and a shrunk index is recovered and announced as one summary line |
+| [ADR-0022](docs/adr/0022-invoice-count-setting-and-local-row-rewrite.md) | 2026-12-18 | accepted | The number of latest invoices is a setting carried by the snapshot's row count; Zapisz rewrites only the rows (amends ADR-0006) |

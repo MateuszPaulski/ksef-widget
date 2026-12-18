@@ -8,6 +8,16 @@ public enum InvoiceBlock: Hashable, Sendable {
          vat, total, issuerCaption, issuerField(Int), sectionCaption(InvoiceSectionPart), sectionField(InvoiceSectionPart, Int)
 }
 
+extension InvoiceBlock {
+    /// A caption or table header heads these rows: the screen groups them, the PDF repeats it on every page they continue.
+    public func heads(_ row: InvoiceBlock) -> Bool {
+        switch (self, row) {
+        case (.linesHeader, .line), (.linesHeader, .orderLine), (.sectionCaption, .sectionField), (.issuerCaption, .issuerField): true
+        default: false
+        }
+    }
+}
+
 /// The screen keeps a section in one block; with `splitSections` (the PDF) every section is a caption block and one block per
 /// field row, so that a page can break between rows.
 public func invoiceBlocks(_ document: InvoiceDocument, splitSections: Bool = false) -> [InvoiceBlock] {

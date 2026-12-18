@@ -1,7 +1,5 @@
 import Foundation
 
-let snapshotInvoices = 8
-
 struct WidgetInvoice: Equatable {
     let ksefNumber: String
     let seller: String
@@ -20,7 +18,7 @@ struct WidgetSnapshot: Equatable {
     let failureKey: String?
     let today: String
     let savedToday: Int
-    let invoices: [WidgetInvoice]
+    var invoices: [WidgetInvoice]
     let yearSummary: YearSummaryLine?
     let credentialNotice: String?
     let credentialExpired: Bool
@@ -42,7 +40,8 @@ func widgetInvoice(_ entry: IndexEntry, _ environment: KsefEnvironment) -> Widge
 /// `invoices` are in index order, oldest first.
 func buildSnapshot(
     status: RunStatus, reason: String?, failureKey: String?, invoices: [WidgetInvoice], now: Date, yearSummary: YearSummaryLine? = nil,
-    credentialNotice: String? = nil, credentialExpired: Bool = false, savedToday carriedSavedToday: Int? = nil
+    credentialNotice: String? = nil, credentialExpired: Bool = false, savedToday carriedSavedToday: Int? = nil,
+    limit: Int = defaultVisibleInvoices
 ) -> WidgetSnapshot {
     let today = warsawDay(now)
     let savedToday = carriedSavedToday ?? invoices.filter { invoice in
@@ -50,7 +49,7 @@ func buildSnapshot(
     }.count
     return WidgetSnapshot(
         updatedAt: KsefTime.iso(now), status: status, reason: reason, failureKey: failureKey, today: today,
-        savedToday: savedToday, invoices: Array(invoices.suffix(snapshotInvoices).reversed()), yearSummary: yearSummary,
+        savedToday: savedToday, invoices: Array(invoices.suffix(clampedVisibleInvoices(limit)).reversed()), yearSummary: yearSummary,
         credentialNotice: credentialNotice, credentialExpired: credentialExpired
     )
 }
@@ -102,6 +101,61 @@ func readPreviousFailure(_ url: URL) -> (failureKey: String, today: String)? {
     return (failureKey, today)
 }
 
+/// The whole snapshot on disk, rows in the order written (newest first). Nil unless every required field is present and
+/// typed, and every optional one that is present is typed too: the caller writes it back, so nothing may be dropped silently.
+func readSnapshot(_ url: URL) -> WidgetSnapshot? {
+    guard let object = readSnapshotObject(url),
+          let updatedAt = object["updatedAt"] as? String, KsefTime.millis(updatedAt) != nil,
+          let status = (object["status"] as? String).flatMap(RunStatus.init(rawValue:)),
+          let today = object["today"] as? String, let savedToday = object["savedToday"] as? Int,
+          let rows = object["invoices"] as? [Any]
+    else { return nil }
+    func optional<T>(_ key: String, _ type: T.Type) -> (valid: Bool, value: T?) {
+        guard let raw = object[key] else { return (true, nil) }
+        return (raw is T, raw as? T)
+    }
+    let reason = optional("reason", String.self)
+    let failureKey = optional("failureKey", String.self)
+    let notice = optional("credentialNotice", String.self)
+    let expired = optional("credentialExpired", Bool.self)
+    let summaryFields = optional("yearSummary", [String: Any].self)
+    var summary: YearSummaryLine?
+    if let fields = summaryFields.value {
+        guard let line = yearSummaryLine(fields) else { return nil }
+        summary = line
+    }
+    guard reason.valid, failureKey.valid, notice.valid, expired.valid, summaryFields.valid else { return nil }
+    return WidgetSnapshot(
+        updatedAt: updatedAt, status: status, reason: reason.value, failureKey: failureKey.value, today: today, savedToday: savedToday,
+        invoices: rows.compactMap { ($0 as? [String: Any]).flatMap(previousInvoice) }, yearSummary: summary,
+        credentialNotice: notice.value, credentialExpired: expired.value ?? false
+    )
+}
+
+/// Rebuilds the rows of the snapshot at `url` from the index for `settings.visibleInvoiceCount`, without a run. Every other
+/// field, `updatedAt` included, is kept: the schedule and the stale banner must still see the last run. False, with
+/// nothing written, when the snapshot or the index cannot be read.
+public func rewriteSnapshotRows(at url: URL, settings: Settings, log: @Sendable (String) -> Void) -> Bool {
+    guard var snapshot = readSnapshot(url) else {
+        log("snapshot rows not rewritten: the snapshot cannot be read")
+        return false
+    }
+    do {
+        // An absent index is an unreadable folder (say, an unmounted volume), not an empty one: keep the rows on disk.
+        guard let index = try readIndexLines(dataDir: URL(fileURLWithPath: settings.dataDir), truncate: false)?.items else {
+            log("snapshot rows not rewritten: the index cannot be read")
+            return false
+        }
+        snapshot.invoices = index.suffix(settings.visibleInvoiceCount).reversed().map { widgetInvoice($0, settings.environment) }
+        try writeSnapshot(snapshot, to: url)
+        log("snapshot rows rewritten count=\(snapshot.invoices.count)")
+        return true
+    } catch {
+        log("snapshot rows not rewritten: \(errorMessage(error))")
+        return false
+    }
+}
+
 struct PreviousRows {
     var invoices: [WidgetInvoice] = []
     var today: String?
@@ -110,19 +164,20 @@ struct PreviousRows {
 }
 
 /// What a failure that never reached the invoice folder keeps from the snapshot on disk: its rows in index order (as
-/// `buildSnapshot` takes them), its day and the count saved that day (the rows hold at most `snapshotInvoices`) and the
+/// `buildSnapshot` takes them), its day and the count saved that day (the rows hold at most `visibleInvoicesRange.upperBound`) and the
 /// year summary. A missing or malformed file, field or row yields nothing for it.
 func readPreviousRows(_ url: URL) -> PreviousRows {
     guard let object = readSnapshotObject(url) else { return PreviousRows() }
     let invoices = (object["invoices"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).flatMap(previousInvoice) }
-    let summary = (object["yearSummary"] as? [String: Any]).flatMap { fields -> YearSummaryLine? in
-        guard let text = fields["text"] as? String, let warning = fields["warning"] as? Bool else { return nil }
-        return YearSummaryLine(text: text, warning: warning)
-    }
     return PreviousRows(
         invoices: invoices.reversed(), today: object["today"] as? String, savedToday: object["savedToday"] as? Int,
-        yearSummary: summary
+        yearSummary: (object["yearSummary"] as? [String: Any]).flatMap(yearSummaryLine)
     )
+}
+
+private func yearSummaryLine(_ fields: [String: Any]) -> YearSummaryLine? {
+    guard let text = fields["text"] as? String, let warning = fields["warning"] as? Bool else { return nil }
+    return YearSummaryLine(text: text, warning: warning)
 }
 
 private func previousInvoice(_ fields: [String: Any]) -> WidgetInvoice? {

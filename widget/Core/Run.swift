@@ -276,7 +276,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
             buildSnapshot(
                 status: summary.status, reason: summary.reason, failureKey: summary.failureKey, invoices: invoices, now: finishedAt,
                 yearSummary: folderChecked ? yearSummary(dataDir: dataDir, ledgerCompleted: ledgerCompleted, now: finishedAt) : nil,
-                credentialNotice: credential.notice, credentialExpired: credential.expired
+                credentialNotice: credential.notice, credentialExpired: credential.expired, limit: settings.visibleInvoiceCount
             ),
             to: options.snapshotURL, log: log
         )
@@ -317,7 +317,7 @@ public func reportSetupFailure(
         buildSnapshot(
             status: .failed, reason: message, failureKey: message, invoices: previous.invoices, now: now,
             yearSummary: previous.yearSummary, credentialNotice: credential.notice, credentialExpired: credential.expired,
-            savedToday: previous.today == warsawDay(now) ? previous.savedToday : nil
+            savedToday: previous.today == warsawDay(now) ? previous.savedToday : nil, limit: visibleInvoicesRange.upperBound
         ),
         to: snapshotURL, log: log
     )

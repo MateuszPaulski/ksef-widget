@@ -12,10 +12,13 @@ public struct SettingsDraft: Sendable {
     public var password: String
     public var vatPeriod: VatPeriod
     public var ryczaltRate: String
+    /// Nil keeps the previous value.
+    public var visibleInvoices: Int?
 
     public init(
         nip: String, environment: KsefEnvironment, startDate: String, dataDir: String,
-        certificate: URL?, key: URL?, password: String, vatPeriod: VatPeriod = .monthly, ryczaltRate: String = ""
+        certificate: URL?, key: URL?, password: String, vatPeriod: VatPeriod = .monthly, ryczaltRate: String = "",
+        visibleInvoices: Int? = nil
     ) {
         self.nip = nip
         self.environment = environment
@@ -26,6 +29,7 @@ public struct SettingsDraft: Sendable {
         self.password = password
         self.vatPeriod = vatPeriod
         self.ryczaltRate = ryczaltRate
+        self.visibleInvoices = visibleInvoices
     }
 
     public var includesCredentials: Bool { certificate != nil || key != nil || !password.isEmpty }
@@ -48,6 +52,7 @@ public func saveSettings(
     settings.verified = false
     settings.vatPeriod = draft.vatPeriod
     settings.ryczaltRatePermille = permille
+    if let count = draft.visibleInvoices { settings.visibleInvoices = clampedVisibleInvoices(count) }
     try settings.validate(today: today)
     let createDataDir = { try FileManager.default.createDirectory(at: URL(fileURLWithPath: draft.dataDir), withIntermediateDirectories: true) }
 
@@ -72,6 +77,15 @@ public func saveSettings(
     }
     try SettingsFile.save(settings, to: paths.settings)
     return settings
+}
+
+/// True when Zapisz must rewrite the snapshot's rows: a previous settings file existed, the saved settings are verified, the
+/// NIP, environment and folder are unchanged, and the effective count changed. Unverified settings were never accepted by
+/// a run, so their environment's links must not reach the rows.
+public func snapshotRowsNeedRewrite(previous: Settings?, saved: Settings) -> Bool {
+    guard let previous else { return false }
+    return saved.verified && previous.nip == saved.nip && previous.environment == saved.environment && previous.dataDir == saved.dataDir
+        && previous.visibleInvoiceCount != saved.visibleInvoiceCount
 }
 
 /// UTC midnight of `text`: the same Warsaw calendar day in winter and summer time.

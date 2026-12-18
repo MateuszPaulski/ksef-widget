@@ -57,6 +57,15 @@ final class AppModel {
         try await Task.detached { try KeychainSecretStore().readKeyPassword() }.value
     }
 
+    /// Must run inside the gate: a run writes the same file.
+    func rewriteSnapshotRows(_ settings: Settings) async {
+        let url = paths.snapshot
+        let rewritten = await Task.detached {
+            KsefCore.rewriteSnapshotRows(at: url, settings: settings, log: { logger.notice("\($0, privacy: .public)") })
+        }.value
+        if rewritten { WidgetCenter.shared.reloadTimelines(ofKind: "KsefInvoices") }
+    }
+
     /// Must run inside the gate. A dry run lists the first window and writes nothing.
     func perform(_ settings: Settings, dryRun: Bool, trigger: String) async throws -> RunSummary {
         let keyPassword = try await keyPasswordForRun(trigger: trigger, cache: passwords, read: Self.readKeychain)

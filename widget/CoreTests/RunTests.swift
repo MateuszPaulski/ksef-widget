@@ -390,6 +390,19 @@ final class RunTests: XCTestCase {
         XCTAssertTrue((invoices[0]["viewUrl"] as? String ?? "").hasPrefix("https://qr-test.ksef.mf.gov.pl/invoice/1111111111/20-11-2026/"))
     }
 
+    func testTheSnapshotCarriesTheChosenNumberOfInvoices() async throws {
+        let r = rig(invoices: [fakeInvoice(1), fakeInvoice(2), fakeInvoice(3)])
+        var options = r.options
+        options.settings.visibleInvoices = 2
+
+        _ = await KsefCore.run(options)
+
+        let written = try jsonObject(r.snapshotURL)
+        let invoices = try XCTUnwrap(written["invoices"] as? [[String: Any]])
+        XCTAssertEqual(invoices.map { $0["invoiceNumber"] as? String }, ["FV/3", "FV/2"])
+        XCTAssertEqual(written["savedToday"] as? Int, 3)
+    }
+
     func testAQuietRunStillWritesTheSnapshot() async throws {
         let r = rig(invoices: [fakeInvoice(1), fakeInvoice(2)])
         _ = await KsefCore.run(r.options)
@@ -1857,6 +1870,35 @@ final class RunTests: XCTestCase {
             ),
             to: url
         )
+    }
+
+    func testASetupFailureKeepsAllPreviousRows() async throws { try await assertASetupFailureKeeps(rows: 12) }
+
+    func testASetupFailureKeepsAHundredPreviousRows() async throws { try await assertASetupFailureKeeps(rows: 100) }
+
+    private func assertASetupFailureKeeps(rows: Int) async throws {
+        let url = try temporaryDirectory().appendingPathComponent("widget.json")
+        let entries = (1...rows).map { n in
+            IndexEntry(
+                ksefNumber: "K\(n)", invoiceNumber: "FV/\(n)", issueDate: "2026-11-20", sellerNip: "1111111111", sellerName: "Sprzedawca \(n)",
+                grossAmount: 1230, currency: "PLN", permanentStorageDate: "2026-11-20T09:00:00.1234567+00:00",
+                invoiceHash: "UtQp9Gpc51y+u3xApZjIjgkpZ01js+J8KflSPW8WzIE=", file: "invoices/2026/11/K\(n).xml", savedAt: "2026-11-26T12:00:00.000Z"
+            )
+        }
+        try writeSnapshot(
+            buildSnapshot(
+                status: .complete, reason: nil, failureKey: nil, invoices: entries.map { widgetInvoice($0, .test) },
+                now: START.addingTimeInterval(-3600), limit: rows
+            ),
+            to: url
+        )
+        let before = try XCTUnwrap(try jsonObject(url)["invoices"] as? [[String: Any]]).map { $0["ksefNumber"] as? String }
+        XCTAssertEqual(before.count, rows)
+
+        await reportSetupFailure(setupMessage, snapshotURL: url, certificateURL: nil, now: START, notify: { _, _ in }, log: { _ in })
+
+        let after = try XCTUnwrap(try jsonObject(url)["invoices"] as? [[String: Any]]).map { $0["ksefNumber"] as? String }
+        XCTAssertEqual(after, before)
     }
 
     func testASetupFailureKeepsThePreviousRowsAndSummary() async throws {

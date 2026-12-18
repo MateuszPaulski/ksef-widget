@@ -13,6 +13,7 @@ struct SettingsForm: Equatable {
     var dataDir: String
     var vatPeriod: VatPeriod = .monthly
     var ryczaltRate = ""
+    var visibleInvoices = defaultVisibleInvoices
     var certificateName: String?
     var keyName: String?
     var password: String
@@ -154,6 +155,18 @@ struct SettingsView: View {
                         .labelsHidden()
                         .frame(width: 80)
                     Text("Do szacunku w oknie Podsumowanie. Przy kilku stawkach wpisz główną — wynik będzie przybliżony.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            row("Ostatnie faktury") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Stepper(value: $form.visibleInvoices, in: visibleInvoicesRange) {
+                        Text(verbatim: "\(form.visibleInvoices)").monospacedDigit()
+                    }
+                    .fixedSize()
+                    Text("Ile najnowszych faktur pokazują menu i widżet (od 1 do 100). Widżet pokazuje najwyżej tyle, ile się zmieści: średni do 3, duży do 8.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
