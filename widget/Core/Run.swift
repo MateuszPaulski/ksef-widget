@@ -54,6 +54,13 @@ public func run(_ options: RunOptions) async -> RunSummary {
     let dataDir = URL(fileURLWithPath: settings.dataDir)
     let startedAt = now()
     var saved: [InvoiceMetadata] = []
+    var recoveredCount = 0
+    var recoverUntilMillis: Int64?
+    var shrink: IndexShrink?
+    func isRecovered(_ invoice: InvoiceMetadata, until cutoff: Int64?) -> Bool {
+        guard let cutoff, let stored = KsefTime.millis(invoice.permanentStorageDate) else { return false }
+        return stored <= cutoff
+    }
     var summary: RunSummary
     var openedStore: Store?
     var folderChecked = false
@@ -77,17 +84,31 @@ public func run(_ options: RunOptions) async -> RunSummary {
         openedStore = store
         if store.tornLineDropped && !options.dryRun { reportNotes.append(tornLineNote("index.jsonl")) }
         if store.salesTornLineDropped && !options.dryRun { reportNotes.append(tornLineNote(salesIndexName)) }
+        // Before the rewind sets one: invoices an earlier run saved but did not announce are new unless that run left a recovery open.
+        let openedRecoverUntilMillis = store.recoverUntil.flatMap(KsefTime.millis)
+        // Before the rewind, which can throw: a failed run must still list and announce what an earlier run saved.
         if !options.dryRun, let markURL = options.announceMarkURL {
             let unannounced = unannouncedEntries(
                 store.entries, entryLines: store.entryLines, lineCount: store.indexLineCount, mark: readAnnounceMark(markURL),
                 dataDir: dataDir, log: log
             )
             if let unannounced {
-                saved = unannounced.map { InvoiceMetadata($0) }
+                // A recovery run that died after saving leaves re-downloaded invoices beyond the mark: they are still not new.
+                let carried = unannounced.map { InvoiceMetadata($0) }
+                saved = carried.filter { !isRecovered($0, until: openedRecoverUntilMillis) }
+                recoveredCount = carried.count - saved.count
             } else {
                 // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
                 saveAnnounceMark(indexLines: store.indexLineCount, dataDir: dataDir, to: markURL, log: log)
             }
+        }
+        if !options.dryRun {
+            shrink = try store.rewindIfIndexShrank(start: "\(settings.startDate)T00:00:00Z")
+            if let shrink {
+                log("index has \(shrink.found) entries, state expects \(shrink.expected): checkpoint rewound")
+                reportNotes.append(indexShrinkNote(shrink))
+            }
+            recoverUntilMillis = store.recoverUntil.flatMap(KsefTime.millis)
         }
         // After the unannounced entries are read: a wrong key must still announce what an earlier run saved.
         let credentials = try loadCredentials(certificateURL: options.certificateURL, keyURL: options.keyURL, password: options.keyPassword)
@@ -129,7 +150,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
             tokenValidUntil: accessToken.validUntil,
             now: now,
             sleep: options.sleep,
-            onSaved: { saved.append($0) },
+            onSaved: { if isRecovered($0, until: recoverUntilMillis) { recoveredCount += 1 } else { saved.append($0) } },
             stopRequested: options.stopRequested,
             // The sales downloads of the last hour are unknown: leave their ceiling free so that both sides stay within the limit.
             hourlyCap: store.salesIndexProblem == nil ? maxDownloadsPerHour : maxDownloadsPerHour - salesDownloadCeiling
@@ -188,14 +209,18 @@ public func run(_ options: RunOptions) async -> RunSummary {
 
     if options.dryRun { return summary }
 
+    let recovered = recoveredCount
+    if recovered > 0 { reportNotes.append(recoveredNote(recovered)) }
+    let recoveryNotifies = (shrink != nil || recovered > 0) && summary.status != .failed
+
     // A lasting failure would otherwise notify at every hourly run: stay quiet when the snapshot on disk already
     // holds the same failure from today. New invoices saved by this run are always announced.
     let repeatedFailure = summary.status == .failed && summary.saved.isEmpty
         && isRepeatedFailure(summary.failureKey, snapshotURL: options.snapshotURL, now: now())
 
     var announced = summary.saved.isEmpty
-    let quietQuit = quitStopped && summary.saved.isEmpty
-    let notifies = !quietQuit && (summary.status != .complete || !summary.saved.isEmpty)
+    let quietQuit = quitStopped && summary.saved.isEmpty && recovered == 0 && shrink == nil
+    let notifies = !quietQuit && (summary.status != .complete || !summary.saved.isEmpty || recoveryNotifies)
     if notifies || !reportNotes.isEmpty {
         do {
             try appendReport(
@@ -207,7 +232,12 @@ public func run(_ options: RunOptions) async -> RunSummary {
         }
         if notifies {
             if repeatedFailure { log("repeated failure, notification skipped") }
-            if !repeatedFailure, let notification = formatNotification(summary),
+            let notification = recoveryNotifies
+                ? formatRecoveryNotification(
+                    shrink: shrink, recovered: recovered, newInvoices: summary.saved.count, status: summary.status, reason: summary.reason
+                )
+                : formatNotification(summary)
+            if !repeatedFailure, let notification,
                await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
                 announced = true
             }
@@ -248,7 +278,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
     summary.salesSkipped = salesSkipped
     summary.ledgerProblem = ledgerProblem
     summary.ledgerCompleted = ledgerCompleted
-    log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
+    log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(recovered > 0 ? " recovered=\(recovered)" : "")\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }
 

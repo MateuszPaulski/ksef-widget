@@ -7,11 +7,13 @@ import SwiftUI
 final class SummaryWindowController {
     private let app: AppModel
     private let openLink: (URL) -> Void
+    private let openInvoice: (InvoiceRef) -> Void
     private var window: NSWindow?
 
-    init(app: AppModel, openLink: @escaping (URL) -> Void) {
+    init(app: AppModel, openLink: @escaping (URL) -> Void, openInvoice: @escaping (InvoiceRef) -> Void) {
         self.app = app
         self.openLink = openLink
+        self.openInvoice = openInvoice
     }
 
     func show() {
@@ -32,7 +34,9 @@ final class SummaryWindowController {
     }
 
     private func build() {
-        let root = SummaryView(state: app.state, toggleExclusion: { [weak self] in self?.toggle($0, excluded: $1) }, open: openLink)
+        let root = SummaryView(
+            state: app.state, toggleExclusion: { [weak self] in self?.toggle($0, excluded: $1) }, open: openLink, openInvoice: openInvoice
+        )
         let hosting = NSHostingController(rootView: root)
         hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
@@ -57,13 +61,16 @@ final class SummaryWindowController {
 final class WindowPresenter {
     private let settingsWindow: SettingsWindowController
     private let summaryWindow: SummaryWindowController
+    private let invoiceWindow: InvoiceWindowController
 
-    init(settingsWindow: SettingsWindowController, summaryWindow: SummaryWindowController) {
+    init(settingsWindow: SettingsWindowController, summaryWindow: SummaryWindowController, invoiceWindow: InvoiceWindowController) {
         self.settingsWindow = settingsWindow
         self.summaryWindow = summaryWindow
+        self.invoiceWindow = invoiceWindow
     }
 
     func showSettings() { settingsWindow.show() }
     func showSummary() { summaryWindow.show() }
+    func showInvoice(_ refs: [InvoiceRef], at index: Int) { invoiceWindow.show(refs, at: index) }
     func refreshSummaryIfVisible() { summaryWindow.refreshIfVisible() }
 }

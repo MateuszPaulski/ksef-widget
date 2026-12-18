@@ -131,6 +131,13 @@ func warsawTime(_ date: Date) -> String {
     return String(format: "%02d:%02d:%02d", c.hour!, c.minute!, c.second!)
 }
 
+/// "DD.MM.YYYY HH:mm" in Warsaw; nil when `iso` is not a KSeF instant.
+func warsawDateTime(_ iso: String) -> String? {
+    guard let millis = KsefTime.millis(iso) else { return nil }
+    let date = KsefTime.date(millis: millis)
+    return reverseDate(warsawDay(date), separator: ".") + " " + warsawTime(date).prefix(5)
+}
+
 func sellerLabel(_ seller: Seller) -> String {
     if let name = seller.name, !name.isEmpty { return name }
     return "NIP \(seller.nip)"
@@ -175,11 +182,7 @@ func formatNotification(_ summary: RunSummary) -> (title: String, message: Strin
     case .partial:
         return ("KSeF: pobrano częściowo (\(n))", "\(reason) Reszta przy następnym uruchomieniu.")
     case .failed:
-        let message = reason + (n > 0 ? " Zapisano wcześniej: \(n)." : "")
-        let clipped = message.count > notificationMaxCharacters
-            ? String(message.prefix(notificationMaxCharacters - 1)) + "…"
-            : message
-        return ("KSeF: błąd pobierania faktur", clipped)
+        return ("KSeF: błąd pobierania faktur", clipNotification(reason + (n > 0 ? " Zapisano wcześniej: \(n)." : "")))
     case .complete:
         if n == 0 { return nil }
         var listed = summary.saved.prefix(notificationListedInvoices).map {
@@ -188,4 +191,30 @@ func formatNotification(_ summary: RunSummary) -> (title: String, message: Strin
         if n > notificationListedInvoices { listed.append("i \(n - notificationListedInvoices) więcej") }
         return ("KSeF: \(invoiceCountLabel(n))", listed.joined(separator: "; "))
     }
+}
+
+private func clipNotification(_ message: String) -> String {
+    message.count > notificationMaxCharacters ? String(message.prefix(notificationMaxCharacters - 1)) + "…" : message
+}
+
+func formatRecoveryNotification(
+    shrink: IndexShrink?, recovered: Int, newInvoices: Int, status: RunStatus, reason: String?
+) -> (title: String, message: String) {
+    var parts: [String] = []
+    if let shrink { parts.append("W pliku index.jsonl brakowało faktur: \(shrink.expected - shrink.found) z \(shrink.expected).") }
+    parts.append("Ponownie pobrane: \(recovered).")
+    if newInvoices > 0 { parts.append("Nowe faktury: \(newInvoices).") }
+    if status == .partial { parts.append("\(reason ?? "") Reszta przy następnym uruchomieniu.") }
+    parts.append("Szczegóły w raporcie.")
+    return ("KSeF: uzupełnianie pliku index.jsonl", clipNotification(parts.joined(separator: " ")))
+}
+
+func indexShrinkNote(_ shrink: IndexShrink) -> String {
+    "Plik index.jsonl ma mniej faktur (\(shrink.found)) niż przy ostatnim zapisie stanu (\(shrink.expected))"
+        + " — pobieranie wznowiono od \(warsawDateTime(shrink.resumeFrom) ?? shrink.resumeFrom)."
+        + " Faktury usunięte ze środka pliku nie zostaną pobrane ponownie — pełne ponowne pobranie: usuń razem pliki state.json i index.jsonl."
+}
+
+func recoveredNote(_ count: Int) -> String {
+    "Ponownie pobrane faktury, których brakowało w pliku index.jsonl: \(count). Nie są to nowe faktury."
 }

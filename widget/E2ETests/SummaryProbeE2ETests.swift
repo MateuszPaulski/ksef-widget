@@ -86,6 +86,14 @@ final class SummaryProbeE2ETests: XCTestCase {
         XCTAssertEqual(foreignLine["currency"] as? String, "EUR")
         XCTAssertEqual(foreignLine["netAmount"] as? Double, 100)
         XCTAssertEqual(foreignLine["grossAmount"] as? Double, 123)
+        let correctionDocument = try openedDocument(
+            InvoiceRef(side: .sale, ksefNumber: correction.ksefNumber, knownViewUrl: nil), settings: options.settings)
+        XCTAssertEqual(correctionDocument.total[0].label, "Kwota korekty")
+        XCTAssertEqual(correctionDocument.total[0].value, formatAmount(-53.63, "PLN"))
+        let foreignDocument = try openedDocument(
+            InvoiceRef(side: .sale, ksefNumber: foreign.ksefNumber, knownViewUrl: nil), settings: options.settings)
+        XCTAssertEqual(foreignDocument.vatRows[0].vatPln, "98,42")
+        XCTAssertEqual(foreignDocument.total[0].value, "123,00 EUR")
         let euLine = try XCTUnwrap(byNumber[euBuyer.ksefNumber])
         trace("EU buyer counterpartyType=\(euLine["counterpartyType"] ?? "-") counterpartyId=\(euLine["counterpartyId"] ?? "-") counterpartyName=\(euLine["counterpartyName"] ?? "-")")
         XCTAssertEqual(euLine["counterpartyType"] as? String, "VatUe")

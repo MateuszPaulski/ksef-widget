@@ -55,8 +55,26 @@ extension IndexEntry {
     }
 }
 
+/// Only `checkpoint` is strict: the two recovery keys are read leniently, so a damaged one costs the safety net, not the run.
 private struct State: Decodable {
     let checkpoint: String
+    let indexEntries: Int?
+    var recoverUntil: String?
+
+    private enum Keys: String, CodingKey { case checkpoint, indexEntries, recoverUntil }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        checkpoint = try container.decode(String.self, forKey: .checkpoint)
+        indexEntries = (try? container.decodeIfPresent(Int.self, forKey: .indexEntries)).flatMap { $0 >= 0 ? $0 : nil }
+        recoverUntil = (try? container.decodeIfPresent(String.self, forKey: .recoverUntil)).flatMap { KsefTime.millis($0) == nil ? nil : $0 }
+    }
+}
+
+struct IndexShrink: Equatable {
+    let expected: Int
+    let found: Int
+    let resumeFrom: String
 }
 
 let newline = UInt8(ascii: "\n")
@@ -162,6 +180,9 @@ final class Store {
     private var saved: Set<String>
     private var savedAtMillis: [Int64]
     private(set) var checkpoint: String?
+    /// While the checkpoint is earlier, invoices stored at or before this instant are re-downloads, not new (ADR-0021).
+    private(set) var recoverUntil: String?
+    private let expectedEntries: Int?
     private(set) var entries: [IndexEntry]
     /// Per entry, the position of its first line in `index.jsonl`; the announce mark counts those lines, duplicates included.
     private(set) var entryLines: [Int]
@@ -173,12 +194,14 @@ final class Store {
     let salesTornLineDropped: Bool
 
     private init(
-        dataDir: URL, now: @escaping @Sendable () -> Date, checkpoint: String?, index: JsonLines<IndexEntry>?,
+        dataDir: URL, now: @escaping @Sendable () -> Date, state: State?, index: JsonLines<IndexEntry>?,
         salesIndex: JsonLines<SalesIndexEntry>?, salesIndexProblem: String?
     ) {
         self.dataDir = dataDir
         self.now = now
-        self.checkpoint = checkpoint
+        checkpoint = state?.checkpoint
+        recoverUntil = state?.recoverUntil
+        expectedEntries = state?.indexEntries
         entries = index?.items ?? []
         entryLines = index?.positions ?? []
         indexLineCount = index?.rawLineCount ?? 0
@@ -194,12 +217,17 @@ final class Store {
     static func open(
         dataDir: URL, now: @escaping @Sendable () -> Date, truncate: Bool = true, log: @Sendable (String) -> Void = { _ in }
     ) throws -> Store {
-        var checkpoint: String?
-        if let state = try readIfExists(dataDir.appendingPathComponent("state.json")) {
-            guard let decoded = try? JSONDecoder().decode(State.self, from: state) else {
+        var state: State?
+        if let data = try readIfExists(dataDir.appendingPathComponent("state.json")) {
+            guard let decoded = try? JSONDecoder().decode(State.self, from: data) else {
                 throw KsefError("Uszkodzony plik state.json")
             }
-            checkpoint = decoded.checkpoint
+            state = decoded
+            // A recoverUntil that never passes would report every new invoice as re-downloaded.
+            if let until = decoded.recoverUntil.flatMap(KsefTime.millis), until > KsefTime.millis(now()) {
+                state?.recoverUntil = nil
+                log("state recoverUntil in the future: ignored")
+            }
         }
         func logAnomalies<T>(_ lines: JsonLines<T>?, _ name: String) {
             if lines?.tornLineDropped == true { log("dropped a torn last line of \(name)") }
@@ -218,7 +246,7 @@ final class Store {
         }
         logAnomalies(salesIndex, salesIndexName)
         return Store(
-            dataDir: dataDir, now: now, checkpoint: checkpoint, index: index, salesIndex: salesIndex, salesIndexProblem: salesIndexProblem
+            dataDir: dataDir, now: now, state: state, index: index, salesIndex: salesIndex, salesIndexProblem: salesIndexProblem
         )
     }
 
@@ -275,8 +303,31 @@ final class Store {
     }
 
     func writeCheckpoint(_ value: String) throws {
-        let json = JSONValue.object([("checkpoint", .string(value))]).compact() + "\n"
-        try writeAtomic(Data(json.utf8), to: dataDir.appendingPathComponent("state.json"))
+        var fields: [(String, JSONValue)] = [("checkpoint", .string(value)), ("indexEntries", .number(Double(entries.count)))]
+        var pending = recoverUntil
+        if let until = recoverUntil, let valueMillis = KsefTime.millis(value), let untilMillis = KsefTime.millis(until), valueMillis < untilMillis {
+            fields.append(("recoverUntil", .string(until)))
+        } else {
+            pending = nil
+        }
+        try writeAtomic(Data((JSONValue.object(fields).compact() + "\n").utf8), to: dataDir.appendingPathComponent("state.json"))
         checkpoint = value
+        recoverUntil = pending
+    }
+
+    /// When `state.json` recorded more distinct entries than the index holds, rewinds the checkpoint and persists it
+    /// before any download, so a run that fails afterwards loses nothing.
+    func rewindIfIndexShrank(start: String) throws -> IndexShrink? {
+        guard let expected = expectedEntries, let stored = checkpoint, entries.count < expected else { return nil }
+        let newest = entries.compactMap { entry in KsefTime.millis(entry.permanentStorageDate).map { ($0, entry.permanentStorageDate) } }
+            .max { $0.0 < $1.0 }
+        var resumeFrom = start
+        if let newest {
+            resumeFrom = KsefTime.millis(stored).map { $0 < newest.0 } == true ? stored : newest.1
+        }
+        let later = [stored, recoverUntil].compactMap { $0 }.max { (KsefTime.millis($0) ?? .min) < (KsefTime.millis($1) ?? .min) }
+        recoverUntil = later
+        try writeCheckpoint(resumeFrom)
+        return IndexShrink(expected: expected, found: entries.count, resumeFrom: resumeFrom)
     }
 }

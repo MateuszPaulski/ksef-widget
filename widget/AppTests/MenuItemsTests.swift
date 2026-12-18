@@ -5,7 +5,14 @@ import XCTest
 // The menu is built into a menu that is never shown: no status item, no pop-up.
 @MainActor
 final class MenuItemsTests: XCTestCase {
-    private let builder = MenuItemBuilder(fetchNow: {}, openSummary: {}, openSettings: {}, openInvoiceFolder: {}, openLink: { _ in })
+    private let numberA = "1234567890-20261210-ABCDEF012345-01"
+    private let numberB = "1234567890-20261210-ABCDEF012345-02"
+    private var opened: [InvoiceRef] = []
+    private var links: [URL] = []
+    private lazy var builder = MenuItemBuilder(
+        fetchNow: {}, openSummary: {}, openSettings: {}, openInvoiceFolder: {},
+        openLink: { [unowned self] in links.append($0) }, openInvoice: { [unowned self] in opened.append($0) }
+    )
 
     private func settings(verified: Bool = true) -> Settings {
         Settings(nip: "5265877635", environment: .prod, startDate: "2026-01-01", dataDir: "/tmp/ksef-menu-test", verified: verified)
@@ -45,14 +52,15 @@ final class MenuItemsTests: XCTestCase {
             ],
             summary: MenuModel.Line(text: "2026 netto · wydatki 1,00 PLN", warning: false),
             rows: [
-                MenuModel.Row(title: "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12", url: url),
-                MenuModel.Row(title: "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", url: nil),
+                MenuModel.Row(title: "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12", url: url, ksefNumber: numberA),
+                MenuModel.Row(title: "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", url: nil, ksefNumber: numberB),
             ]
         ))
 
         XCTAssertEqual(labels(items), [
             "Jeszcze nie pobierano", "Certyfikat wygasa za 12 dni", "Pobrano częściowo", "2026 netto · wydatki 1,00 PLN", "-",
-            "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12", "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", "-",
+            "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12", "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12 — w KSeF",
+            "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", "-",
             "Pobierz teraz", "Podsumowanie…", "Ustawienia…", "Otwórz folder faktur", "-", "Wersja 1.0 (abc)", "Zakończ",
         ])
     }
@@ -62,7 +70,10 @@ final class MenuItemsTests: XCTestCase {
         let items = build(content(
             issues: [MenuModel.Line(text: "Certyfikat", warning: true, opensSettings: true), MenuModel.Line(text: "Inne", warning: true)],
             summary: MenuModel.Line(text: "Podsumowanie roku", warning: false),
-            rows: [MenuModel.Row(title: "Z odnośnikiem", url: url), MenuModel.Row(title: "Bez odnośnika", url: nil)]
+            rows: [
+                MenuModel.Row(title: "Z odnośnikiem", url: url, ksefNumber: numberA),
+                MenuModel.Row(title: "Bez odnośnika", url: nil, ksefNumber: numberB),
+            ]
         ))
 
         XCTAssertFalse(items[0].isEnabled, "the status line")
@@ -70,7 +81,7 @@ final class MenuItemsTests: XCTestCase {
         XCTAssertFalse(try item("Inne", in: items).isEnabled)
         XCTAssertFalse(try item("Podsumowanie roku", in: items).isEnabled)
         XCTAssertTrue(try item("Z odnośnikiem", in: items).isEnabled)
-        XCTAssertFalse(try item("Bez odnośnika", in: items).isEnabled)
+        XCTAssertTrue(try item("Bez odnośnika", in: items).isEnabled, "it opens the viewer, which handles every failure")
         XCTAssertFalse(try item("Wersja 1.0 (abc)", in: items).isEnabled)
         XCTAssertTrue(try item("Ustawienia…", in: items).isEnabled)
         XCTAssertTrue(try item("Zakończ", in: items).isEnabled)
@@ -111,12 +122,57 @@ final class MenuItemsTests: XCTestCase {
     func testTitlesArePlainStringsAndRowsCarryTheirLink() throws {
         let hostile = "\u{2068}**x** [y](https://e.example)\u{2069} — 1,00 PLN — 15.12"
         let url = URL(string: "https://qr.ksef.mf.gov.pl/invoice/1")!
-        let items = build(content(rows: [MenuModel.Row(title: hostile, url: url)]))
+        let items = build(content(rows: [MenuModel.Row(title: hostile, url: url, ksefNumber: numberA)]))
 
         for item in items { XCTAssertNil(item.attributedTitle, item.title) }
         let row = try item(hostile, in: items)
         XCTAssertEqual(row.title, hostile)
-        XCTAssertEqual(row.representedObject as? URL, url)
+        XCTAssertEqual(row.representedObject as? String, numberA)
+        let alternate = try item(hostile + " — w KSeF", in: items)
+        XCTAssertEqual(alternate.representedObject as? URL, url)
+    }
+
+    func testAlternatesNeedOptionAndFollowTheirRow() throws {
+        let url = URL(string: "https://qr.ksef.mf.gov.pl/invoice/1")!
+        let items = build(content(rows: [
+            MenuModel.Row(title: "Z odnośnikiem", url: url, ksefNumber: numberA),
+            MenuModel.Row(title: "Bez odnośnika", url: nil, ksefNumber: numberB),
+        ]))
+
+        XCTAssertEqual(items.filter(\.isAlternate).count, 1, "only a row with a link has an alternate")
+        let primary = try XCTUnwrap(items.firstIndex { $0.title == "Z odnośnikiem" })
+        XCTAssertFalse(items[primary].isAlternate)
+        let alternate = items[primary + 1]
+        XCTAssertEqual(alternate.title, "Z odnośnikiem — w KSeF")
+        XCTAssertTrue(alternate.isAlternate)
+        XCTAssertEqual(alternate.keyEquivalentModifierMask, [.option])
+        XCTAssertEqual(alternate.keyEquivalent, items[primary].keyEquivalent)
+        XCTAssertEqual(alternate.keyEquivalent, "")
+        let bare = try XCTUnwrap(items.firstIndex { $0.title == "Bez odnośnika" })
+        XCTAssertFalse(items[bare].isAlternate)
+        XCTAssertFalse(items[bare + 1].isAlternate)
+    }
+
+    func testARowClickOpensTheViewerWithTheRef() throws {
+        let url = URL(string: "https://qr.ksef.mf.gov.pl/invoice/1")!
+        let items = build(content(rows: [
+            MenuModel.Row(title: "Z odnośnikiem", url: url, ksefNumber: numberA),
+            MenuModel.Row(title: "Bez odnośnika", url: nil, ksefNumber: numberB),
+        ]))
+
+        let primary = try item("Z odnośnikiem", in: items)
+        _ = (try XCTUnwrap(primary.target as? NSObject)).perform(try XCTUnwrap(primary.action), with: primary)
+        XCTAssertEqual(opened, [InvoiceRef(side: .purchase, ksefNumber: numberA, knownViewUrl: url)])
+        XCTAssertEqual(links, [])
+
+        let bare = try item("Bez odnośnika", in: items)
+        _ = (try XCTUnwrap(bare.target as? NSObject)).perform(try XCTUnwrap(bare.action), with: bare)
+        XCTAssertEqual(opened.last, InvoiceRef(side: .purchase, ksefNumber: numberB, knownViewUrl: nil))
+
+        let alternate = try item("Z odnośnikiem — w KSeF", in: items)
+        _ = (try XCTUnwrap(alternate.target as? NSObject)).perform(try XCTUnwrap(alternate.action), with: alternate)
+        XCTAssertEqual(links, [url])
+        XCTAssertEqual(opened.count, 2, "the alternate opens the browser, not the viewer")
     }
 
     func testEveryEnabledItemHasAnActionAndTheBuilderAsItsTarget() throws {
@@ -124,12 +180,19 @@ final class MenuItemsTests: XCTestCase {
         let items = build(content(
             issues: [MenuModel.Line(text: "Certyfikat", warning: true, opensSettings: true), MenuModel.Line(text: "Inne", warning: true)],
             summary: MenuModel.Line(text: "Podsumowanie roku", warning: false),
-            rows: [MenuModel.Row(title: "Z odnośnikiem", url: url), MenuModel.Row(title: "Bez odnośnika", url: nil)]
+            rows: [
+                MenuModel.Row(title: "Z odnośnikiem", url: url, ksefNumber: numberA),
+                MenuModel.Row(title: "Bez odnośnika", url: nil, ksefNumber: numberB),
+            ]
         ))
 
         let enabled = items.filter { $0.isEnabled && !$0.isSeparatorItem }
         XCTAssertEqual(
-            enabled.map(\.title), ["Certyfikat", "Z odnośnikiem", "Pobierz teraz", "Podsumowanie…", "Ustawienia…", "Otwórz folder faktur", "Zakończ"]
+            enabled.map(\.title),
+            [
+                "Certyfikat", "Z odnośnikiem", "Z odnośnikiem — w KSeF", "Bez odnośnika", "Pobierz teraz", "Podsumowanie…", "Ustawienia…",
+                "Otwórz folder faktur", "Zakończ",
+            ]
         )
         for item in enabled {
             let action = try XCTUnwrap(item.action, item.title)

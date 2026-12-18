@@ -232,7 +232,7 @@ final class SummaryRenderTests: XCTestCase {
         guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
             throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PNGs")
         }
-        let body = SummaryBody(content: content, loadingText: nil, exclusionNotice: exclusionNotice, expanded: expanded, toggleExclusion: { _, _ in }, open: { _ in })
+        let body = SummaryBody(content: content, loadingText: nil, exclusionNotice: exclusionNotice, expanded: expanded, toggleExclusion: { _, _ in }, open: { _ in }, openInvoice: { _ in })
             .frame(width: 760)
             .background(Color(nsColor: .windowBackgroundColor))
         let view = NSHostingView(rootView: body)

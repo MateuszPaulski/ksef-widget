@@ -19,7 +19,8 @@ final class MenuModelTests: XCTestCase {
             rows[0],
             MenuModel.Row(
                 title: "\u{2068}Acme Sp. z o.o.\u{2069} · NIP 1111111111 — 1230,00 PLN — 26.11",
-                url: URL(string: "https://qr.ksef.mf.gov.pl/invoice/1111111111/26-11-2026/hash1")
+                url: URL(string: "https://qr.ksef.mf.gov.pl/invoice/1111111111/26-11-2026/hash1"),
+                ksefNumber: "K1"
             )
         )
         XCTAssertEqual(rows[5].title, "\u{2068}NIP 1111111111\u{2069} — 99,00 USD — 21.11")
@@ -27,6 +28,12 @@ final class MenuModelTests: XCTestCase {
             menuInvoiceTitle(seller: "Acme", sellerNip: nil, amount: "1,00 PLN", date: "26.11"),
             "\u{2068}Acme\u{2069} — 1,00 PLN — 26.11"
         )
+    }
+
+    func testRowsCarryTheSnapshotKsefNumber() {
+        let snapshot = Fixtures.snapshot(invoiceCount: 2)
+        XCTAssertEqual(make(snapshot).rows.map(\.ksefNumber), snapshot.invoices.map(\.ksefNumber))
+        XCTAssertEqual(make(snapshot).rows.map(\.ksefNumber), ["K1", "K2"])
     }
 
     func testLongSellerIsCutAtFortyCharacters() {

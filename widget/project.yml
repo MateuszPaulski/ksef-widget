@@ -28,13 +28,13 @@ targets:
   KsefCore:
     type: library.static
     platform: macOS
-    sources: [Core, Shared/DisplayText.swift]
+    sources: [Core, Shared/DisplayText.swift, Shared/KsefLink.swift]
   KsefCoreTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - path: CoreTests
-        excludes: ["Fixtures/**"]
+        excludes: ["Fixtures/**", "InvoiceFixtures/**"]
       - Shared/Snapshot.swift
     dependencies:
       - target: KsefCore

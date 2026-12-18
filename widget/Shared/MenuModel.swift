@@ -11,6 +11,7 @@ struct MenuModel: Equatable {
     struct Row: Equatable {
         let title: String
         let url: URL?
+        let ksefNumber: String
     }
 
     let issues: [Line]
@@ -28,7 +29,9 @@ struct MenuModel: Equatable {
             .filter { !(showsOutcome && ($0.kind == .failed || $0.kind == .partial)) }
             .map { Line(text: menuLineText($0.text), warning: true, opensSettings: $0.kind == .credentialExpiring || $0.kind == .credentialExpired) }
         let rows = zip(invoices, widget.rows).map { invoice, row in
-            Row(title: menuInvoiceTitle(seller: row.seller, sellerNip: invoice.sellerNip, amount: row.amount, date: row.date), url: row.url)
+            Row(title: menuInvoiceTitle(seller: row.seller, sellerNip: invoice.sellerNip, amount: row.amount, date: row.date),
+                url: row.url, ksefNumber: invoice.ksefNumber
+            )
         }
         return MenuModel(
             issues: issues, summary: widget.footer.map { Line(text: menuLineText($0.text), warning: $0.warning) }, rows: rows, emptyText: widget.emptyText

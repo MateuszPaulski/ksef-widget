@@ -82,7 +82,7 @@ final class RunTests: XCTestCase {
             XCTAssertEqual(saved, invoice.xml)
         }
         XCTAssertEqual(try indexLines(r.dataDir).count, 2)
-        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM] as NSDictionary)
+        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM, "indexEntries": try indexLines(r.dataDir).count] as NSDictionary)
         let report = try text(reportURL(r.dataDir))
         XCTAssertTrue(report.contains("FV/1") && report.contains("FV/2"))
         XCTAssertTrue(report.contains("https://qr-test.ksef.mf.gov.pl/invoice/"))
@@ -132,7 +132,7 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(again.status, .complete)
         XCTAssertEqual(again.saved.count, 1)
         XCTAssertEqual(try indexLines(r.dataDir).count, 2)
-        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM] as NSDictionary)
+        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM, "indexEntries": try indexLines(r.dataDir).count] as NSDictionary)
     }
 
     func testAnAuthenticationFailureNotifiesWithTheReason() async throws {
@@ -540,7 +540,198 @@ final class RunTests: XCTestCase {
 
         XCTAssertEqual(summary.status, .complete)
         XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
-        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM] as NSDictionary)
+        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM, "indexEntries": try indexLines(r.dataDir).count] as NSDictionary)
+    }
+
+    private func seedShrunkIndex(_ r: Rig) throws -> String {
+        let store = try Store.open(dataDir: r.dataDir, now: { START })
+        let first = fakeInvoice(1)
+        try store.saveInvoice(first.metadata, xml: first.xml)
+        let written = "{\"checkpoint\":\"2026-11-20T09:03:00.1234567+00:00\",\"indexEntries\":3}\n"
+        try Data(written.utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        return written
+    }
+
+    private let shrinkNote = "Plik index.jsonl ma mniej faktur (1) niż przy ostatnim zapisie stanu (3) — pobieranie wznowiono od 20.11.2026 10:01. Faktury usunięte ze środka pliku nie zostaną pobrane ponownie — pełne ponowne pobranie: usuń razem pliki state.json i index.jsonl."
+
+    func testAShrunkIndexIsRedownloadedAndAnnouncedAsOneSummaryLine() async throws {
+        let r = rig(invoices: [fakeInvoice(1), fakeInvoice(2), fakeInvoice(3)], announceMarkURL: root.appendingPathComponent("mark-shrink.json"))
+        _ = await KsefCore.run(r.options)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 3 nowe faktury"])
+        let indexURL = r.dataDir.appendingPathComponent("index.jsonl")
+        try Data((try indexLines(r.dataDir)[0] + "\n").utf8).write(to: indexURL)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.count, 2)
+        XCTAssertEqual(r.notifications.value[1].title, "KSeF: uzupełnianie pliku index.jsonl")
+        XCTAssertEqual(
+            r.notifications.value[1].message, "W pliku index.jsonl brakowało faktur: 2 z 3. Ponownie pobrane: 2. Szczegóły w raporcie."
+        )
+        XCTAssertEqual(try indexLines(r.dataDir).count, 3)
+        XCTAssertEqual(readAnnounceMark(root.appendingPathComponent("mark-shrink.json"))?.indexLines, 3)
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains(shrinkNote))
+        XCTAssertTrue(report.contains("Ponownie pobrane faktury, których brakowało w pliku index.jsonl: 2. Nie są to nowe faktury."))
+        XCTAssertEqual(report.components(separatedBy: "FV/2").count - 1, 1)
+        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM, "indexEntries": 3] as NSDictionary)
+        XCTAssertTrue(r.logs.value.contains { $0.contains("recovered=2") })
+    }
+
+    func testANewInvoiceDuringRecoveryIsCountedAsNew() async throws {
+        let r = rig(invoices: (1...4).map(fakeInvoice))
+        _ = try seedShrunkIndex(r)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.count, 1)
+        XCTAssertEqual(r.notifications.value[0].title, "KSeF: uzupełnianie pliku index.jsonl")
+        XCTAssertEqual(
+            r.notifications.value[0].message,
+            "W pliku index.jsonl brakowało faktur: 2 z 3. Ponownie pobrane: 2. Nowe faktury: 1. Szczegóły w raporcie."
+        )
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("FV/4"))
+        XCTAssertFalse(report.contains("FV/2") || report.contains("FV/3"))
+    }
+
+    private func seedACrashedRecovery(_ r: Rig, markURL: URL) throws {
+        let store = try Store.open(dataDir: r.dataDir, now: { START })
+        for n in 1...3 {
+            let invoice = fakeInvoice(n)
+            try store.saveInvoice(invoice.metadata, xml: invoice.xml)
+        }
+        try writeAnnounceMark(AnnounceMark(dataDir: r.dataDir.path, indexLines: 1), to: markURL)
+        let written = "{\"checkpoint\":\"2026-11-20T09:01:00.1234567+00:00\",\"indexEntries\":1,\"recoverUntil\":\"2026-11-20T09:03:00.1234567+00:00\"}\n"
+        try Data(written.utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+    }
+
+    func testANewInvoiceAfterACrashedRecoveryIsStillAnnouncedOnce() async throws {
+        let markURL = root.appendingPathComponent("mark-crash.json")
+        let r = rig(invoices: (1...4).map(fakeInvoice), announceMarkURL: markURL)
+        try seedACrashedRecovery(r, markURL: markURL)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.count, 1)
+        XCTAssertEqual(r.notifications.value[0].title, "KSeF: uzupełnianie pliku index.jsonl")
+        XCTAssertEqual(r.notifications.value[0].message, "Ponownie pobrane: 2. Nowe faktury: 1. Szczegóły w raporcie.")
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/4"])
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("Ponownie pobrane faktury, których brakowało w pliku index.jsonl: 2. Nie są to nowe faktury."))
+        XCTAssertTrue(report.contains("Nowe faktury: 1"))
+        XCTAssertTrue(report.contains("FV/4"))
+        XCTAssertFalse(report.contains("FV/2") || report.contains("FV/3"))
+        XCTAssertEqual(readAnnounceMark(markURL)?.indexLines, 4)
+    }
+
+    func testACrashDuringRecoveryDoesNotListOldInvoicesAsNewNextTime() async throws {
+        let markURL = root.appendingPathComponent("mark-crash-only.json")
+        let r = rig(invoices: (1...3).map(fakeInvoice), announceMarkURL: markURL)
+        try seedACrashedRecovery(r, markURL: markURL)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: uzupełnianie pliku index.jsonl"])
+        let message = r.notifications.value[0].message
+        XCTAssertEqual(message, "Ponownie pobrane: 2. Szczegóły w raporcie.")
+        XCTAssertFalse(message.contains("Sprzedawca") || message.contains("200") || message.contains("300"))
+        XCTAssertEqual(summary.saved.count, 0)
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("Ponownie pobrane faktury, których brakowało w pliku index.jsonl: 2. Nie są to nowe faktury."))
+        XCTAssertTrue(report.contains("Nowe faktury: 0"))
+        XCTAssertFalse(report.contains("FV/"))
+    }
+
+    func testUnannouncedNewInvoicesSurviveAShrinkDetectedInTheSameRun() async throws {
+        let markURL = root.appendingPathComponent("mark-shrink-unannounced.json")
+        let r = rig(invoices: (1...5).map(fakeInvoice), announceMarkURL: markURL)
+        let store = try Store.open(dataDir: r.dataDir, now: { START })
+        for n in 1...5 {
+            let invoice = fakeInvoice(n)
+            try store.saveInvoice(invoice.metadata, xml: invoice.xml)
+        }
+        try writeAnnounceMark(AnnounceMark(dataDir: r.dataDir.path, indexLines: 2), to: markURL)
+        // KSeF's high-water mark lies after the newest invoice's storage date.
+        let written = "{\"checkpoint\":\"2026-11-20T09:06:00.1234567+00:00\",\"indexEntries\":5}\n"
+        try Data(written.utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        let kept = try indexLines(r.dataDir).enumerated().filter { $0.offset != 1 }.map(\.element)
+        try Data((kept.joined(separator: "\n") + "\n").utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: uzupełnianie pliku index.jsonl"])
+        XCTAssertTrue(r.notifications.value[0].message.contains("Ponownie pobrane: 1. Nowe faktury: 2."), r.notifications.value[0].message)
+        XCTAssertTrue(Set(["FV/4", "FV/5"]).isSubset(of: Set(summary.saved.map(\.invoiceNumber))))
+        XCTAssertFalse(summary.saved.map(\.invoiceNumber).contains("FV/2"))
+        XCTAssertTrue(r.logs.value.contains { $0.contains("recovered=1") })
+    }
+
+    func testAFailedRunAfterTheRewindRecoversNextTime() async throws {
+        let failing = Locked(true)
+        let r = rig(
+            invoices: (1...3).map(fakeInvoice),
+            metadataAnswer: { _ in failing.value ? FakeDownloadAnswer(status: 500) : nil }
+        )
+        _ = try seedShrunkIndex(r)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: błąd pobierania faktur"])
+        XCTAssertEqual(
+            try text(r.dataDir.appendingPathComponent("state.json")),
+            "{\"checkpoint\":\"2026-11-20T09:01:00.1234567+00:00\",\"indexEntries\":1,\"recoverUntil\":\"2026-11-20T09:03:00.1234567+00:00\"}\n"
+        )
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains(shrinkNote))
+
+        failing.value = false
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(r.notifications.value.count, 2)
+        XCTAssertEqual(r.notifications.value[1].title, "KSeF: uzupełnianie pliku index.jsonl")
+        XCTAssertEqual(r.notifications.value[1].message, "Ponownie pobrane: 2. Szczegóły w raporcie.")
+        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM, "indexEntries": 3] as NSDictionary)
+    }
+
+    func testAQuitInTheRunThatDetectedTheShrinkStillNotifies() async throws {
+        let r = rig(invoices: (1...3).map(fakeInvoice), stopRequested: { true })
+        _ = try seedShrunkIndex(r)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.reason, quitStopReason)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: uzupełnianie pliku index.jsonl"])
+        let notification = try XCTUnwrap(r.notifications.value.first)
+        XCTAssertTrue(notification.message.contains("W pliku index.jsonl brakowało faktur:"))
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains(shrinkNote))
+    }
+
+    func testAFutureRecoverUntilDoesNotHideANewInvoice() async throws {
+        let r = rig(invoices: (1...4).map(fakeInvoice))
+        let store = try Store.open(dataDir: r.dataDir, now: { START })
+        for n in 1...3 {
+            let invoice = fakeInvoice(n)
+            try store.saveInvoice(invoice.metadata, xml: invoice.xml)
+        }
+        let written = "{\"checkpoint\":\"2026-11-20T09:03:00.1234567+00:00\",\"indexEntries\":3,\"recoverUntil\":\"2027-06-01T00:00:00Z\"}\n"
+        try Data(written.utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/4"])
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
+        XCTAssertFalse(r.logs.value.contains { $0.contains("recovered=") })
+        XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM, "indexEntries": 4] as NSDictionary)
+    }
+
+    func testADryRunNeverRewinds() async throws {
+        let r = rig(invoices: (1...4).map(fakeInvoice), dryRun: true)
+        let written = try seedShrunkIndex(r)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("state.json")), written)
+        XCTAssertEqual(r.notifications.value.count, 0)
     }
 
     func testAMatchingMarkerRunsNormally() async throws {
@@ -839,7 +1030,7 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(summary.status, .complete)
         XCTAssertEqual(try text(identity), versionTwoIdentity)
         XCTAssertEqual(try Data(contentsOf: index), indexBefore)
-        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("state.json")), "{\"checkpoint\":\"\(HWM)\"}\n")
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("state.json")), "{\"checkpoint\":\"\(HWM)\",\"indexEntries\":3}\n")
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: r.dataDir.path)),
             ["identity.json", "index.jsonl", "ledger-state.json", "ledger.jsonl", "sales", "sales-index.jsonl", "state.json"]
@@ -1868,6 +2059,28 @@ final class RunTests: XCTestCase {
         XCTAssertTrue(r.notifications.value[0].message.hasSuffix(" Zapisano wcześniej: 1."))
         XCTAssertTrue(try text(reportURL(r.dataDir)).contains("FV/2"))
         XCTAssertEqual(mark(r)?.indexLines, 2)
+    }
+
+    func testAFailedRewindStillAnnouncesInvoicesSavedEarlier() async throws {
+        let r = rig(announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2, 3, 4, 5], markLines: 3)
+        // The state says nine entries, the index holds five: a shrink is detected, and the immutable file makes the rewind's write fail.
+        let statePath = r.dataDir.appendingPathComponent("state.json")
+        try Data("{\"checkpoint\":\"2026-11-20T09:06:00.1234567+00:00\",\"indexEntries\":9}\n".utf8).write(to: statePath)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: statePath.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: statePath.path) }
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .failed)
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/4", "FV/5"])
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: błąd pobierania faktur"])
+        XCTAssertTrue(r.notifications.value[0].message.hasSuffix(" Zapisano wcześniej: 2."), r.notifications.value[0].message)
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("FV/4") && report.contains("FV/5") && !report.contains("FV/3"))
+        XCTAssertEqual(mark(r)?.indexLines, 5)
+        let requests = await r.fake.requests.count
+        XCTAssertEqual(requests, 0)
     }
 
     func testUnannouncedInvoicesAreAnnouncedWhenTheKeyPasswordIsWrong() async throws {

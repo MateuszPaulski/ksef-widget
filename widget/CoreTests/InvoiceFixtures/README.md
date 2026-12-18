@@ -1,0 +1,1 @@
+Invented invoices for the viewer tests. FA(3) 1-0E, validated with `/usr/bin/xmllint --nonet --noout --schema <FA(3) schemat.xsd>` on 2026-12-17. Every NIP-like number fails the NIP checksum. The E2E-derived files are `widget/E2ETests/Fixtures` templates with fixed values. Readers must keep reading these files; change one only by adding a new file.

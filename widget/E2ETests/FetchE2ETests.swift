@@ -70,6 +70,13 @@ func identityFormatVersion(_ dataDir: URL) throws -> Int? {
     return identity["formatVersion"] as? Int
 }
 
+func openedDocument(_ ref: InvoiceRef, settings: Settings) throws -> InvoiceDocument {
+    switch openInvoice(ref, settings: settings) {
+    case .document(let document): return document
+    case .failure(let failure): throw KsefError("\(ref.side) \(ref.ksefNumber) did not open: \(failure.kind.rawValue) \(failure.text)")
+    }
+}
+
 func snapshotYearSummary(_ snapshotURL: URL) throws -> (text: String?, warning: Bool?) {
     let snapshot = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: snapshotURL)) as? [String: Any])
     let summary = snapshot["yearSummary"] as? [String: Any]
@@ -146,6 +153,11 @@ final class FetchE2ETests: XCTestCase {
         XCTAssertEqual(entry["ksefNumber"] as? String, ksefNumber)
         XCTAssertEqual(entry["sellerNip"] as? String, sellerNip)
 
+        let purchase = try openedDocument(InvoiceRef(side: .purchase, ksefNumber: ksefNumber, knownViewUrl: nil), settings: options.settings)
+        XCTAssertEqual(purchase.title, "Faktura nr \u{2068}\(invoiceNumber)\u{2069}")
+        XCTAssertEqual(purchase.total[0], InvoiceField(label: "Należność ogółem", value: formatAmount(53.63, "PLN"), monospaced: false))
+        XCTAssertEqual(purchase.head[0].fields[0].value, ksefNumber)
+
         let report = try String(contentsOf: dataDir.appendingPathComponent("reports/\(warsawDay(Date())).md"), encoding: .utf8)
         XCTAssertTrue(report.contains(invoiceNumber))
         XCTAssertTrue(report.contains("https://qr-test.ksef.mf.gov.pl/invoice/\(sellerNip)/"))
@@ -177,10 +189,11 @@ final class FetchE2ETests: XCTestCase {
         let sellerSnapshot = dir.appendingPathComponent("seller-widget.json")
         let sellerLogs = Locked<[String]>([])
         let sellerNotifications = Locked<[(title: String, message: String)]>([])
-        let sellerRun = await KsefCore.run(e2eRunOptions(
+        let sellerOptions = e2eRunOptions(
             nip: sellerNip, credentials: seller, dataDir: sellerDataDir, startDate: warsawDay(Date()),
             snapshotURL: sellerSnapshot, sleep: wait, notifications: sellerNotifications, logs: sellerLogs
-        ))
+        )
+        let sellerRun = await KsefCore.run(sellerOptions)
         trace("seller run: status=\(sellerRun.status.rawValue) saved=\(sellerRun.saved.count) reason=\(sellerRun.reason ?? "-")")
         XCTAssertEqual(sellerRun.status, .complete, "\(sellerRun.reason ?? "")\n\(sellerLogs.value.joined(separator: "\n"))")
         XCTAssertEqual(sellerRun.saved.count, 0)
@@ -200,6 +213,9 @@ final class FetchE2ETests: XCTestCase {
         let saleXml = try Data(contentsOf: sellerDataDir.appendingPathComponent("sales/\(day[0])/\(day[1])/\(ksefNumber).xml"))
         XCTAssertEqual(Data(SHA256.hash(data: saleXml)).base64EncodedString(), sale["invoiceHash"] as? String)
         XCTAssertEqual(saleXml, xml, "saved sales XML differs from the XML that was sent")
+        let sold = try openedDocument(InvoiceRef(side: .sale, ksefNumber: ksefNumber, knownViewUrl: nil), settings: sellerOptions.settings)
+        XCTAssertEqual(sold.title, purchase.title)
+        XCTAssertEqual(sold.total, purchase.total)
         let sellerSummary = try snapshotYearSummary(sellerSnapshot)
         XCTAssertEqual(sellerSummary.text, "\(year) netto · wydatki 0,00 PLN · przychody 43,60 PLN")
         XCTAssertEqual(sellerSummary.warning, false)
