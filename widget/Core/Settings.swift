@@ -11,6 +11,8 @@ func clampedVisibleInvoices(_ value: Int?) -> Int {
     min(max(value ?? defaultVisibleInvoices, visibleInvoicesRange.lowerBound), visibleInvoicesRange.upperBound)
 }
 
+/// Every key but `visibleInvoices` is strict. That one is read leniently (anything that is not an `Int` counts as missing, as
+/// the recovery keys of `State` do): it is a cosmetic count, and a hand-edited value must cost the count, never every run.
 public struct Settings: Codable, Equatable, Sendable {
     public var nip: String
     public var environment: KsefEnvironment
@@ -20,6 +22,22 @@ public struct Settings: Codable, Equatable, Sendable {
     public var vatPeriod: VatPeriod?
     public var ryczaltRatePermille: Int?
     public var visibleInvoices: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case nip, environment, startDate, dataDir, verified, vatPeriod, ryczaltRatePermille, visibleInvoices
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        nip = try container.decode(String.self, forKey: .nip)
+        environment = try container.decode(KsefEnvironment.self, forKey: .environment)
+        startDate = try container.decode(String.self, forKey: .startDate)
+        dataDir = try container.decode(String.self, forKey: .dataDir)
+        verified = try container.decode(Bool.self, forKey: .verified)
+        vatPeriod = try container.decodeIfPresent(VatPeriod.self, forKey: .vatPeriod)
+        ryczaltRatePermille = try container.decodeIfPresent(Int.self, forKey: .ryczaltRatePermille)
+        visibleInvoices = (try? container.decodeIfPresent(Int.self, forKey: .visibleInvoices)) ?? nil
+    }
 
     /// `visibleInvoices` clamped to `visibleInvoicesRange`; 8 when missing.
     public var visibleInvoiceCount: Int { clampedVisibleInvoices(visibleInvoices) }
@@ -123,7 +141,7 @@ public enum SettingsFile {
         ]
         if let vatPeriod = settings.vatPeriod { fields.append(("vatPeriod", .string(vatPeriod.rawValue))) }
         if let permille = settings.ryczaltRatePermille { fields.append(("ryczaltRatePermille", .number(Double(permille)))) }
-        if let visibleInvoices = settings.visibleInvoices { fields.append(("visibleInvoices", .number(Double(visibleInvoices)))) }
+        if settings.visibleInvoices != nil { fields.append(("visibleInvoices", .number(Double(settings.visibleInvoiceCount)))) }
         let json = JSONValue.object(fields)
         try writePrivately(Data((json.pretty() + "\n").utf8), to: url)
     }

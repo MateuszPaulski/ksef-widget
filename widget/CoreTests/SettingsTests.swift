@@ -122,8 +122,47 @@ final class SettingsTests: XCTestCase {
             XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, count, "\(value)")
         }
         try (valid + #","visibleInvoices":"x"}"#).write(to: file, atomically: true, encoding: .utf8)
-        XCTAssertThrowsError(try SettingsFile.load(file)) {
-            XCTAssertTrue(errorMessage($0).hasPrefix("Uszkodzony plik ustawień"), errorMessage($0))
+        XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, 8)
+    }
+
+    func testAnyOtherVisibleInvoicesValueLoadsAsTheDefault() throws {
+        let file = try temporaryDirectory().appendingPathComponent("settings.json")
+        let valid = #"{"nip":"5265877635","environment":"prod","startDate":"2026-02-01","dataDir":"/tmp/x","verified":true"#
+        for value in ["8.5", #""8""#, "1e30", "1e400", "-1e400", "true", "null", "[]", "{}", "9223372036854775808", "-9223372036854775809"] {
+            try (valid + #","visibleInvoices":\#(value)}"#).write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, 8, value)
+        }
+        for (value, count) in [("-1", 1), ("21", 20), ("9223372036854775807", 20), ("-9223372036854775808", 1)] {
+            try (valid + #","visibleInvoices":\#(value)}"#).write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, count, value)
+        }
+    }
+
+    func testOtherKeysStayStrictAndTheLenientKeyDoesNotHideThem() throws {
+        let file = try temporaryDirectory().appendingPathComponent("settings.json")
+        let valid = #"{"nip":"5265877635","environment":"prod","startDate":"2026-02-01","dataDir":"/tmp/x","verified":true"#
+        for extra in [
+            #","vatPeriod":"yearly""#, #","vatPeriod":1"#, #","ryczaltRatePermille":"85""#, #","ryczaltRatePermille":8.5"#,
+            #","visibleInvoices":"x","vatPeriod":"yearly""#,
+        ] {
+            try (valid + extra + "}").write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertThrowsError(try SettingsFile.load(file), extra) {
+                XCTAssertTrue(errorMessage($0).hasPrefix("Uszkodzony plik ustawień"), errorMessage($0))
+            }
+        }
+        try #"{"nip":"5265877635","environment":"prod","startDate":"2026-02-01","dataDir":"/tmp/x","verified":"yes","visibleInvoices":3}"#
+            .write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try SettingsFile.load(file))
+    }
+
+    func testSavingWritesTheClampedCountNeverTheStoredValue() throws {
+        let file = try temporaryDirectory().appendingPathComponent("settings.json")
+        for (stored, written) in [(Int.max, 20), (Int.min, 1), (0, 1), (21, 20), (5, 5)] {
+            var counting = settings()
+            counting.visibleInvoices = stored
+            try SettingsFile.save(counting, to: file)
+            XCTAssertTrue(try text(file).hasSuffix("\"visibleInvoices\": \(written)\n}\n"), "\(stored)")
+            XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, written)
         }
     }
 
