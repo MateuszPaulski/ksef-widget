@@ -49,7 +49,10 @@ enum Fixtures {
         yearSummary: Snapshot.YearSummary? = nil,
         credentialNotice: String? = nil
     ) -> Snapshot {
-        let invoices = rows.prefix(invoiceCount).enumerated().map { index, row in
+        let all = rows + (rows.count < invoiceCount ? (rows.count + 1...invoiceCount).map {
+            ("Sprzedawca \($0)", "9999999999", "10,00 PLN", "2026-11-18")
+        } : [])
+        let invoices = all.prefix(invoiceCount).enumerated().map { index, row in
             let day = row.issueDate.split(separator: "-").reversed().joined(separator: "-")
             return Snapshot.Invoice(
                 ksefNumber: "K\(index + 1)",

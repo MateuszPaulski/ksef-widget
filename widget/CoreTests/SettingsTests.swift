@@ -109,7 +109,38 @@ final class SettingsTests: XCTestCase {
 
         XCTAssertNil(loaded.vatPeriod)
         XCTAssertNil(loaded.ryczaltRatePermille)
+        XCTAssertNil(loaded.visibleInvoices)
+        XCTAssertEqual(loaded.visibleInvoiceCount, 8)
         XCTAssertTrue(loaded.verified)
+    }
+
+    func testVisibleInvoicesIsClampedNeverRefused() throws {
+        let file = try temporaryDirectory().appendingPathComponent("settings.json")
+        let valid = #"{"nip":"5265877635","environment":"prod","startDate":"2026-02-01","dataDir":"/tmp/x","verified":true"#
+        for (value, count) in [(0, 1), (21, 20), (-5, 1), (12, 12)] {
+            try (valid + #","visibleInvoices":\#(value)}"#).write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, count, "\(value)")
+        }
+        try (valid + #","visibleInvoices":"x"}"#).write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try SettingsFile.load(file)) {
+            XCTAssertTrue(errorMessage($0).hasPrefix("Uszkodzony plik ustawień"), errorMessage($0))
+        }
+    }
+
+    func testSavesVisibleInvoicesLastAndOnlyWhenSet() throws {
+        let file = try temporaryDirectory().appendingPathComponent("settings.json")
+
+        try SettingsFile.save(settings(), to: file)
+        XCTAssertFalse(try text(file).contains("visibleInvoices"))
+        XCTAssertTrue(try text(file).hasSuffix("\"verified\": true\n}\n"))
+
+        var counting = settings(vatPeriod: .quarterly)
+        counting.ryczaltRatePermille = 85
+        counting.visibleInvoices = 12
+        try SettingsFile.save(counting, to: file)
+
+        XCTAssertTrue(try text(file).hasSuffix("\"ryczaltRatePermille\": 85,\n  \"visibleInvoices\": 12\n}\n"))
+        XCTAssertEqual(try SettingsFile.load(file), counting)
     }
 
     func testSavesTheEstimateKeysOnlyWhenSet() throws {

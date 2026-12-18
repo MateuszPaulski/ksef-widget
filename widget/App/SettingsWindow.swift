@@ -98,7 +98,8 @@ final class SettingsWindowController {
             nip: settings?.nip ?? "", environment: settings?.environment ?? .prod,
             startDate: startDate(fromText: settings?.startDate ?? defaultStartDateText(now: Date())) ?? Date(),
             dataDir: settings?.dataDir ?? app.paths.defaultDataDir.path, vatPeriod: settings?.vatPeriod ?? .monthly,
-            ryczaltRate: settings?.ryczaltRatePermille.map(ryczaltRateText) ?? "", certificateName: nil, keyName: nil, password: "",
+            ryczaltRate: settings?.ryczaltRatePermille.map(ryczaltRateText) ?? "",
+            visibleInvoices: settings?.visibleInvoiceCount ?? defaultVisibleInvoices, certificateName: nil, keyName: nil, password: "",
             hasStoredCredentials: storedCredentialsExist(), startAtLogin: loginStatus == .enabled,
             loginNeedsApproval: loginStatus == .requiresApproval,
             notificationsAllowed: settings == nil ? nil : app.notificationsAllowed, credentialLine: credentialLine(of: app.paths.certificate),
@@ -156,7 +157,7 @@ final class SettingsWindowController {
         let draft = SettingsDraft(
             nip: form.nip.trimmingCharacters(in: .whitespaces), environment: form.environment, startDate: startDateText(form.startDate),
             dataDir: form.dataDir, certificate: certificate, key: key, password: form.password,
-            vatPeriod: form.vatPeriod, ryczaltRate: form.ryczaltRate
+            vatPeriod: form.vatPeriod, ryczaltRate: form.ryczaltRate, visibleInvoices: form.visibleInvoices
         )
         let includesCredentials = draft.includesCredentials
         model.busy = true
@@ -181,6 +182,7 @@ final class SettingsWindowController {
             let saved = try await Task.detached {
                 try saveSettings(draft, previous: previous, paths: paths, secrets: KeychainSecretStore(), today: Date())
             }.value
+            if snapshotRowsNeedRewrite(previous: previous, saved: saved) { await app.rewriteSnapshotRows(saved) }
             resetFiles()
             model.form.certificateName = nil
             model.form.keyName = nil

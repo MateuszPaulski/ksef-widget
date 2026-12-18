@@ -303,4 +303,127 @@ final class WidgetSnapshotTests: XCTestCase {
             }
         }
     }
+
+    func testKeepsTheNewestNNewestFirst() {
+        func rows(_ limit: Int) -> WidgetSnapshot {
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: ten(), now: now, limit: limit)
+        }
+
+        XCTAssertEqual(rows(3).invoices.map(\.ksefNumber), ["K10", "K9", "K8"])
+        XCTAssertEqual(rows(20).invoices.map(\.ksefNumber), (1...10).reversed().map { "K\($0)" })
+        XCTAssertEqual(rows(0).invoices.map(\.ksefNumber), ["K10"])
+        XCTAssertEqual(rows(99).invoices.count, 10)
+        for limit in [3, 20, 0, 99] { XCTAssertEqual(rows(limit).savedToday, 10, "\(limit)") }
+    }
+
+    private let rewriteSummary = YearSummaryLine(text: "2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN", warning: true)
+    private let rewriteNotice = "Certyfikat KSeF wygasł 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
+
+    private func rewriteSnapshot(limit: Int) -> WidgetSnapshot {
+        buildSnapshot(
+            status: .partial, reason: "x", failureKey: "k", invoices: ten(), now: now, yearSummary: rewriteSummary,
+            credentialNotice: rewriteNotice, credentialExpired: true, limit: limit
+        )
+    }
+
+    private func settings(in dataDir: URL, count: Int?) -> Settings {
+        Settings(
+            nip: "5265877635", environment: .prod, startDate: "2026-02-01", dataDir: dataDir.path, verified: true, visibleInvoices: count
+        )
+    }
+
+    private func writeIndex(_ dataDir: URL, _ text: String? = nil) throws {
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        let lines = text ?? (1...10).map { entry($0, "2026-11-26T12:00:00.000Z").jsonLine }.joined()
+        try Data(lines.utf8).write(to: dataDir.appendingPathComponent("index.jsonl"))
+    }
+
+    func testRewritingTheRowsKeepsEveryOtherFieldByteForByte() throws {
+        let dataDir = try temporaryDirectory().appendingPathComponent("data")
+        try writeIndex(dataDir)
+        let url = try snapshotFile()
+        try writeSnapshot(rewriteSnapshot(limit: 8), to: url)
+
+        XCTAssertTrue(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 3), log: { _ in }))
+
+        let expected = try snapshotFile().deletingLastPathComponent().appendingPathComponent("expected.json")
+        try writeSnapshot(rewriteSnapshot(limit: 3), to: expected)
+        XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: expected))
+        XCTAssertEqual(try jsonObject(url)["credentialExpired"] as? Bool, true)
+    }
+
+    func testRewritingCanGrowTheRowsFromTheIndex() throws {
+        let dataDir = try temporaryDirectory().appendingPathComponent("data")
+        try writeIndex(dataDir)
+        let url = try snapshotFile()
+        try writeSnapshot(rewriteSnapshot(limit: 3), to: url)
+
+        XCTAssertTrue(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 10), log: { _ in }))
+
+        let invoices = try XCTUnwrap(try jsonObject(url)["invoices"] as? [[String: Any]])
+        XCTAssertEqual(invoices.map { $0["ksefNumber"] as? String }, (1...10).reversed().map { "K\($0)" })
+    }
+
+    func testRewritingAnUnsetCountWritesTheDefault() throws {
+        let dataDir = try temporaryDirectory().appendingPathComponent("data")
+        try writeIndex(dataDir)
+        let url = try snapshotFile()
+        try writeSnapshot(rewriteSnapshot(limit: 3), to: url)
+
+        XCTAssertTrue(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: nil), log: { _ in }))
+
+        XCTAssertEqual((try jsonObject(url)["invoices"] as? [Any])?.count, 8)
+    }
+
+    func testRewritingWritesNothingWithoutAReadableSnapshotOrIndex() throws {
+        let dataDir = try temporaryDirectory().appendingPathComponent("data")
+        try writeIndex(dataDir)
+        let url = try snapshotFile()
+        let logs = Locked<[String]>([])
+
+        XCTAssertFalse(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 3), log: { _ in }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        try writeSnapshot(rewriteSnapshot(limit: 8), to: url)
+        let good = try String(contentsOf: url, encoding: .utf8)
+        let malformed = [
+            "{}", good.replacingOccurrences(of: "\"updatedAt\"", with: "\"updatedAT\""),
+            good.replacingOccurrences(of: "\"partial\"", with: "\"weird\""),
+            good.replacingOccurrences(of: "\"savedToday\": 10", with: "\"savedToday\": \"10\""),
+            good.replacingOccurrences(of: "\"invoices\": [", with: "\"invoices\": \"no\", \"x\": ["),
+            good.replacingOccurrences(of: "\"2026-11-26T13:00:00.000Z\"", with: "\"yesterday\""),
+            good.replacingOccurrences(of: "\"warning\": true", with: "\"warning\": \"yes\""),
+            "[1]", "",
+        ]
+        for text in malformed {
+            try Data(text.utf8).write(to: url)
+            XCTAssertFalse(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 3), log: { _ in }), text)
+            XCTAssertEqual(try Data(contentsOf: url), Data(text.utf8), text)
+        }
+
+        try writeSnapshot(rewriteSnapshot(limit: 8), to: url)
+        let before = try Data(contentsOf: url)
+        let lines = (1...10).map { entry($0, "2026-11-26T12:00:00.000Z").jsonLine }
+        try writeIndex(dataDir, (lines[0..<5] + ["{not json}\n"] + lines[5...]).joined())
+        XCTAssertFalse(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 3), log: { line in logs.update { $0.append(line) } }))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        XCTAssertTrue(logs.value.contains { $0.hasPrefix("snapshot rows not rewritten: ") })
+    }
+
+    func testRewritingNeverChangesTheIndex() throws {
+        let dataDir = try temporaryDirectory().appendingPathComponent("data")
+        let lines = (1...10).map { entry($0, "2026-11-26T12:00:00.000Z").jsonLine }
+        try writeIndex(dataDir, lines.joined() + #"{"ksefNumber":"torn"#)
+        let indexURL = dataDir.appendingPathComponent("index.jsonl")
+        let before = try Data(contentsOf: indexURL)
+        let url = try snapshotFile()
+        try writeSnapshot(rewriteSnapshot(limit: 8), to: url)
+        let logs = Locked<[String]>([])
+
+        XCTAssertTrue(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 5), log: { line in logs.update { $0.append(line) } }))
+
+        XCTAssertEqual(try Data(contentsOf: indexURL), before)
+        XCTAssertEqual((try jsonObject(url)["invoices"] as? [Any])?.count, 5)
+        XCTAssertEqual(logs.value, ["snapshot rows rewritten count=5"])
+    }
 }

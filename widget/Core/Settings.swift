@@ -4,6 +4,13 @@ public enum VatPeriod: String, Codable, Sendable {
     case monthly, quarterly
 }
 
+public let defaultVisibleInvoices = 8
+public let visibleInvoicesRange = 1...20
+
+func clampedVisibleInvoices(_ value: Int?) -> Int {
+    min(max(value ?? defaultVisibleInvoices, visibleInvoicesRange.lowerBound), visibleInvoicesRange.upperBound)
+}
+
 public struct Settings: Codable, Equatable, Sendable {
     public var nip: String
     public var environment: KsefEnvironment
@@ -12,10 +19,14 @@ public struct Settings: Codable, Equatable, Sendable {
     public var verified: Bool
     public var vatPeriod: VatPeriod?
     public var ryczaltRatePermille: Int?
+    public var visibleInvoices: Int?
+
+    /// `visibleInvoices` clamped to `visibleInvoicesRange`; 8 when missing.
+    public var visibleInvoiceCount: Int { clampedVisibleInvoices(visibleInvoices) }
 
     public init(
         nip: String, environment: KsefEnvironment, startDate: String, dataDir: String, verified: Bool,
-        vatPeriod: VatPeriod? = nil, ryczaltRatePermille: Int? = nil
+        vatPeriod: VatPeriod? = nil, ryczaltRatePermille: Int? = nil, visibleInvoices: Int? = nil
     ) {
         self.nip = nip
         self.environment = environment
@@ -24,6 +35,7 @@ public struct Settings: Codable, Equatable, Sendable {
         self.verified = verified
         self.vatPeriod = vatPeriod
         self.ryczaltRatePermille = ryczaltRatePermille
+        self.visibleInvoices = visibleInvoices
     }
 }
 
@@ -111,6 +123,7 @@ public enum SettingsFile {
         ]
         if let vatPeriod = settings.vatPeriod { fields.append(("vatPeriod", .string(vatPeriod.rawValue))) }
         if let permille = settings.ryczaltRatePermille { fields.append(("ryczaltRatePermille", .number(Double(permille)))) }
+        if let visibleInvoices = settings.visibleInvoices { fields.append(("visibleInvoices", .number(Double(visibleInvoices)))) }
         let json = JSONValue.object(fields)
         try writePrivately(Data((json.pretty() + "\n").utf8), to: url)
     }

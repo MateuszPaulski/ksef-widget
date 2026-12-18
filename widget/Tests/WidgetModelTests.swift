@@ -123,6 +123,13 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertEqual(make(Fixtures.snapshot(status: .partial)).rowLimit(isLarge: false), 2)
     }
 
+    func testALongerSnapshotStillShowsWhatFits() {
+        let model = make(Fixtures.snapshot(invoiceCount: 20))
+        XCTAssertEqual(model.rows.count, 20)
+        XCTAssertEqual(model.rowLimit(isLarge: true), 8)
+        XCTAssertEqual(model.rowLimit(isLarge: false), 3)
+    }
+
     func testFooterCopiesTheSummary() {
         let text = "2026 netto (stan na 26.11 11:00) · wydatki 43,60 PLN · przychody 0,00 PLN"
         let summary = Snapshot.YearSummary(text: text, warning: true)

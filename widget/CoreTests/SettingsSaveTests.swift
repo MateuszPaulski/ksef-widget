@@ -26,13 +26,14 @@ final class SettingsSaveTests: XCTestCase {
     private func draft(
         nip: String = "5265877635", environment: KsefEnvironment = .prod, startDate: String = "2026-02-01",
         withFiles: Bool = true, password: String? = nil, using credentials: TestCredentialFiles? = nil,
-        vatPeriod: VatPeriod = .monthly, ryczaltRate: String = ""
+        vatPeriod: VatPeriod = .monthly, ryczaltRate: String = "", visibleInvoices: Int? = nil
     ) -> SettingsDraft {
         let credentials = credentials ?? files!
         return SettingsDraft(
             nip: nip, environment: environment, startDate: startDate, dataDir: dataDir,
             certificate: withFiles ? credentials.certificateURL : nil, key: withFiles ? credentials.keyURL : nil,
-            password: password ?? (withFiles ? credentials.password : ""), vatPeriod: vatPeriod, ryczaltRate: ryczaltRate
+            password: password ?? (withFiles ? credentials.password : ""), vatPeriod: vatPeriod, ryczaltRate: ryczaltRate,
+            visibleInvoices: visibleInvoices
         )
     }
 
@@ -209,6 +210,53 @@ final class SettingsSaveTests: XCTestCase {
         let before = try Data(contentsOf: paths.settings)
         XCTAssertNotNil(message { _ = try save(draft(withFiles: false, ryczaltRate: "abc"), previous: saved, secrets: secrets) })
         XCTAssertEqual(try Data(contentsOf: paths.settings), before)
+    }
+
+    func testCarriesTheInvoiceCountAndKeepsVerified() throws {
+        let secrets = FakeSecretStore()
+        var verified = try save(draft(), secrets: secrets)
+        verified.verified = true
+        try SettingsFile.save(verified, to: paths.settings)
+
+        let saved = try save(draft(withFiles: false, visibleInvoices: 15), previous: verified, secrets: secrets)
+
+        XCTAssertEqual(saved.visibleInvoices, 15)
+        XCTAssertTrue(saved.verified)
+        XCTAssertEqual(try SettingsFile.load(paths.settings), saved)
+    }
+
+    func testADraftWithoutACountKeepsThePreviousOne() throws {
+        let secrets = FakeSecretStore()
+        var previous = try save(draft(), secrets: secrets)
+        previous.visibleInvoices = 12
+
+        let saved = try save(draft(withFiles: false), previous: previous, secrets: secrets)
+
+        XCTAssertEqual(saved.visibleInvoices, 12)
+    }
+
+    func testAnOutOfRangeCountIsClamped() throws {
+        let secrets = FakeSecretStore()
+        let previous = try save(draft(), secrets: secrets)
+
+        XCTAssertEqual(try save(draft(withFiles: false, visibleInvoices: 99), previous: previous, secrets: secrets).visibleInvoices, 20)
+        XCTAssertEqual(try save(draft(withFiles: false, visibleInvoices: 0), previous: previous, secrets: secrets).visibleInvoices, 1)
+    }
+
+    func testSnapshotRowsNeedRewrite() {
+        func settings(_ count: Int?, nip: String = "5265877635", environment: KsefEnvironment = .prod, dataDir: String = "/tmp/a") -> Settings {
+            Settings(nip: nip, environment: environment, startDate: "2026-02-01", dataDir: dataDir, verified: true, visibleInvoices: count)
+        }
+
+        XCTAssertTrue(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12)))
+        XCTAssertTrue(snapshotRowsNeedRewrite(previous: settings(nil), saved: settings(3)))
+        XCTAssertTrue(snapshotRowsNeedRewrite(previous: settings(12), saved: settings(nil)))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: nil, saved: settings(12)))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(nil), saved: settings(8)))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(30), saved: settings(20)))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, nip: "1234563218")))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, environment: .test)))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, dataDir: "/tmp/b")))
     }
 
     func testChangingNipEnvironmentOrCredentialsResetsVerified() throws {

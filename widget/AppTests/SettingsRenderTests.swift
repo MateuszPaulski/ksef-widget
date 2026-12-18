@@ -14,11 +14,11 @@ final class SettingsRenderTests: XCTestCase {
     private func form(
         nip: String = "", dataDir: String = "~/Documents/KSeF", stored: Bool = false, startAtLogin: Bool = false,
         needsApproval: Bool = false, notifications: Bool? = nil, credentialLine: CredentialLine? = nil, message: SettingsMessage? = nil,
-        vatPeriod: VatPeriod = .monthly, ryczaltRate: String = ""
+        vatPeriod: VatPeriod = .monthly, ryczaltRate: String = "", visibleInvoices: Int = 8
     ) -> SettingsForm {
         SettingsForm(
             nip: nip, environment: .prod, startDate: startDate(fromText: "2026-02-01")!, dataDir: dataDir,
-            vatPeriod: vatPeriod, ryczaltRate: ryczaltRate,
+            vatPeriod: vatPeriod, ryczaltRate: ryczaltRate, visibleInvoices: visibleInvoices,
             certificateName: nil, keyName: nil, password: "", hasStoredCredentials: stored, startAtLogin: startAtLogin,
             loginNeedsApproval: needsApproval, notificationsAllowed: notifications, credentialLine: credentialLine, message: message
         )
@@ -57,6 +57,13 @@ final class SettingsRenderTests: XCTestCase {
         try render(
             form(nip: "5265877635", stored: true, startAtLogin: true, notifications: true, vatPeriod: .quarterly, ryczaltRate: "8,5"),
             name: "settings-estimates"
+        )
+    }
+
+    func testRenderInvoiceCount() throws {
+        try render(
+            form(nip: "5265877635", stored: true, startAtLogin: true, notifications: true, visibleInvoices: 12),
+            name: "settings-invoice-count"
         )
     }
 
