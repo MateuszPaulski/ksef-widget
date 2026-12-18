@@ -360,6 +360,24 @@ final class InvoicePDFTests: XCTestCase {
         XCTAssertNoThrow(try InvoicePDF.make(thirteen))
     }
 
+    func testThirteenNegativeSixteenDigitVatRowsAreWiderThanThePageAndFailVisibly() throws {
+        let limit = Double(InvoicePDF.pageSize.width - 2 * InvoicePDF.margin)
+        let negative = try vatDocument("-9999999999999999.99", thirteenRows: true)
+        XCTAssertEqual(negative.vatRows.count, 13)
+        var vatWidth: CGFloat = 0
+        let renderer = ImageRenderer(content: InvoiceBlockView(document: negative, block: .vat))
+        renderer.proposedSize = ProposedViewSize(width: 10, height: nil)
+        renderer.render { size, _ in vatWidth = size.width }
+        let natural = Double(vatWidth * InvoicePDF.scale)
+        print("13-row negative VAT table: \(natural) pt wide, \(limit) pt available")
+        XCTAssertGreaterThan(natural, limit)
+        XCTAssertNil(InvoicePDF.pageBreaks(for: negative))
+        XCTAssertThrowsError(try InvoicePDF.make(negative)) { error in
+            XCTAssertEqual(error as? InvoicePDF.Failure, .doesNotFit)
+            XCTAssertEqual(error.localizedDescription, "Nie można przygotować PDF: część faktury nie mieści się na stronie.")
+        }
+    }
+
     func testEveryPageFitsItsBudget() throws {
         for document in [try document("fa3-full"), try lines(500)] {
             try assertEveryPageFits(document)
