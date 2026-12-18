@@ -72,16 +72,31 @@ public func paginate(heights: [Double], pageHeight: Double, headers: [Int: Close
 private let fileNameBytes = 200
 private let fileNameTrim = CharacterSet(charactersIn: ".- ")
 
+/// Decides per scalar, never per Character: a Prepend letter such as U+0D4E joins the next scalar into one Character, so a
+/// Character-level test let "/" and ":" ride through behind it.
 private func fileNamePart(_ text: String) -> String {
-    var part = ""
-    for character in displayText(text, limit: 60) {
-        let kept = character.isLetter || character.unicodeScalars.allSatisfy { $0.properties.numericType == .decimal }
-            || " -_.,()".contains(character)
-        let mapped: Character = kept ? character : "-"
-        if (mapped == "-" || mapped == " "), part.last == mapped { continue }
+    var part = String.UnicodeScalarView()
+    var anchored = false
+    for scalar in displayText(text, limit: 60).unicodeScalars {
+        let properties = scalar.properties
+        var mapped: Unicode.Scalar
+        switch properties.generalCategory {
+        case .format:
+            continue
+        case .nonspacingMark, .spacingMark, .enclosingMark:
+            if anchored { part.append(scalar) }
+            continue
+        case .control, .lineSeparator, .paragraphSeparator:
+            mapped = " "
+        default:
+            let kept = properties.isAlphabetic || properties.numericType == .decimal || " -_.,()".unicodeScalars.contains(scalar)
+            mapped = kept ? scalar : "-"
+        }
+        if mapped == "-" || mapped == " ", part.last == mapped { continue }
         part.append(mapped)
+        anchored = properties.isAlphabetic || properties.numericType == .decimal
     }
-    return part.trimmingCharacters(in: fileNameTrim)
+    return String(part).trimmingCharacters(in: fileNameTrim)
 }
 
 /// `Faktura <date> <number>.pdf`: at most 83 characters and 200 UTF-8 bytes (the file system refuses more), inside the 100

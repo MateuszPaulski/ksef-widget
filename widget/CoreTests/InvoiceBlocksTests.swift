@@ -102,6 +102,56 @@ final class InvoiceBlocksTests: XCTestCase {
         XCTAssertEqual(plain, "Faktura 2026-12-10 FV-2026-12-0001.pdf")
     }
 
+    func testPdfFileNameFilterWorksScalarByScalar() {
+        let n = "1234567890-20261210-ABCDEF012345-01"
+        func name(_ number: String) -> String {
+            pdfFileName(issueDate: "2026-12-10", invoiceNumber: number, ksefNumber: n)
+        }
+        // U+0D4E is a Prepend letter: it joins the next scalar into one Character, so a Character-level filter let "/" through.
+        XCTAssertEqual(name("FV\u{0D4E}/2026"), "Faktura 2026-12-10 FV\u{0D4E}-2026.pdf")
+        XCTAssertEqual(name("FV\u{0D4E}:1"), "Faktura 2026-12-10 FV\u{0D4E}-1.pdf")
+        XCTAssertEqual(name("\u{0D4E}/../\u{0D4E}/x"), "Faktura 2026-12-10 \u{0D4E}-..-\u{0D4E}-x.pdf")
+        XCTAssertEqual(name("FV\u{0D4E}\\1"), "Faktura 2026-12-10 FV\u{0D4E}-1.pdf")
+        XCTAssertEqual(name("a\u{200D}b\u{200C}c\u{0600}d"), "Faktura 2026-12-10 abcd.pdf")
+        XCTAssertEqual(name("a\u{200D}\u{301}b"), "Faktura 2026-12-10 a\u{301}b.pdf")
+        XCTAssertEqual(name("a\u{2028}b\u{0}c"), "Faktura 2026-12-10 a b c.pdf")
+        XCTAssertEqual(name("a/\u{301}b"), "Faktura 2026-12-10 a-b.pdf")
+        XCTAssertEqual(name("a" + String(repeating: "\u{200D}", count: 300)), "Faktura 2026-12-10 a.pdf")
+    }
+
+    func testPdfFileNameOfPseudoRandomTextHasNoSeparatorControlOrBidiScalar() {
+        let n = "1234567890-20261210-ABCDEF012345-01"
+        let alphabet: [Unicode.Scalar] = Array("abcXYZ0123456789/\\:. ".unicodeScalars)
+            + [0x0D4E, 0x0600, 0x200D, 0x202E, 0x0301, 0x1100, 0x1F600, 0x2028, 0x0000].compactMap(Unicode.Scalar.init)
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next() -> Int {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return Int((z ^ (z >> 31)) >> 1)
+        }
+        let bidi: Set<UInt32> = Set([0x061C, 0x200E, 0x200F] + Array(0x202A...0x202E) + Array(0x2066...0x2069))
+        let prefix = "Faktura 2026-12-10 "
+        for _ in 0..<2_000 {
+            let text = String(String.UnicodeScalarView((0..<(next() % 80)).map { _ in alphabet[next() % alphabet.count] }))
+            let name = pdfFileName(issueDate: "2026-12-10", invoiceNumber: text, ksefNumber: n)
+            let label = "\(text.unicodeScalars.map { String($0.value, radix: 16) }) -> \(name.unicodeScalars.map { String($0.value, radix: 16) })"
+            for scalar in name.unicodeScalars {
+                XCTAssertFalse(["/", "\\", ":"].contains(scalar), label)
+                XCTAssertNotEqual(scalar.properties.generalCategory, .control, label)
+                XCTAssertFalse([0x2028, 0x2029].contains(scalar.value) || bidi.contains(scalar.value), label)
+            }
+            XCTAssertLessThanOrEqual(name.utf8.count, 200, label)
+            XCTAssertTrue(
+                name.unicodeScalars.starts(with: prefix.unicodeScalars) && name.unicodeScalars.reversed().starts(with: ".pdf".unicodeScalars.reversed()),
+                label
+            )
+            let stem = name.unicodeScalars.dropFirst(prefix.unicodeScalars.count).dropLast(".pdf".unicodeScalars.count)
+            XCTAssertFalse([" ", ".", "-"].contains(stem.first ?? "x") || [" ", ".", "-"].contains(stem.last ?? "x"), label)
+        }
+    }
+
     func testPdfFileNameFallbackIsFilteredLikeTheNumber() {
         let name = pdfFileName(issueDate: "2026-12-10", invoiceNumber: "", ksefNumber: "a/b\u{202E}c:d")
         XCTAssertEqual(name, "Faktura 2026-12-10 a-bc-d.pdf")
@@ -112,7 +162,7 @@ final class InvoiceBlocksTests: XCTestCase {
         let expected = "Faktura 2026-12-10 \(n).pdf"
         let oversized = [
             ("a hangul jamo run", String(repeating: "\u{1100}", count: 100)),
-            ("a letter with 300 joiners", "a" + String(repeating: "\u{200D}", count: 300)),
+            ("a run of prepend letters", String(repeating: "\u{0D4E}", count: 300) + "a"),
         ]
         for (label, number) in oversized {
             let name = pdfFileName(issueDate: "2026-12-10", invoiceNumber: number, ksefNumber: n)
