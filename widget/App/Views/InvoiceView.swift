@@ -40,7 +40,7 @@ struct InvoiceView: View {
             case .document(let document):
                 toolbar(document)
                 Divider()
-                ScrollView { InvoiceBody(document: document) }
+                ScrollView { InvoiceBody(document: document).textSelection(.enabled) }
             case .failure(let failure):
                 ScrollView { InvoiceFailureView(failure: failure, actions: actions) }
             }
@@ -89,6 +89,7 @@ struct InvoiceFailureView: View {
                 .font(.title3)
                 .foregroundStyle(noticeColor(failure.tone))
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
             HStack(spacing: 8) {
                 if let url = failure.viewUrl { actionButton("Otwórz w KSeF") { actions.openLink(url) } }
                 if let url = failure.fileURL { actionButton("Pokaż w Finderze") { actions.showInFinder(url) } }

@@ -226,4 +226,25 @@ final class MenuItemsTests: XCTestCase {
         XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)))
         XCTAssertNil(close.target, "the first responder chain finds the key window")
     }
+
+    func testTheEditMenuCopiesAndSelectsAllThroughTheResponderChain() throws {
+        let menu = makeMainMenu()
+        let edit = try XCTUnwrap(menu.items.first?.submenu)
+
+        let copy = try XCTUnwrap(edit.items.first { $0.title == "Kopiuj" })
+        XCTAssertEqual(copy.keyEquivalent, "c")
+        XCTAssertEqual(copy.keyEquivalentModifierMask, [.command])
+        XCTAssertEqual(copy.action, #selector(NSText.copy(_:)))
+        XCTAssertNil(copy.target)
+        let selectAll = try XCTUnwrap(edit.items.first { $0.title == "Zaznacz wszystko" })
+        XCTAssertEqual(selectAll.keyEquivalent, "a")
+        XCTAssertEqual(selectAll.action, #selector(NSText.selectAll(_:)))
+        XCTAssertNil(selectAll.target)
+
+        for submenu in menu.items.compactMap(\.submenu) {
+            for item in submenu.items {
+                XCTAssertFalse(item.keyEquivalent == "c" && item.keyEquivalentModifierMask.contains(.shift), item.title)
+            }
+        }
+    }
 }
