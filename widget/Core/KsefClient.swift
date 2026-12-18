@@ -16,6 +16,15 @@ public struct Seller: Codable, Equatable, Sendable {
     let name: String?
 }
 
+public struct Buyer: Codable, Equatable, Sendable {
+    struct Identifier: Codable, Equatable, Sendable {
+        let type: String
+        let value: String?
+    }
+    let identifier: Identifier
+    let name: String?
+}
+
 enum Subject: String, Decodable, Sendable {
     case seller = "Subject1", buyer = "Subject2"
 }
@@ -32,10 +41,11 @@ public struct InvoiceMetadata: Codable, Equatable, Sendable {
     var netAmount: Double?
     var vatAmount: Double?
     var invoiceType: String?
+    var buyer: Buyer?
 }
 
 extension InvoiceMetadata {
-    // The three summary fields are decoded leniently: a wrong type there must not fail the page the download uses.
+    // The summary fields and the buyer are decoded leniently: a wrong type there must not fail the page the download uses.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         ksefNumber = try container.decode(String.self, forKey: .ksefNumber)
@@ -49,6 +59,7 @@ extension InvoiceMetadata {
         netAmount = try? container.decodeIfPresent(Double.self, forKey: .netAmount)
         vatAmount = try? container.decodeIfPresent(Double.self, forKey: .vatAmount)
         invoiceType = try? container.decodeIfPresent(String.self, forKey: .invoiceType)
+        buyer = try? container.decodeIfPresent(Buyer.self, forKey: .buyer)
     }
 }
 

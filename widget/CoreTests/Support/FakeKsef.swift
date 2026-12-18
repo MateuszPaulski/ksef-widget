@@ -15,9 +15,10 @@ func fakeInvoice(_ n: Int) -> FakeInvoice {
     return FakeInvoice(
         metadata: InvoiceMetadata(
             ksefNumber: "5265877635-20261120-\(String(format: "%06X", n))123456-AB", invoiceNumber: "FV/\(n)", issueDate: "2026-11-20",
-            permanentStorageDate: "2026-11-20T09:0\(n):00.1234567+00:00", seller: Seller(nip: "1111111111", name: "Sprzedawca \(n)"),
+            permanentStorageDate: String(format: "2026-11-20T09:%02d:00.1234567+00:00", n), seller: Seller(nip: "1111111111", name: "Sprzedawca \(n)"),
             grossAmount: Double(100 * n) + 0.5, currency: "PLN", invoiceHash: Data(SHA256.hash(data: xml)).base64EncodedString(),
-            netAmount: Double(100 * n), vatAmount: 0.5, invoiceType: "Vat"
+            netAmount: Double(100 * n), vatAmount: 0.5, invoiceType: "Vat",
+            buyer: Buyer(identifier: .init(type: "Nip", value: "2222222222"), name: "Nabywca \(n)")
         ),
         xml: xml
     )
@@ -56,10 +57,20 @@ private struct MetadataPageBody: Encodable {
 /// In-memory stand-in for the KSeF TEST endpoints used by run(). It does not validate the signature.
 actor FakeKsef: HTTPTransport {
     private let options: FakeKsefOptions
-    private(set) var requests: [(method: String, path: String)] = []
+    private(set) var requests: [(method: String, path: String, body: Data?)] = []
 
     init(_ options: FakeKsefOptions) {
         self.options = options
+    }
+
+    var metadataRequests: [(subject: String, from: String)] {
+        requests.compactMap { request in
+            guard request.path.hasPrefix("/invoices/query/metadata"),
+                  let object = try? JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any],
+                  let subject = object["subjectType"] as? String, let from = (object["dateRange"] as? [String: Any])?["from"] as? String
+            else { return nil }
+            return (subject, from)
+        }
     }
 
     var ksefRequests: [String] { requests.map(\.path).filter { $0.hasPrefix("/invoices/ksef/") } }
@@ -79,7 +90,7 @@ actor FakeKsef: HTTPTransport {
         let url = request.url!
         let path = String(url.absoluteString.dropFirst(KsefEnvironment.test.apiBase.count))
         let method = request.httpMethod ?? "GET"
-        requests.append((method, path))
+        requests.append((method, path, request.httpBody))
         func iso(_ offsetMs: Int64) -> String { KsefTime.iso(millis: KsefTime.millis(options.now()) + offsetMs) }
 
         if method == "POST", path == "/auth/challenge" {
@@ -119,7 +130,7 @@ actor FakeKsef: HTTPTransport {
             if let answer = options.downloadStatus?(ksefNumber) {
                 return try reply(answer.status, body: Data(answer.body.utf8), headers: answer.headers, url: url)
             }
-            guard let invoice = options.invoices.first(where: { $0.metadata.ksefNumber == ksefNumber }) else {
+            guard let invoice = (options.invoices + options.salesInvoices).first(where: { $0.metadata.ksefNumber == ksefNumber }) else {
                 return try reply(404, url: url)
             }
             return try reply(200, body: invoice.xml, headers: ["Content-Type": "application/xml"], url: url)

@@ -10,10 +10,12 @@ public struct SettingsDraft: Sendable {
     public var certificate: URL?
     public var key: URL?
     public var password: String
+    public var vatPeriod: VatPeriod
+    public var ryczaltRate: String
 
     public init(
         nip: String, environment: KsefEnvironment, startDate: String, dataDir: String,
-        certificate: URL?, key: URL?, password: String
+        certificate: URL?, key: URL?, password: String, vatPeriod: VatPeriod = .monthly, ryczaltRate: String = ""
     ) {
         self.nip = nip
         self.environment = environment
@@ -22,6 +24,8 @@ public struct SettingsDraft: Sendable {
         self.certificate = certificate
         self.key = key
         self.password = password
+        self.vatPeriod = vatPeriod
+        self.ryczaltRate = ryczaltRate
     }
 
     public var includesCredentials: Bool { certificate != nil || key != nil || !password.isEmpty }
@@ -33,6 +37,7 @@ public struct SettingsDraft: Sendable {
 public func saveSettings(
     _ draft: SettingsDraft, previous: Settings?, paths: AppPaths, secrets: SecretStore, today: Date
 ) throws -> Settings {
+    let permille = try ryczaltRatePermille(fromText: draft.ryczaltRate)
     var settings = previous ?? Settings(
         nip: draft.nip, environment: draft.environment, startDate: draft.startDate, dataDir: draft.dataDir, verified: false
     )
@@ -41,6 +46,8 @@ public func saveSettings(
     settings.startDate = draft.startDate
     settings.dataDir = draft.dataDir
     settings.verified = false
+    settings.vatPeriod = draft.vatPeriod
+    settings.ryczaltRatePermille = permille
     try settings.validate(today: today)
     let createDataDir = { try FileManager.default.createDirectory(at: URL(fileURLWithPath: draft.dataDir), withIntermediateDirectories: true) }
 

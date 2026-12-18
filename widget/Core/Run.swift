@@ -15,13 +15,18 @@ public struct RunOptions: Sendable {
     /// Where the announce mark lives; nil announces without remembering.
     public var announceMarkURL: URL?
     public var stopRequested: @Sendable () -> Bool
+    /// Called right after the snapshot is written, so the widget can reload before the sales step ends.
+    public var snapshotWritten: (@Sendable () -> Void)?
+    /// KSeF numbers of sales invoices that failed in earlier runs; the sales step tries them after all others.
+    public var salesFailedBefore: Set<String>
 
     public init(
         settings: Settings, certificateURL: URL, keyURL: URL, keyPassword: String, transport: any HTTPTransport,
         sleep: @escaping @Sendable (Int) async -> Void, now: @escaping @Sendable () -> Date,
         notify: @escaping @Sendable (String, String) async throws -> Void, log: @escaping @Sendable (String) -> Void,
         snapshotURL: URL, dryRun: Bool = false, announceMarkURL: URL? = nil,
-        stopRequested: @escaping @Sendable () -> Bool = { false }
+        stopRequested: @escaping @Sendable () -> Bool = { false }, snapshotWritten: (@Sendable () -> Void)? = nil,
+        salesFailedBefore: Set<String> = []
     ) {
         self.settings = settings
         self.certificateURL = certificateURL
@@ -36,6 +41,8 @@ public struct RunOptions: Sendable {
         self.dryRun = dryRun
         self.announceMarkURL = announceMarkURL
         self.stopRequested = stopRequested
+        self.snapshotWritten = snapshotWritten
+        self.salesFailedBefore = salesFailedBefore
     }
 }
 
@@ -52,20 +59,34 @@ public func run(_ options: RunOptions) async -> RunSummary {
     var folderChecked = false
     var ledgerCompleted = false
     var quitStopped = false
+    var reportNotes: [String] = []
+    var salesProblem: String?
+    var salesSkipped: [String] = []
+    var ledgerProblem: String?
     var syncLedgerAfterAnnouncing: (() async -> Bool)?
+    var syncSalesAfterSnapshot: (() async -> Void)?
 
     do {
-        let hasMarker = try checkDataFolder(dataDir, settings: settings)
+        var folderVersion = try checkDataFolder(dataDir, settings: settings)
         folderChecked = true
-        if !hasMarker && !options.dryRun { try writeDataFolderMarker(dataDir, settings: settings) }
-        let store = try Store.open(dataDir: dataDir, now: now)
+        if folderVersion == nil && !options.dryRun {
+            folderVersion = try stampFolderWithoutMarker(dataDir, settings: settings)
+        }
+        let upgradeLedger = ledgerNeedsRebuild(dataDir, formatVersion: folderVersion)
+        let store = try Store.open(dataDir: dataDir, now: now, truncate: !options.dryRun, log: log)
         openedStore = store
+        if store.tornLineDropped && !options.dryRun { reportNotes.append(tornLineNote("index.jsonl")) }
+        if store.salesTornLineDropped && !options.dryRun { reportNotes.append(tornLineNote(salesIndexName)) }
         if !options.dryRun, let markURL = options.announceMarkURL {
-            if let unannounced = unannouncedEntries(store.entries, mark: readAnnounceMark(markURL), dataDir: dataDir, log: log) {
+            let unannounced = unannouncedEntries(
+                store.entries, entryLines: store.entryLines, lineCount: store.indexLineCount, mark: readAnnounceMark(markURL),
+                dataDir: dataDir, log: log
+            )
+            if let unannounced {
                 saved = unannounced.map { InvoiceMetadata($0) }
             } else {
                 // Before the download, so invoices saved by a run that dies lie beyond the mark and are announced next time.
-                saveAnnounceMark(indexLines: store.entries.count, dataDir: dataDir, to: markURL, log: log)
+                saveAnnounceMark(indexLines: store.indexLineCount, dataDir: dataDir, to: markURL, log: log)
             }
         }
         // After the unannounced entries are read: a wrong key must still announce what an earlier run saved.
@@ -109,7 +130,9 @@ public func run(_ options: RunOptions) async -> RunSummary {
             now: now,
             sleep: options.sleep,
             onSaved: { saved.append($0) },
-            stopRequested: options.stopRequested
+            stopRequested: options.stopRequested,
+            // The sales downloads of the last hour are unknown: leave their ceiling free so that both sides stay within the limit.
+            hourlyCap: store.salesIndexProblem == nil ? maxDownloadsPerHour : maxDownloadsPerHour - salesDownloadCeiling
         ))
         let (status, reason): (RunStatus, String?) = switch outcome {
         case .complete: (.complete, nil)
@@ -118,9 +141,42 @@ public func run(_ options: RunOptions) async -> RunSummary {
         quitStopped = outcome == .partial(quitStopReason)
         if outcome == .complete {
             syncLedgerAfterAnnouncing = {
-                await updateLedger(
-                    dataDir: dataDir, query: query, now: now, sleep: options.sleep, log: log, stopRequested: options.stopRequested
+                if upgradeLedger {
+                    do {
+                        _ = try upgradeLedgerFolder(dataDir, settings: settings, since: warsawYear(now()) - 1, log: log)
+                    } catch {
+                        log("ledger stopped: \(errorMessage(error))")
+                        ledgerProblem = errorMessage(error)
+                        return false
+                    }
+                }
+                return await updateLedger(
+                    dataDir: dataDir, query: query, tokenValidUntil: accessToken.validUntil, now: now, sleep: options.sleep, log: log,
+                    stopRequested: options.stopRequested, onTornLine: {
+                        let section = "\(reportHeading(startedAt))\n\n\(tornLineNote("ledger.jsonl"))"
+                        do {
+                            try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: section)
+                        } catch {
+                            log("could not write the report: \(errorMessage(error))")
+                        }
+                    },
+                    onProblem: { ledgerProblem = $0 }
                 )
+            }
+            syncSalesAfterSnapshot = {
+                do {
+                    let outcome = await syncSalesXml(
+                        ledger: try Ledger.open(dataDir: dataDir, truncate: false), store: store, tokenValidUntil: accessToken.validUntil,
+                        failedBefore: options.salesFailedBefore,
+                        download: { try await downloadInvoice(http: http, token: accessToken.token, ksefNumber: $0) },
+                        now: now, sleep: options.sleep, stopRequested: options.stopRequested, log: log
+                    )
+                    salesProblem = outcome.problem
+                    salesSkipped = outcome.skipped
+                } catch {
+                    salesProblem = errorMessage(error)
+                    log("sales download stopped: \(errorMessage(error))")
+                }
             }
         }
         summary = RunSummary(startedAt: startedAt, status: status, reason: reason, failureKey: nil, saved: saved, checked: nil)
@@ -139,21 +195,26 @@ public func run(_ options: RunOptions) async -> RunSummary {
 
     var announced = summary.saved.isEmpty
     let quietQuit = quitStopped && summary.saved.isEmpty
-    if !quietQuit, summary.status != .complete || !summary.saved.isEmpty {
+    let notifies = !quietQuit && (summary.status != .complete || !summary.saved.isEmpty)
+    if notifies || !reportNotes.isEmpty {
         do {
-            try appendReport(dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment))
+            try appendReport(
+                dataDir: dataDir, day: warsawDay(startedAt), section: formatReportSection(summary, settings.environment, notes: reportNotes)
+            )
             announced = true
         } catch {
             log("could not write the report: \(errorMessage(error))")
         }
-        if repeatedFailure { log("repeated failure, notification skipped") }
-        if !repeatedFailure, let notification = formatNotification(summary),
-           await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
-            announced = true
+        if notifies {
+            if repeatedFailure { log("repeated failure, notification skipped") }
+            if !repeatedFailure, let notification = formatNotification(summary),
+               await notifyLogging(notification.title, notification.message, notify: options.notify, log: log) {
+                announced = true
+            }
         }
     }
     if let markURL = options.announceMarkURL, let openedStore, announced {
-        saveAnnounceMark(indexLines: openedStore.entries.count, dataDir: dataDir, to: markURL, log: log)
+        saveAnnounceMark(indexLines: openedStore.indexLineCount, dataDir: dataDir, to: markURL, log: log)
     }
 
     // After the announcement: the ledger can take minutes when rate-limited, and a quit in that window must not
@@ -165,7 +226,7 @@ public func run(_ options: RunOptions) async -> RunSummary {
         let finishedAt = now()
         var invoices: [WidgetInvoice] = []
         do {
-            invoices = try readIndex(dataDir: dataDir).map { widgetInvoice($0, settings.environment) }
+            invoices = try readIndex(dataDir: dataDir, truncate: false).map { widgetInvoice($0, settings.environment) }
         } catch {
             log("could not read the index for the widget: \(errorMessage(error))")
         }
@@ -178,7 +239,15 @@ public func run(_ options: RunOptions) async -> RunSummary {
             ),
             to: options.snapshotURL, log: log
         )
+        options.snapshotWritten?()
     }
+
+    // Last: it can take minutes on a backfill, and the snapshot does not depend on it.
+    if let syncSalesAfterSnapshot { await syncSalesAfterSnapshot() }
+    summary.salesProblem = salesProblem
+    summary.salesSkipped = salesSkipped
+    summary.ledgerProblem = ledgerProblem
+    summary.ledgerCompleted = ledgerCompleted
     log("status=\(summary.status.rawValue) saved=\(summary.saved.count)\(summary.reason.map { " reason=\($0)" } ?? "")")
     return summary
 }

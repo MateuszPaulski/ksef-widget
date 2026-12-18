@@ -11,6 +11,8 @@ struct SettingsForm: Equatable {
     var environment: KsefEnvironment
     var startDate: Date
     var dataDir: String
+    var vatPeriod: VatPeriod = .monthly
+    var ryczaltRate = ""
     var certificateName: String?
     var keyName: String?
     var password: String
@@ -132,6 +134,26 @@ struct SettingsView: View {
                             .disabled(busy)
                     }
                     Text("Zmiana folderu nie przenosi plików: w nowym folderze pobieranie zacznie się od daty początkowej.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            row("Rozliczenie VAT") {
+                Picker("", selection: $form.vatPeriod) {
+                    Text("Miesięcznie").tag(VatPeriod.monthly)
+                    Text("Kwartalnie").tag(VatPeriod.quarterly)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+            row("Stawka ryczałtu (%)") {
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("", text: $form.ryczaltRate)
+                        .labelsHidden()
+                        .frame(width: 80)
+                    Text("Do szacunku w oknie Podsumowanie. Przy kilku stawkach wpisz główną — wynik będzie przybliżony.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

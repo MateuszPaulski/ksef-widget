@@ -60,6 +60,7 @@ private struct State: Decodable {
 }
 
 let newline = UInt8(ascii: "\n")
+let salesIndexName = "sales-index.jsonl"
 
 func readIfExists(_ url: URL) throws -> Data? {
     do {
@@ -79,25 +80,67 @@ func append(_ data: Data, to url: URL) throws {
         try data.write(to: url)
         return
     }
-    let handle = try FileHandle(forWritingTo: url)
+    let handle = try FileHandle(forUpdating: url)
     defer { try? handle.close() }
-    try handle.seekToEnd()
+    let end = try handle.seekToEnd()
+    // A last line that decodes but lacks its newline is kept as valid; the new line must not join it.
+    if end > 0 {
+        try handle.seek(toOffset: end - 1)
+        if try handle.read(upToCount: 1) != Data([newline]) { try handle.write(contentsOf: Data([newline])) }
+    }
     try handle.write(contentsOf: data)
 }
 
-func readIndex(dataDir: URL) throws -> [IndexEntry] {
-    guard let data = try readIfExists(dataDir.appendingPathComponent("index.jsonl")) else { return [] }
-    var entries: [IndexEntry] = []
-    let decoder = JSONDecoder()
-    // Split on the newline byte only: Character-based line splitting also breaks at an unescaped U+2028 inside a JSON string.
-    for (offset, line) in data.split(separator: newline, omittingEmptySubsequences: false).enumerated() where !line.isEmpty {
-        guard let entry = try? decoder.decode(IndexEntry.self, from: Data(line)) else {
-            throw KsefError("Uszkodzony plik index.jsonl, linia \(offset + 1)")
-        }
-        entries.append(entry)
-    }
-    return entries
+/// `positions[i]` is where `items[i]` first occurs among the file's complete non-empty lines; `rawLineCount` counts all of them.
+struct JsonLines<T> {
+    let items: [T]
+    let positions: [Int]
+    let rawLineCount: Int
+    let tornLineDropped: Bool
+    var duplicates: Int { rawLineCount - items.count }
 }
+
+/// Splits on the newline byte only: Character-based line splitting also breaks at an unescaped U+2028 inside a JSON string.
+/// A final line without "\n" that does not decode is dropped (and, when `truncate`, cut from the file); any other
+/// undecodable line throws. Keeps the first item per key. Nil when the file does not exist.
+func readJsonLines<T: Decodable>(_ url: URL, name: String, key: (T) -> String, truncate: Bool) throws -> JsonLines<T>? {
+    guard let data = try readIfExists(url) else { return nil }
+    let decoder = JSONDecoder()
+    let lines = data.split(separator: newline, omittingEmptySubsequences: false)
+    var items: [T] = []
+    var positions: [Int] = []
+    var seen = Set<String>()
+    var rawLineCount = 0
+    var tornLineDropped = false
+    for (offset, line) in lines.enumerated() where !line.isEmpty {
+        guard let item = try? decoder.decode(T.self, from: Data(line)) else {
+            guard offset == lines.count - 1, data.last != newline else { throw KsefError("Uszkodzony plik \(name), linia \(offset + 1)") }
+            tornLineDropped = true
+            break
+        }
+        if seen.insert(key(item)).inserted {
+            items.append(item)
+            positions.append(rawLineCount)
+        }
+        rawLineCount += 1
+    }
+    if tornLineDropped, truncate {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(data.lastIndex(of: newline).map { $0 + 1 } ?? 0))
+    }
+    return JsonLines(items: items, positions: positions, rawLineCount: rawLineCount, tornLineDropped: tornLineDropped)
+}
+
+func readIndexLines(dataDir: URL, truncate: Bool) throws -> JsonLines<IndexEntry>? {
+    try readJsonLines(dataDir.appendingPathComponent("index.jsonl"), name: "index.jsonl", key: \.ksefNumber, truncate: truncate)
+}
+
+func readIndex(dataDir: URL, truncate: Bool = true) throws -> [IndexEntry] {
+    try readIndexLines(dataDir: dataDir, truncate: truncate)?.items ?? []
+}
+
+func tornLineNote(_ file: String) -> String { "Usunięto uszkodzoną ostatnią linię pliku \(file)." }
 
 func appendReport(dataDir: URL, day: String, section: String) throws {
     let directory = dataDir.appendingPathComponent("reports")
@@ -111,7 +154,8 @@ func appendReport(dataDir: URL, day: String, section: String) throws {
     }
 }
 
-/// Used by one run at a time.
+/// Used by one run at a time. Holds both indexes: `index.jsonl` (purchases) and `sales-index.jsonl`, whose
+/// save times together make the rolling-hour download count.
 final class Store {
     private let dataDir: URL
     private let now: @Sendable () -> Date
@@ -119,17 +163,37 @@ final class Store {
     private var savedAtMillis: [Int64]
     private(set) var checkpoint: String?
     private(set) var entries: [IndexEntry]
+    /// Per entry, the position of its first line in `index.jsonl`; the announce mark counts those lines, duplicates included.
+    private(set) var entryLines: [Int]
+    private(set) var indexLineCount: Int
+    let tornLineDropped: Bool
+    private var salesSaved: Set<String>
+    /// Why `sales-index.jsonl` could not be read; the sales step then stops and purchases are not affected.
+    let salesIndexProblem: String?
+    let salesTornLineDropped: Bool
 
-    private init(dataDir: URL, now: @escaping @Sendable () -> Date, checkpoint: String?, entries: [IndexEntry]) {
+    private init(
+        dataDir: URL, now: @escaping @Sendable () -> Date, checkpoint: String?, index: JsonLines<IndexEntry>?,
+        salesIndex: JsonLines<SalesIndexEntry>?, salesIndexProblem: String?
+    ) {
         self.dataDir = dataDir
         self.now = now
         self.checkpoint = checkpoint
-        self.entries = entries
+        entries = index?.items ?? []
+        entryLines = index?.positions ?? []
+        indexLineCount = index?.rawLineCount ?? 0
+        tornLineDropped = index?.tornLineDropped ?? false
         saved = Set(entries.map(\.ksefNumber))
-        savedAtMillis = entries.compactMap { KsefTime.millis($0.savedAt) }
+        salesSaved = Set((salesIndex?.items ?? []).map(\.ksefNumber))
+        self.salesIndexProblem = salesIndexProblem
+        salesTornLineDropped = salesIndex?.tornLineDropped ?? false
+        savedAtMillis = entries.compactMap { KsefTime.millis($0.savedAt) } + (salesIndex?.items ?? []).compactMap { KsefTime.millis($0.savedAt) }
     }
 
-    static func open(dataDir: URL, now: @escaping @Sendable () -> Date) throws -> Store {
+    /// `truncate` false never writes: a dropped torn last line stays in the file.
+    static func open(
+        dataDir: URL, now: @escaping @Sendable () -> Date, truncate: Bool = true, log: @Sendable (String) -> Void = { _ in }
+    ) throws -> Store {
         var checkpoint: String?
         if let state = try readIfExists(dataDir.appendingPathComponent("state.json")) {
             guard let decoded = try? JSONDecoder().decode(State.self, from: state) else {
@@ -137,20 +201,47 @@ final class Store {
             }
             checkpoint = decoded.checkpoint
         }
-        return Store(dataDir: dataDir, now: now, checkpoint: checkpoint, entries: try readIndex(dataDir: dataDir))
+        func logAnomalies<T>(_ lines: JsonLines<T>?, _ name: String) {
+            if lines?.tornLineDropped == true { log("dropped a torn last line of \(name)") }
+            if let duplicates = lines?.duplicates, duplicates > 0 { log("\(duplicates) duplicate lines in \(name)") }
+        }
+        let index = try readIndexLines(dataDir: dataDir, truncate: truncate)
+        logAnomalies(index, "index.jsonl")
+        var salesIndex: JsonLines<SalesIndexEntry>?
+        var salesIndexProblem: String?
+        do {
+            salesIndex = try readJsonLines(
+                dataDir.appendingPathComponent(salesIndexName), name: salesIndexName, key: \.ksefNumber, truncate: truncate
+            )
+        } catch {
+            salesIndexProblem = errorMessage(error)
+        }
+        logAnomalies(salesIndex, salesIndexName)
+        return Store(
+            dataDir: dataDir, now: now, checkpoint: checkpoint, index: index, salesIndex: salesIndex, salesIndexProblem: salesIndexProblem
+        )
     }
 
     func has(_ ksefNumber: String) -> Bool { saved.contains(ksefNumber) }
 
+    func hasSale(_ ksefNumber: String) -> Bool { salesSaved.contains(ksefNumber) }
+
+    var lastSavedAtMillis: Int64? { savedAtMillis.max() }
+
+    /// Only saves after `instant` and not after now: a timestamp from the future is no download of the last hour.
     func savedSince(_ instant: Date) -> Int {
-        let threshold = KsefTime.millis(instant)
-        return savedAtMillis.filter { $0 > threshold }.count
+        let (threshold, upper) = (KsefTime.millis(instant), KsefTime.millis(now()))
+        return savedAtMillis.filter { $0 > threshold && $0 <= upper }.count
+    }
+
+    private func monthFile(_ folder: String, issueDate: String, ksefNumber: String) throws -> String {
+        let dateParts = issueDate.split(separator: "-")
+        guard dateParts.count >= 2 else { throw KsefError("Nieprawidłowa data wystawienia faktury") }
+        return "\(folder)/\(dateParts[0])/\(dateParts[1])/\(ksefNumber).xml"
     }
 
     func saveInvoice(_ invoice: InvoiceMetadata, xml: Data) throws {
-        let dateParts = invoice.issueDate.split(separator: "-")
-        guard dateParts.count >= 2 else { throw KsefError("Nieprawidłowa data wystawienia faktury") }
-        let file = "invoices/\(dateParts[0])/\(dateParts[1])/\(invoice.ksefNumber).xml"
+        let file = try monthFile("invoices", issueDate: invoice.issueDate, ksefNumber: invoice.ksefNumber)
         try writeAtomic(xml, to: dataDir.appendingPathComponent(file))
         let savedAt = now()
         let entry = IndexEntry(
@@ -163,6 +254,24 @@ final class Store {
         saved.insert(invoice.ksefNumber)
         savedAtMillis.append(KsefTime.millis(savedAt))
         entries.append(entry)
+        entryLines.append(indexLineCount)
+        indexLineCount += 1
+    }
+
+    /// The caller has checked the KSeF number and the issue date against their patterns: they become the path.
+    func saveSale(_ invoice: LedgerEntry, xml: Data) throws {
+        let file = try monthFile("sales", issueDate: invoice.issueDate, ksefNumber: invoice.ksefNumber)
+        try writeAtomic(xml, to: dataDir.appendingPathComponent(file))
+        let savedAt = now()
+        let entry = SalesIndexEntry(
+            ksefNumber: invoice.ksefNumber, invoiceNumber: invoice.invoiceNumber ?? "", issueDate: invoice.issueDate,
+            buyerType: invoice.counterpartyType ?? "None", buyerId: invoice.counterpartyId, buyerName: invoice.counterpartyName,
+            grossAmount: invoice.grossAmount, currency: invoice.currency, permanentStorageDate: invoice.permanentStorageDate ?? "",
+            invoiceHash: invoice.invoiceHash ?? "", file: file, savedAt: KsefTime.iso(savedAt)
+        )
+        try append(Data(entry.jsonLine.utf8), to: dataDir.appendingPathComponent(salesIndexName))
+        salesSaved.insert(invoice.ksefNumber)
+        savedAtMillis.append(KsefTime.millis(savedAt))
     }
 
     func writeCheckpoint(_ value: String) throws {

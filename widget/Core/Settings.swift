@@ -1,19 +1,54 @@
 import Foundation
 
+public enum VatPeriod: String, Codable, Sendable {
+    case monthly, quarterly
+}
+
 public struct Settings: Codable, Equatable, Sendable {
     public var nip: String
     public var environment: KsefEnvironment
     public var startDate: String  // YYYY-MM-DD
     public var dataDir: String
     public var verified: Bool
+    public var vatPeriod: VatPeriod?
+    public var ryczaltRatePermille: Int?
 
-    public init(nip: String, environment: KsefEnvironment, startDate: String, dataDir: String, verified: Bool) {
+    public init(
+        nip: String, environment: KsefEnvironment, startDate: String, dataDir: String, verified: Bool,
+        vatPeriod: VatPeriod? = nil, ryczaltRatePermille: Int? = nil
+    ) {
         self.nip = nip
         self.environment = environment
         self.startDate = startDate
         self.dataDir = dataDir
         self.verified = verified
+        self.vatPeriod = vatPeriod
+        self.ryczaltRatePermille = ryczaltRatePermille
     }
+}
+
+private let ryczaltRateMessage = "Stawka ryczałtu: wpisz liczbę od 0,1 do 100, np. 12 lub 8,5."
+private let ryczaltPermilleRange = 1...1000
+
+/// Nil for an empty field. Accepts `12`, `8,5`, `8.5`, `12 %`: one optional decimal, from 0,1 to 100.
+public func ryczaltRatePermille(fromText text: String) throws -> Int? {
+    var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if body.isEmpty { return nil }
+    if body.hasSuffix("%") { body = String(body.dropLast()).trimmingCharacters(in: .whitespaces) }
+    let parts = body.split(omittingEmptySubsequences: false) { $0 == "," || $0 == "." }
+    guard parts.count <= 2, let whole = asciiDigits(String(parts[0])), (1...3).contains(whole.count) else { throw KsefError(ryczaltRateMessage) }
+    var tenths = 0
+    if parts.count == 2 {
+        guard let fraction = asciiDigits(String(parts[1])), fraction.count == 1 else { throw KsefError(ryczaltRateMessage) }
+        tenths = fraction[0]
+    }
+    let permille = whole.reduce(0) { $0 * 10 + $1 } * 10 + tenths
+    guard ryczaltPermilleRange.contains(permille) else { throw KsefError(ryczaltRateMessage) }
+    return permille
+}
+
+public func ryczaltRateText(_ permille: Int) -> String {
+    permille % 10 == 0 ? "\(permille / 10)" : "\(permille / 10),\(permille % 10)"
 }
 
 private let nipWeights = [6, 5, 7, 2, 3, 4, 5, 6, 7]
@@ -48,6 +83,7 @@ extension Settings {
             throw KsefError("Data początkowa musi mieć format RRRR-MM-DD i nie może być z przyszłości")
         }
         guard dataDir.hasPrefix("/") else { throw KsefError("Folder faktur musi być ścieżką bezwzględną") }
+        if let ryczaltRatePermille, !ryczaltPermilleRange.contains(ryczaltRatePermille) { throw KsefError(ryczaltRateMessage) }
     }
 }
 
@@ -66,13 +102,16 @@ public enum SettingsFile {
     }
 
     public static func save(_ settings: Settings, to url: URL) throws {
-        let json = JSONValue.object([
+        var fields: [(String, JSONValue)] = [
             ("nip", .string(settings.nip)),
             ("environment", .string(settings.environment.rawValue)),
             ("startDate", .string(settings.startDate)),
             ("dataDir", .string(settings.dataDir)),
             ("verified", .bool(settings.verified)),
-        ])
+        ]
+        if let vatPeriod = settings.vatPeriod { fields.append(("vatPeriod", .string(vatPeriod.rawValue))) }
+        if let permille = settings.ryczaltRatePermille { fields.append(("ryczaltRatePermille", .number(Double(permille)))) }
+        let json = JSONValue.object(fields)
         try writePrivately(Data((json.pretty() + "\n").utf8), to: url)
     }
 }

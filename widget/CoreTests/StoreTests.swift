@@ -106,6 +106,18 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.savedSince(instant("2026-11-26T08:00:00Z")), 0)
     }
 
+    func testSavedSinceIgnoresSavesTimestampedInTheFuture() throws {
+        let dir = try dataDir()
+        try open(dir, at: instant("2099-01-01T00:00:00Z")).saveInvoice(invoice, xml: Data("x".utf8))
+        try open(dir, at: instant("2099-01-01T00:00:01Z")).saveSale(try ledgerEntry(fakeInvoice(1).metadata, subject: .seller), xml: fakeInvoice(1).xml)
+        try open(dir, at: instant("2026-11-26T07:30:00Z")).saveInvoice(with("now", of: invoice), xml: Data("y".utf8))
+
+        let store = try open(dir, at: instant("2026-11-26T08:00:00Z"))
+
+        XCTAssertEqual(store.savedSince(instant("2026-11-26T07:00:00Z")), 1)
+        XCTAssertEqual(store.savedSince(instant("2000-01-01T00:00:00Z")), 1)
+    }
+
     func testStoresTheCheckpointVerbatim() throws {
         let dir = try dataDir()
         let store = try open(dir)
@@ -125,6 +137,25 @@ final class StoreTests: XCTestCase {
         let dir = try dataDir()
         try writeCorruptIndex(dir)
         XCTAssertThrowsError(try open(dir)) { XCTAssertEqual(errorMessage($0), "Uszkodzony plik index.jsonl, linia 2") }
+    }
+
+    func testTheIndexToleratesATornLastLineAndDuplicates() throws {
+        let golden = try FormatsFixture.load()
+        let dir = try dataDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let index = dir.appendingPathComponent("index.jsonl")
+        let kept = golden.indexLines.joined() + golden.indexLines[0]
+        try Data((kept + "{\"ksefNumber\":").utf8).write(to: index)
+
+        let entries = try readIndex(dataDir: dir)
+
+        XCTAssertEqual(entries.map(\.ksefNumber), golden.invoices.map(\.ksefNumber))
+        XCTAssertEqual(try text(index), kept)
+        let store = try open(dir)
+        XCTAssertEqual(store.entries.count, 3)
+        XCTAssertEqual(store.indexLineCount, 4)
+        XCTAssertEqual(store.entryLines, [0, 1, 2])
+        XCTAssertFalse(store.tornLineDropped)
     }
 
     func testReadIndexReturnsEntriesInFileOrder() throws {
@@ -195,5 +226,33 @@ final class StoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("{\"ksefNumber\":\"x\"}\n".utf8).write(to: dir.appendingPathComponent("index.jsonl"))
         XCTAssertThrowsError(try readIndex(dataDir: dir)) { XCTAssertEqual(errorMessage($0), "Uszkodzony plik index.jsonl, linia 1") }
+    }
+
+    func testAnAppendStartsOnItsOwnLine() throws {
+        let dir = try dataDir()
+        let file = dir.appendingPathComponent("index.jsonl")
+        try open(dir).saveInvoice(invoice, xml: Data("x".utf8))
+        try Data(try text(file).dropLast().utf8).write(to: file)
+
+        let store = try open(dir)
+        XCTAssertFalse(store.tornLineDropped)
+        try store.saveInvoice(with("second", of: invoice), xml: Data("y".utf8))
+
+        XCTAssertEqual(try text(file).split(separator: "\n").count, 2)
+        XCTAssertEqual(try readIndex(dataDir: dir).map(\.ksefNumber), [ksefNumber, "second"])
+    }
+
+    func testAnAppendToATerminatedFileChangesNothingElse() throws {
+        let dir = try dataDir()
+        let file = dir.appendingPathComponent("index.jsonl")
+        let store = try open(dir)
+        try store.saveInvoice(invoice, xml: Data("x".utf8))
+        let before = try Data(contentsOf: file)
+
+        try store.saveInvoice(with("second", of: invoice), xml: Data("y".utf8))
+
+        let after = try Data(contentsOf: file)
+        XCTAssertEqual(after.prefix(before.count), before)
+        XCTAssertEqual(after.count - before.count, try text(file).split(separator: "\n")[1].utf8.count + 1)
     }
 }

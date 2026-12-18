@@ -20,6 +20,14 @@ public struct RunSummary: Sendable {
     let failureKey: String?
     public let saved: [InvoiceMetadata]
     let checked: DryRunCounts?
+    /// Why the sales XML step stopped; nothing else about sales reaches the report, the notification or the snapshot.
+    public internal(set) var salesProblem: String? = nil
+    /// KSeF numbers of the sales invoices skipped in this run; the caller passes them back as `salesFailedBefore`.
+    public internal(set) var salesSkipped: [String] = []
+    /// Why the year summary step stopped on an error; a rate limit, a quit and an access token about to expire are not problems.
+    public internal(set) var ledgerProblem: String? = nil
+    /// The year summary step brought both sides up to date in this run.
+    public internal(set) var ledgerCompleted = false
 }
 
 func formatAmount(_ amount: Double, _ currency: String) -> String {
@@ -31,7 +39,7 @@ func formatAmount(_ amount: Double, _ currency: String) -> String {
     return amount.formatted(style) + " " + currency
 }
 
-private func reverseDate(_ issueDate: String, separator: String) -> String {
+func reverseDate(_ issueDate: String, separator: String) -> String {
     issueDate.split(separator: "-", omittingEmptySubsequences: false).reversed().joined(separator: separator)
 }
 
@@ -49,11 +57,15 @@ func invoiceViewUrl(_ environment: KsefEnvironment, sellerNip: String, issueDate
     return "\(environment.qrBase)/invoice/\(encodePathSegment(sellerNip))/\(reverseDate(issueDate, separator: "-"))/\(hash)"
 }
 
+/// The Polish plural for 2–4, 22–24 and so on, but not 12–14.
+func takesFewForm(_ n: Int) -> Bool {
+    let lastTwo = n % 100
+    return n % 10 >= 2 && n % 10 <= 4 && (lastTwo < 12 || lastTwo > 14)
+}
+
 func invoiceCountLabel(_ n: Int) -> String {
     if n == 1 { return "1 nowa faktura" }
-    let lastTwo = n % 100
-    let isFew = n % 10 >= 2 && n % 10 <= 4 && (lastTwo < 12 || lastTwo > 14)
-    return isFew ? "\(n) nowe faktury" : "\(n) nowych faktur"
+    return takesFewForm(n) ? "\(n) nowe faktury" : "\(n) nowych faktur"
 }
 
 /// Scalar-level on purpose: "\r\n" is one Character, U+2028 must stay as it is, and a combining mark after "/" must not
@@ -124,7 +136,9 @@ func sellerLabel(_ seller: Seller) -> String {
     return "NIP \(seller.nip)"
 }
 
-func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment) -> String {
+func reportHeading(_ startedAt: Date) -> String { "## Uruchomienie \(warsawTime(startedAt))" }
+
+func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment, notes: [String] = []) -> String {
     let reason = escapeMarkdown(summary.reason ?? "")
     let status = switch summary.status {
     case .complete: "zakończone"
@@ -132,7 +146,7 @@ func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment) 
     case .failed: "BŁĄD — \(reason)"
     }
     var lines = [
-        "## Uruchomienie \(warsawTime(summary.startedAt))",
+        reportHeading(summary.startedAt),
         "",
         "Status: \(status)",
         "Nowe faktury: \(summary.saved.count)",
@@ -149,6 +163,8 @@ func formatReportSection(_ summary: RunSummary, _ environment: KsefEnvironment) 
                 + " — [podgląd w KSeF](\(url)) — `\(invoice.ksefNumber)`"
         )
     }
+    if !notes.isEmpty { lines.append("") }
+    lines += notes
     return lines.joined(separator: "\n")
 }
 

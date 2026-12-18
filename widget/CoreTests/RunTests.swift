@@ -344,7 +344,7 @@ final class RunTests: XCTestCase {
     func testACorruptIndexStillGivesAFailedSnapshot() async throws {
         let r = rig()
         try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
-        try Data("{\"ksefNumber\":".utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
+        try Data("{\"ksefNumber\":\n".utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
 
         let summary = await KsefCore.run(r.options)
 
@@ -496,6 +496,8 @@ final class RunTests: XCTestCase {
         try Data("{\"nip\":\"\(nip)\",\"environment\":\"\(environment)\"}\n".utf8).write(to: dataDir.appendingPathComponent("identity.json"))
     }
 
+    private let versionTwoIdentity = "{\"nip\":\"5265877635\",\"environment\":\"test\",\"formatVersion\":2}\n"
+
     private func mismatchMessage(nip: String, environment: String) -> String {
         "Folder faktur zawiera dane innego podatnika lub środowiska (NIP \(nip), \(environment)). Wybierz inny folder w Ustawieniach."
     }
@@ -537,9 +539,7 @@ final class RunTests: XCTestCase {
         let summary = await KsefCore.run(r.options)
 
         XCTAssertEqual(summary.status, .complete)
-        XCTAssertEqual(
-            try text(r.dataDir.appendingPathComponent("identity.json")), "{\"nip\":\"5265877635\",\"environment\":\"test\"}\n"
-        )
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
         XCTAssertEqual(try state(r.dataDir), ["checkpoint": HWM] as NSDictionary)
     }
 
@@ -573,9 +573,7 @@ final class RunTests: XCTestCase {
         try adoptDataFolder(settings)
         try adoptDataFolder(settings)
 
-        XCTAssertEqual(
-            try text(dataDir.appendingPathComponent("identity.json")), "{\"nip\":\"5265877635\",\"environment\":\"test\"}\n"
-        )
+        XCTAssertEqual(try text(dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
         var other = settings
         other.environment = .prod
         XCTAssertThrowsError(try adoptDataFolder(other)) {
@@ -597,15 +595,23 @@ final class RunTests: XCTestCase {
         let summary = await KsefCore.run(r.options)
 
         XCTAssertEqual(summary.status, .complete)
+        let purchase = fakeInvoice(1).metadata
+        let sale = fakeInvoice(7).metadata
         XCTAssertEqual(try ledgerLines(r.dataDir), [
             "{\"ksefNumber\":\"5265877635-20261120-000001123456-AB\",\"subjectType\":\"Subject2\",\"issueDate\":\"2026-11-20\","
-                + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":100,\"grossAmount\":100.5,\"vatAmount\":0.5}",
+                + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":100,\"grossAmount\":100.5,\"vatAmount\":0.5,"
+                + "\"permanentStorageDate\":\"2026-11-20T09:01:00.1234567+00:00\",\"invoiceNumber\":\"FV/1\","
+                + "\"invoiceHash\":\"\(purchase.invoiceHash)\",\"counterpartyType\":\"Nip\",\"counterpartyId\":\"1111111111\","
+                + "\"counterpartyName\":\"Sprzedawca 1\"}",
             "{\"ksefNumber\":\"5265877635-20261120-000007123456-AB\",\"subjectType\":\"Subject1\",\"issueDate\":\"2026-11-20\","
-                + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":700,\"grossAmount\":700.5,\"vatAmount\":0.5}",
+                + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":700,\"grossAmount\":700.5,\"vatAmount\":0.5,"
+                + "\"permanentStorageDate\":\"2026-11-20T09:07:00.1234567+00:00\",\"invoiceNumber\":\"FV/7\","
+                + "\"invoiceHash\":\"\(sale.invoiceHash)\",\"counterpartyType\":\"Nip\",\"counterpartyId\":\"2222222222\","
+                + "\"counterpartyName\":\"Nabywca 7\"}",
         ])
         XCTAssertEqual(
             try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json")) as NSDictionary,
-            ["Subject2": HWM, "Subject1": HWM, "completeAt": KsefTime.iso(r.clock.now)] as NSDictionary
+            ["Subject2": HWM, "Subject1": HWM, "completeAt": KsefTime.iso(r.clock.now), "since": 2026] as NSDictionary
         )
         XCTAssertEqual(
             try yearSummary(r.snapshotURL),
@@ -687,6 +693,7 @@ final class RunTests: XCTestCase {
 
         XCTAssertEqual(first.status, .complete)
         XCTAssertEqual(first.saved.count, 1)
+        XCTAssertNil(first.ledgerProblem, "a rate limit is the expected way a long rebuild pauses")
         XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
         let report = try text(reportURL(r.dataDir))
         XCTAssertFalse(report.contains("Limit zapytań") || report.contains("podsumowanie"))
@@ -790,7 +797,8 @@ final class RunTests: XCTestCase {
         let r = rig(invoices: [fakeInvoice(1)])
         _ = await KsefCore.run(baseline.options)
         try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
-        try Data("{\"ksefNumber\":".utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
+        try Data(versionTwoIdentity.utf8).write(to: r.dataDir.appendingPathComponent("identity.json"))
+        try Data("{\"ksefNumber\":\n".utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
 
         let summary = await KsefCore.run(r.options)
 
@@ -824,19 +832,712 @@ final class RunTests: XCTestCase {
         let index = r.dataDir.appendingPathComponent("index.jsonl")
         try Data((try FormatsFixture.load().indexLines.joined(separator: "\n") + "\n").utf8).write(to: index)
         try Data("{\"checkpoint\":\"2026-11-26T05:00:00.0000000+00:00\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
-        let identityBefore = try Data(contentsOf: identity)
         let indexBefore = try Data(contentsOf: index)
 
         let summary = await KsefCore.run(r.options)
 
         XCTAssertEqual(summary.status, .complete)
-        XCTAssertEqual(try Data(contentsOf: identity), identityBefore)
+        XCTAssertEqual(try text(identity), versionTwoIdentity)
         XCTAssertEqual(try Data(contentsOf: index), indexBefore)
         XCTAssertEqual(try text(r.dataDir.appendingPathComponent("state.json")), "{\"checkpoint\":\"\(HWM)\"}\n")
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: r.dataDir.path)),
-            ["identity.json", "index.jsonl", "ledger-state.json", "ledger.jsonl", "state.json"]
+            ["identity.json", "index.jsonl", "ledger-state.json", "ledger.jsonl", "sales", "sales-index.jsonl", "state.json"]
         )
+    }
+
+    private let v1Purchase =
+        "{\"ksefNumber\":\"5265877635-20261120-000001123456-AB\",\"subjectType\":\"Subject2\",\"issueDate\":\"2026-11-20\","
+        + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":100,\"grossAmount\":100.5,\"vatAmount\":0.5}\n"
+    private let v1Sale =
+        "{\"ksefNumber\":\"5265877635-20261120-000007123456-AB\",\"subjectType\":\"Subject1\",\"issueDate\":\"2026-11-20\","
+        + "\"invoiceType\":\"Vat\",\"currency\":\"PLN\",\"netAmount\":700,\"grossAmount\":700.5,\"vatAmount\":0.5}\n"
+    private let v1State = "{\"Subject2\":\"2026-11-26T06:59:00.1234567+00:00\",\"Subject1\":\"2026-11-26T06:59:00.1234567+00:00\",\"completeAt\":\"2026-11-25T10:00:00.000Z\"}\n"
+
+    /// A folder as the installed build left it: a version 1 identity, a checkpoint and its ledger.
+    private func prepareV1Folder(_ r: Rig) throws {
+        try writeIdentity(r.dataDir, nip: "5265877635", environment: "test")
+        try Data("{\"checkpoint\":\"\(HWM)\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        try Data((v1Purchase + v1Sale).utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
+        try Data(v1State.utf8).write(to: r.dataDir.appendingPathComponent("ledger-state.json"))
+    }
+
+    func testTheUpgradeRenamesAndRebuildsFromThePreviousYear() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try prepareV1Folder(r)
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        let rebuilt = try ledgerLines(r.dataDir)
+        XCTAssertEqual(rebuilt.count, 2)
+        XCTAssertTrue(rebuilt.allSatisfy { $0.contains("\"invoiceHash\":") && $0.contains("\"counterpartyType\":") })
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        let firstQueries = await metadataQueries(r)
+        XCTAssertEqual(firstQueries, 17)
+        XCTAssertEqual(
+            try yearSummary(r.snapshotURL),
+            ["text": "2026 netto · wydatki 100,00 PLN · przychody 700,00 PLN", "warning": false] as NSDictionary
+        )
+
+        _ = await KsefCore.run(r.options)
+
+        let secondQueries = await metadataQueries(r)
+        XCTAssertEqual(secondQueries - firstQueries, 3)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+    }
+
+    func testABackupNameInUseGetsASuffix() async throws {
+        let r = rig(invoices: [fakeInvoice(1)])
+        try prepareV1Folder(r)
+        try Data("older".utf8).write(to: r.dataDir.appendingPathComponent("ledger-v1.jsonl"))
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), "older")
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1-2.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1.json")))
+    }
+
+    func testARateLimitedRebuildResumesThePreviousYearForBothSubjects() async throws {
+        let limited = Locked(true)
+        let purchaseQueries = Locked(0)
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], metadataAnswer: { subject in
+            guard subject == "Subject2", limited.value else { return nil }
+            // The first Subject2 query lists the download; the ledger's third window is the fourth.
+            return purchaseQueries.update { count in
+                count += 1
+                return count == 4 ? FakeDownloadAnswer(status: 429, headers: ["Retry-After": "900"]) : nil
+            }
+        })
+        try prepareV1Folder(r)
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(try yearSummary(r.snapshotURL), ["text": "2026 · podsumowanie w przygotowaniu", "warning": true] as NSDictionary)
+        let ledgerState = try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))
+        XCTAssertEqual(ledgerState["since"] as? Int, 2025)
+        let checkpoint = try XCTUnwrap(ledgerState["Subject2"] as? String)
+        XCTAssertNil(ledgerState["Subject1"])
+        let before = await r.fake.metadataRequests.count
+
+        limited.value = false
+        _ = await KsefCore.run(r.options)
+
+        let second = await r.fake.metadataRequests.dropFirst(before)
+        XCTAssertEqual(second.first { $0.subject == "Subject1" }?.from, "2025-01-01T00:00:00+01:00")
+        XCTAssertTrue(second.contains { $0.subject == "Subject2" && $0.from == checkpoint })
+        XCTAssertEqual(
+            try yearSummary(r.snapshotURL),
+            ["text": "2026 netto · wydatki 100,00 PLN · przychody 700,00 PLN", "warning": false] as NSDictionary
+        )
+    }
+
+    func testAnInterruptedUpgradeStillRebuildsFromThePreviousYear() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try writeIdentity(r.dataDir, nip: "5265877635", environment: "test")
+        try Data("{\"checkpoint\":\"\(HWM)\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        try Data((v1Purchase + v1Sale).utf8).write(to: r.dataDir.appendingPathComponent("ledger-v1.jsonl"))
+        try Data(v1State.utf8).write(to: r.dataDir.appendingPathComponent("ledger-state-v1.json"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 17)
+    }
+
+    /// The rebuild's whole contract in one place: backups untouched, the new files complete, nothing announced twice,
+    /// and the next run idle (three queries, no second backup).
+    private func assertRebuiltOnceThenIdle(
+        _ r: Rig, backups: (ledger: String, state: String), queriesBefore: Int = 0, file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete, file: file, line: line)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), backups.ledger, file: file, line: line)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), backups.state, file: file, line: line)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity, file: file, line: line)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025, file: file, line: line)
+        XCTAssertNotNil(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["completeAt"], file: file, line: line)
+        let rebuilt = try ledgerLines(r.dataDir)
+        XCTAssertEqual(rebuilt.count, 2, file: file, line: line)
+        XCTAssertTrue(rebuilt.allSatisfy { $0.contains("\"invoiceHash\":") && $0.contains("\"counterpartyType\":") }, file: file, line: line)
+        let firstQueries = await metadataQueries(r)
+        XCTAssertEqual(firstQueries - queriesBefore, 17, file: file, line: line)
+        let announcedAfterFirst = r.notifications.value.count
+
+        _ = await KsefCore.run(r.options)
+
+        let secondQueries = await metadataQueries(r)
+        XCTAssertEqual(secondQueries - firstQueries, 3, file: file, line: line)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")), file: file, line: line)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1-2.json")), file: file, line: line)
+        XCTAssertEqual(r.notifications.value.count, announcedAfterFirst, file: file, line: line)
+        XCTAssertEqual(try ledgerLines(r.dataDir).count, 2, file: file, line: line)
+    }
+
+    private func prepareFolderWithoutIdentity(_ r: Rig, files: [String: String]) throws {
+        try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
+        try Data("{\"checkpoint\":\"\(HWM)\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        for (name, content) in files { try Data(content.utf8).write(to: r.dataDir.appendingPathComponent(name)) }
+    }
+
+    func testAFolderWithLedgerFilesAndNoIdentityIsRebuiltOnce() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-b.json"))
+        try prepareFolderWithoutIdentity(r, files: ["ledger.jsonl": v1Purchase + v1Sale, "ledger-state.json": v1State])
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State))
+    }
+
+    func testAFolderWithOnlyALedgerFileAndNoIdentityIsRebuiltOnce() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try prepareFolderWithoutIdentity(r, files: ["ledger.jsonl": v1Purchase + v1Sale])
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        let firstQueries = await metadataQueries(r)
+        XCTAssertEqual(firstQueries, 17)
+        _ = await KsefCore.run(r.options)
+        let secondQueries = await metadataQueries(r)
+        XCTAssertEqual(secondQueries - firstQueries, 3)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+    }
+
+    func testAVersionTwoFolderWhoseLedgerStateLostSinceIsRebuiltOnce() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-c.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity, "ledger.jsonl": v1Purchase + v1Sale, "ledger-state.json": v1State,
+        ])
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State))
+    }
+
+    func testAnOlderBuildThatWroteIntoAVersionTwoFolderIsRebuiltWithNamesAndSalesXml() async throws {
+        let r = rig(invoices: [fakeInvoice(1), fakeInvoice(2)], salesInvoices: [fakeInvoice(7)])
+        try prepareFolderWithoutIdentity(r, files: ["identity.json": versionTwoIdentity, "ledger-state.json": v1State])
+        let purchaseTwo = String(v1Purchase.replacingOccurrences(of: "000001123456", with: "000002123456"))
+        let scratch = try temporaryDirectory()
+        try Ledger.open(dataDir: scratch).add(ledgerEntry(fakeInvoice(1).metadata, subject: .buyer))
+        let v2Line = try text(scratch.appendingPathComponent("ledger.jsonl"))
+        try Data((v2Line + purchaseTwo + v1Sale).utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
+        XCTAssertNil(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"])
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertNil(summary.salesProblem)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v2Line + purchaseTwo + v1Sale)
+        let rebuilt = try ledgerLines(r.dataDir)
+        XCTAssertEqual(rebuilt.count, 3)
+        XCTAssertTrue(rebuilt.allSatisfy { $0.contains("\"invoiceHash\":") && $0.contains("\"counterpartyName\":") })
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        let saleXml = r.dataDir.appendingPathComponent("sales/2026/11/\(fakeInvoice(7).metadata.ksefNumber).xml")
+        XCTAssertEqual(try Data(contentsOf: saleXml), fakeInvoice(7).xml)
+    }
+
+    func testAVersionTwoFolderWithItsSinceIsNeverRebuilt() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity,
+            "ledger-state.json": String(v1State.dropLast(2)) + ",\"since\":2025}\n",
+        ])
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1.json")))
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+    }
+
+    func testACrashBetweenTheTwoRenamesStillRebuildsAndKeepsTheBackupNamesTogether() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try writeIdentity(r.dataDir, nip: "5265877635", environment: "test")
+        try Data("{\"checkpoint\":\"\(HWM)\"}\n".utf8).write(to: r.dataDir.appendingPathComponent("state.json"))
+        try Data((v1Purchase + v1Sale).utf8).write(to: r.dataDir.appendingPathComponent("ledger.jsonl"))
+        try Data(v1State.utf8).write(to: r.dataDir.appendingPathComponent("ledger-state-v1.json"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1-2.json")))
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2025)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 17)
+        XCTAssertEqual(try ledgerLines(r.dataDir).count, 2)
+    }
+
+    private let versionOneIdentity = "{\"nip\":\"5265877635\",\"environment\":\"test\"}\n"
+
+    func testALedgerMetadataErrorIsReportedAndLeavesTheRunComplete() async throws {
+        let failing = Locked(true)
+        let r = rig(invoices: [fakeInvoice(1)], metadataAnswer: { subject in
+            failing.value && subject == "Subject1" ? FakeDownloadAnswer(status: 500, body: "boom") : nil
+        })
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(first.saved.count, 1)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
+        let problem = try XCTUnwrap(first.ledgerProblem)
+        XCTAssertTrue(problem.hasPrefix("KSeF odpowiedział 500 na POST"), problem)
+        XCTAssertTrue(r.logs.value.contains("ledger Subject1 stopped: \(problem)"))
+        XCTAssertNil(first.salesProblem)
+
+        failing.value = false
+        let second = await KsefCore.run(r.options)
+
+        XCTAssertEqual(second.status, .complete)
+        XCTAssertNil(second.ledgerProblem, "a clean ledger step clears it")
+    }
+
+    func testALedgerWarningSurvivesARateLimitedRunAndGoesWhenTheStepCompletes() async throws {
+        let mode = Locked("error")
+        let r = rig(invoices: [fakeInvoice(1)], metadataAnswer: { subject in
+            guard subject == "Subject1" else { return nil }
+            switch mode.value {
+            case "error": return FakeDownloadAnswer(status: 500, body: "boom")
+            case "limited": return FakeDownloadAnswer(status: 429, headers: ["Retry-After": "900"])
+            default: return nil
+            }
+        })
+
+        let first = await KsefCore.run(r.options)
+        let shown = nextLedgerProblem(previous: nil, after: first)
+        XCTAssertNotNil(shown)
+        XCTAssertFalse(first.ledgerCompleted)
+
+        mode.value = "limited"
+        let second = await KsefCore.run(r.options)
+        XCTAssertNil(second.ledgerProblem)
+        XCTAssertFalse(second.ledgerCompleted)
+        XCTAssertEqual(nextLedgerProblem(previous: shown, after: second), shown, "a rate-limited step has not caught the ledger up")
+
+        mode.value = "clean"
+        let third = await KsefCore.run(r.options)
+        XCTAssertTrue(third.ledgerCompleted)
+        XCTAssertNil(nextLedgerProblem(previous: shown, after: third))
+    }
+
+    func testALedgerStepThatOutlivesTheAccessTokenStopsQuietlyAndTheNextRunFinishes() async throws {
+        let clock = Locked<FakeClock?>(nil)
+        let calls = Locked(0)
+        let r = rig(invoices: [fakeInvoice(1)], metadataAnswer: { _ in
+            // The fourth query, the third of the ledger, is answered so late that the token is about to expire.
+            if calls.update({ $0 += 1; return $0 }) == 4 { clock.value?.sleep(870_000) }
+            return nil
+        })
+        clock.value = r.clock
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertNil(first.ledgerProblem)
+        XCTAssertFalse(first.ledgerCompleted)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 4, "no query goes out with the token about to expire")
+        XCTAssertTrue(r.logs.value.contains("ledger stopped: token expires soon"))
+        XCTAssertNil(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["completeAt"])
+        XCTAssertEqual(nextLedgerProblem(previous: nil, after: first), nil)
+
+        let second = await KsefCore.run(r.options)
+
+        XCTAssertTrue(second.ledgerCompleted)
+        XCTAssertNotNil(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["completeAt"])
+        XCTAssertEqual(
+            try yearSummary(r.snapshotURL), ["text": "2026 netto · wydatki 100,00 PLN · przychody 0,00 PLN", "warning": false] as NSDictionary
+        )
+    }
+
+    func testARebuildWhoseRenameFailsIsReportedAndKeepsTheAnnouncement() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-ledger-problem.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity, "ledger.jsonl": v1Purchase + v1Sale, "ledger-state.json": v1State,
+        ])
+        let ledgerPath = r.dataDir.appendingPathComponent("ledger.jsonl").path
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: ledgerPath)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: ledgerPath) }
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.saved.count, 1)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
+        let problem = try XCTUnwrap(summary.ledgerProblem)
+        XCTAssertTrue(r.logs.value.contains("ledger stopped: \(problem)"))
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: ledgerPath)
+
+        let next = await KsefCore.run(r.options)
+
+        XCTAssertEqual(next.status, .complete)
+        XCTAssertNil(next.ledgerProblem, "the next run finishes the rebuild")
+    }
+
+    func testAVersionTwoRebuildThatStopsAfterTheStateRenameFinishesAtTheNextRun() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-d.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity, "ledger.jsonl": v1Purchase + v1Sale, "ledger-state.json": v1State,
+        ])
+        let ledgerPath = r.dataDir.appendingPathComponent("ledger.jsonl").path
+        // An immutable ledger makes the second rename fail, which stops the upgrade where a crash would.
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: ledgerPath)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: ledgerPath) }
+
+        let stopped = await KsefCore.run(r.options)
+
+        XCTAssertEqual(stopped.status, .complete)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionOneIdentity)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state.json")))
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger.jsonl")), v1Purchase + v1Sale)
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: ledgerPath)
+        let queriesBefore = await metadataQueries(r)
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State), queriesBefore: queriesBefore)
+    }
+
+    func testARebuildStoppedAfterTheStateRenameWithTheMarkerAlreadyVersionOneFinishes() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-e.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionOneIdentity, "ledger.jsonl": v1Purchase + v1Sale, "ledger-state-v1.json": v1State,
+        ])
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State))
+    }
+
+    func testARebuildStoppedAfterBothRenamesWithTheMarkerAlreadyVersionOneFinishes() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], announceMarkURL: root.appendingPathComponent("mark-f.json"))
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionOneIdentity, "ledger-v1.jsonl": v1Purchase + v1Sale, "ledger-state-v1.json": v1State,
+        ])
+
+        try await assertRebuiltOnceThenIdle(r, backups: (v1Purchase + v1Sale, v1State))
+    }
+
+    func testDeletingBothLedgerFilesOfAVersionTwoFolderWithBackupsRestartsFromTheCurrentYear() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try prepareFolderWithoutIdentity(r, files: [
+            "identity.json": versionTwoIdentity, "ledger-v1.jsonl": v1Purchase + v1Sale, "ledger-state-v1.json": v1State,
+        ])
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2026)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state-v1.json")), v1State)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1-2.json")))
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 9)
+    }
+
+    func testTheRebuildOnNewYearsDayStartsAtThePreviousYear() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], start: instant("2027-01-01T10:00:00Z"))
+        try prepareV1Folder(r)
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.status, .complete)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2026)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-v1.jsonl")), v1Purchase + v1Sale)
+        let firstQueries = await metadataQueries(r)
+        XCTAssertEqual(firstQueries, 11)
+
+        _ = await KsefCore.run(r.options)
+
+        let secondQueries = await metadataQueries(r)
+        XCTAssertEqual(secondQueries - firstQueries, 3)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1-2.jsonl")))
+    }
+
+    func testNoUpgradeAfterAFailedLoginOrInADryRun() async throws {
+        let failed = rig(authStatus: FakeAuthStatus(code: 460, description: "Błąd certyfikatu"))
+        let dry = rig(invoices: [fakeInvoice(1)], dryRun: true)
+        for r in [failed, dry] {
+            try prepareV1Folder(r)
+            let identityBefore = try Data(contentsOf: r.dataDir.appendingPathComponent("identity.json"))
+
+            _ = await KsefCore.run(r.options)
+
+            XCTAssertEqual(try Data(contentsOf: r.dataDir.appendingPathComponent("identity.json")), identityBefore)
+            XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger.jsonl")), v1Purchase + v1Sale)
+            XCTAssertEqual(try text(r.dataDir.appendingPathComponent("ledger-state.json")), v1State)
+            XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1.jsonl")))
+            XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-state-v1.json")))
+        }
+    }
+
+    func testANewFolderStartsAtVersionTwoWithoutRebuild() async throws {
+        let r = rig(invoices: [fakeInvoice(1)])
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("identity.json")), versionTwoIdentity)
+        XCTAssertEqual(try jsonObject(r.dataDir.appendingPathComponent("ledger-state.json"))["since"] as? Int, 2026)
+        let queries = await metadataQueries(r)
+        XCTAssertEqual(queries, 9)
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("ledger-v1.jsonl")))
+    }
+
+    private func salesIndexLine(_ n: Int, savedAt: Date) -> String {
+        SalesIndexEntry(
+            ksefNumber: "5265877635-20261101-\(String(format: "%06X", n))123456-AB", invoiceNumber: "FS/\(n)", issueDate: "2026-11-01",
+            buyerType: "Nip", buyerId: "2222222222", buyerName: nil, grossAmount: 1, currency: "PLN",
+            permanentStorageDate: "2026-11-01T09:00:00.0000000+00:00", invoiceHash: "h", file: "sales/2026/11/\(n).xml", savedAt: KsefTime.iso(savedAt)
+        ).jsonLine
+    }
+
+    private func writeSalesIndex(_ r: Rig, _ text: String) throws {
+        try FileManager.default.createDirectory(at: r.dataDir, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: r.dataDir.appendingPathComponent("sales-index.jsonl"))
+    }
+
+    func testSalesComeAfterThePurchaseAnnouncementAndOnlyAfterACompleteDownload() async throws {
+        let box = Locked<FakeKsef?>(nil)
+        let requestsAtNotify = Locked<Int?>(nil)
+        let r = rig(invoices: [fakeInvoice(1), fakeInvoice(2)], salesInvoices: [fakeInvoice(7), fakeInvoice(8)], notify: { _, _ in
+            requestsAtNotify.value = await box.value?.requests.count
+        })
+        box.value = r.fake
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertNil(summary.salesProblem)
+        let paths = await r.fake.requests.map(\.path)
+        func positions(_ ns: [Int]) -> [Int] {
+            ns.compactMap { n in paths.firstIndex(of: "/invoices/ksef/\(fakeInvoice(n).metadata.ksefNumber)") }
+        }
+        XCTAssertEqual(positions([1, 2]).count, 2)
+        XCTAssertEqual(positions([7, 8]).count, 2)
+        let lastPurchase = try XCTUnwrap(positions([1, 2]).max())
+        let firstSale = try XCTUnwrap(positions([7, 8]).min())
+        XCTAssertGreaterThan(firstSale, lastPurchase)
+        XCTAssertGreaterThanOrEqual(firstSale, try XCTUnwrap(requestsAtNotify.value))
+        for n in [7, 8] {
+            XCTAssertEqual(
+                try Data(contentsOf: r.dataDir.appendingPathComponent("sales/2026/11/\(fakeInvoice(n).metadata.ksefNumber).xml")),
+                fakeInvoice(n).xml
+            )
+        }
+
+        let partialRig = rig(
+            invoices: [fakeInvoice(1), fakeInvoice(2)], salesInvoices: [fakeInvoice(7)],
+            downloadStatus: { $0 == fakeInvoice(2).metadata.ksefNumber ? FakeDownloadAnswer(status: 429, headers: ["Retry-After": "900"]) : nil }
+        )
+        let partial = await KsefCore.run(partialRig.options)
+        XCTAssertEqual(partial.status, .partial)
+        let partialPaths = await partialRig.fake.ksefRequests
+        XCTAssertFalse(partialPaths.contains { $0.hasSuffix(fakeInvoice(7).metadata.ksefNumber) })
+        XCTAssertFalse(exists(partialRig.dataDir.appendingPathComponent("sales")))
+    }
+
+    func testTheWidgetIsToldOnceAndBeforeTheFirstSalesDownload() async throws {
+        let sale = fakeInvoice(7).metadata.ksefNumber
+        let told = Locked<Int>(0)
+        let toldAtSale = Locked<[Int]>([])
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], downloadStatus: { number in
+            if number == sale { toldAtSale.update { $0.append(told.value) } }
+            return nil
+        })
+        var options = r.options
+        options.snapshotWritten = { told.update { $0 += 1 } }
+
+        let summary = await KsefCore.run(options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(told.value, 1)
+        XCTAssertEqual(toldAtSale.value, [1])
+    }
+
+    func testTheSnapshotIsWrittenBeforeTheSalesStepAndASalesFailureLeavesItAlone() async throws {
+        let sale = fakeInvoice(7).metadata.ksefNumber
+        let snapshotURL = Locked<URL?>(nil)
+        let seenAtSale = Locked<[Data?]>([])
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)], downloadStatus: { number in
+            guard number == sale else { return nil }
+            seenAtSale.update { $0.append(snapshotURL.value.flatMap { try? Data(contentsOf: $0) }) }
+            return FakeDownloadAnswer(status: 200, body: "tampered")
+        })
+        snapshotURL.value = r.snapshotURL
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertNotNil(summary.salesProblem)
+        let atSale = try XCTUnwrap(seenAtSale.value.first ?? nil)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: atSale) as? [String: Any])
+        XCTAssertEqual(object["status"] as? String, "complete")
+        XCTAssertEqual((object["invoices"] as? [[String: Any]])?.count, 1)
+        XCTAssertNotNil(object["yearSummary"])
+        XCTAssertEqual(try Data(contentsOf: r.snapshotURL), atSale)
+    }
+
+    func testSalesAreNeverAnnounced() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7), fakeInvoice(8)])
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.count, 1)
+        XCTAssertEqual(r.notifications.value.map(\.title), ["KSeF: 1 nowa faktura"])
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("FV/1"))
+        XCTAssertFalse(report.contains("FV/7") || report.contains("FV/8"))
+        let rows = try XCTUnwrap(jsonObject(r.snapshotURL)["invoices"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(try indexLines(r.dataDir).count, 1)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("sales-index.jsonl")).split(separator: "\n").count, 2)
+
+        _ = await KsefCore.run(r.options)
+        XCTAssertEqual(r.notifications.value.count, 1)
+    }
+
+    func testTheHourlyCapCountsSales() async throws {
+        let r = rig(invoices: (1...20).map(fakeInvoice))
+        try writeSalesIndex(r, (1...50).map { salesIndexLine($0, savedAt: START.addingTimeInterval(-600)) }.joined())
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .partial)
+        XCTAssertEqual(summary.reason, "Limit 60 pobrań na godzinę.")
+        XCTAssertEqual(summary.saved.count, 10)
+        XCTAssertEqual(try indexLines(r.dataDir).count, 10)
+    }
+
+    func testAnUnreadableSalesIndexLeavesPurchasesHalfTheHourlyCap() async throws {
+        let r = rig(invoices: (1...40).map(fakeInvoice))
+        try writeSalesIndex(r, "{\"ksefNumber\":\"x\"}\n")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .partial)
+        XCTAssertEqual(summary.reason, "Limit 30 pobrań na godzinę.")
+        XCTAssertEqual(summary.saved.count, 30)
+        XCTAssertEqual(try indexLines(r.dataDir).count, 30)
+    }
+
+    func testSalesIndexLinesFromTheFutureDoNotBlockDownloads() async throws {
+        let r = rig(invoices: (1...5).map(fakeInvoice))
+        try writeSalesIndex(r, (1...60).map { salesIndexLine($0, savedAt: START.addingTimeInterval(86_400)) }.joined())
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.saved.count, 5)
+    }
+
+    func testASalesDownloadProblemReachesTheSummaryButNeverTheRunOutcome() async throws {
+        let sale = fakeInvoice(7).metadata.ksefNumber
+        let r = rig(salesInvoices: [fakeInvoice(7)], downloadStatus: { $0 == sale ? FakeDownloadAnswer(status: 200, body: "tampered") : nil })
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.salesProblem, "Skrót pobranej faktury \(sale) nie zgadza się z metadanymi KSeF")
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertFalse(exists(reportURL(r.dataDir)))
+        XCTAssertEqual(try jsonObject(r.snapshotURL)["status"] as? String, "complete")
+        XCTAssertTrue(r.logs.value.contains("sales skipped \(quoted(sale)): Skrót pobranej faktury \(sale) nie zgadza się z metadanymi KSeF"))
+    }
+
+    func testSalesInvoicesThatFailedBeforeAreTriedAfterTheNewerOnes() async throws {
+        let sales = (1...6).map(fakeInvoice)
+        let failing = Set(sales.prefix(3).map(\.metadata.ksefNumber))
+        let stillFailing = Locked(true)
+        let r = rig(salesInvoices: sales, downloadStatus: { number in
+            stillFailing.value && failing.contains(number) ? FakeDownloadAnswer(status: 200, body: "tampered") : nil
+        })
+        func order(since: Int) async -> [String] {
+            await r.fake.ksefRequests.dropFirst(since).map { String($0.dropFirst("/invoices/ksef/".count)) }
+        }
+        func saleFile(_ n: Int) -> URL { r.dataDir.appendingPathComponent("sales/2026/11/\(sales[n - 1].metadata.ksefNumber).xml") }
+
+        let first = await KsefCore.run(r.options)
+
+        XCTAssertEqual(first.salesSkipped, sales.prefix(3).map(\.metadata.ksefNumber))
+        let firstOrder = await order(since: 0)
+        XCTAssertEqual(firstOrder, sales.prefix(3).map(\.metadata.ksefNumber))
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("sales")))
+
+        var options = r.options
+        options.salesFailedBefore = Set(first.salesSkipped)
+        let secondStart = await r.fake.ksefRequests.count
+
+        let second = await KsefCore.run(options)
+
+        let secondOrder = await order(since: secondStart)
+        XCTAssertEqual(secondOrder, (sales.suffix(3) + sales.prefix(3)).map(\.metadata.ksefNumber))
+        XCTAssertEqual(second.salesSkipped, sales.prefix(3).map(\.metadata.ksefNumber))
+        for n in 4...6 { XCTAssertEqual(try Data(contentsOf: saleFile(n)), sales[n - 1].xml) }
+        XCTAssertFalse(exists(saleFile(1)))
+
+        stillFailing.value = false
+        let thirdStart = await r.fake.ksefRequests.count
+
+        let third = await KsefCore.run(options)
+
+        let thirdOrder = await order(since: thirdStart)
+        XCTAssertEqual(thirdOrder, sales.prefix(3).map(\.metadata.ksefNumber))
+        XCTAssertEqual(third.salesSkipped, [])
+        XCTAssertNil(third.salesProblem)
+        for n in 1...3 { XCTAssertEqual(try Data(contentsOf: saleFile(n)), sales[n - 1].xml) }
+    }
+
+    func testTheSalesFailureMemoryNeverReordersThePurchases() async throws {
+        let purchases = [fakeInvoice(1), fakeInvoice(2)]
+        let r = rig(invoices: purchases)
+        var options = r.options
+        options.salesFailedBefore = [purchases[0].metadata.ksefNumber]
+
+        let summary = await KsefCore.run(options)
+
+        XCTAssertEqual(summary.saved.map(\.ksefNumber), purchases.map(\.metadata.ksefNumber))
+        let requested = await r.fake.ksefRequests
+        XCTAssertEqual(requested, purchases.map { "/invoices/ksef/\($0.metadata.ksefNumber)" })
+    }
+
+    func testAnUnreadableSalesIndexNeverBlocksPurchases() async throws {
+        let r = rig(invoices: [fakeInvoice(1)], salesInvoices: [fakeInvoice(7)])
+        try writeSalesIndex(r, "{\"ksefNumber\":\"x\"}\n")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(summary.saved.count, 1)
+        XCTAssertEqual(summary.salesProblem, "Uszkodzony plik sales-index.jsonl, linia 1")
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("sales-index.jsonl")), "{\"ksefNumber\":\"x\"}\n")
+        XCTAssertFalse(exists(r.dataDir.appendingPathComponent("sales")))
+    }
+
+    func testATornSalesIndexLineIsNotedInTheReport() async throws {
+        let r = rig()
+        try writeSalesIndex(r, salesIndexLine(1, savedAt: START.addingTimeInterval(-7200)) + "{\"ksefNumber\":")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Usunięto uszkodzoną ostatnią linię pliku sales-index.jsonl."))
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertEqual(try text(r.dataDir.appendingPathComponent("sales-index.jsonl")), salesIndexLine(1, savedAt: START.addingTimeInterval(-7200)))
     }
 
     private let setupMessage = "Brak hasła klucza w Pęku kluczy (usługa local.ksef-daily-fetch.KsefWidget, konto key-password)"
@@ -1186,6 +1887,113 @@ final class RunTests: XCTestCase {
         XCTAssertEqual(requests, 0)
     }
 
+    private func writeIndex(_ r: Rig, _ numbers: [Int], tail: String = "") throws {
+        let lines = try indexLines(r.dataDir)
+        let byInvoice = Dictionary(uniqueKeysWithValues: zip([1, 2, 3, 4], lines))
+        try Data((numbers.map { byInvoice[$0]! + "\n" }.joined() + tail).utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
+    }
+
+    func testAMarkCountsRawLinesSoADuplicateDoesNotHideANewInvoice() async throws {
+        let r = rig(announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2, 3], markLines: nil)
+        try writeIndex(r, [1, 1, 2, 3])
+        try writeAnnounceMark(AnnounceMark(dataDir: r.dataDir.path, indexLines: 3), to: try XCTUnwrap(r.options.announceMarkURL))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/3"])
+        XCTAssertEqual(r.notifications.value.map(\.message), ["Sprzedawca 3: 300,50 PLN"])
+        XCTAssertEqual(mark(r)?.indexLines, 4)
+    }
+
+    func testADuplicateAndANewLineAfterTheMarkAnnounceOnlyTheNewOne() async throws {
+        let r = rig(announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2, 3], markLines: nil)
+        try writeIndex(r, [1, 2, 1, 3])
+        try writeAnnounceMark(AnnounceMark(dataDir: r.dataDir.path, indexLines: 2), to: try XCTUnwrap(r.options.announceMarkURL))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.saved.map(\.invoiceNumber), ["FV/3"])
+        XCTAssertEqual(r.notifications.value.count, 1)
+        XCTAssertEqual(mark(r)?.indexLines, 4)
+    }
+
+    func testATornTailAfterTheMarkAnnouncesNothingAndKeepsTheMark() async throws {
+        let r = rig(announceMarkURL: markURL())
+        try prepare(r, saved: [1, 2], markLines: 2)
+        try writeIndex(r, [1, 2], tail: "{\"ksefNumber\":")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertEqual(try indexLines(r.dataDir).count, 2)
+        XCTAssertTrue(try text(r.dataDir.appendingPathComponent("index.jsonl")).hasSuffix("\n"))
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Usunięto uszkodzoną ostatnią linię pliku index.jsonl."))
+        XCTAssertEqual(mark(r)?.indexLines, 2)
+    }
+
+    func testATornIndexLineIsNotedInTheReport() async throws {
+        let r = rig()
+        try prepare(r, saved: [1, 2], markLines: nil)
+        try writeIndex(r, [1, 2], tail: "{\"ksefNumber\":")
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .complete)
+        XCTAssertEqual(r.notifications.value.count, 0)
+        let report = try text(reportURL(r.dataDir))
+        XCTAssertTrue(report.contains("Status: zakończone"))
+        XCTAssertTrue(report.contains("Usunięto uszkodzoną ostatnią linię pliku index.jsonl."))
+        XCTAssertTrue(r.logs.value.contains("dropped a torn last line of index.jsonl"))
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(reportURL(r.dataDir)).components(separatedBy: "Usunięto uszkodzoną").count, 2)
+    }
+
+    func testAQuitBeforeAnythingWasSavedStillReportsATornLineButStaysQuiet() async throws {
+        let quit = Locked(true)
+        let r = rig(invoices: [fakeInvoice(1)], stopRequested: { quit.value })
+        try prepare(r, saved: [], markLines: nil)
+        try Data("{\"ksefNumber\":".utf8).write(to: r.dataDir.appendingPathComponent("index.jsonl"))
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .partial)
+        XCTAssertEqual(r.notifications.value.count, 0)
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Usunięto uszkodzoną ostatnią linię pliku index.jsonl."))
+    }
+
+    func testARefusedFolderKeepsItsTornIndexLine() async throws {
+        let r = rig(invoices: [fakeInvoice(1)])
+        try writeIdentity(r.dataDir, nip: "1111111111", environment: "test")
+        let index = r.dataDir.appendingPathComponent("index.jsonl")
+        let torn = Data("{\"ksefNumber\":".utf8)
+        try torn.write(to: index)
+
+        let summary = await KsefCore.run(r.options)
+
+        XCTAssertEqual(summary.status, .failed)
+        XCTAssertEqual(try Data(contentsOf: index), torn)
+    }
+
+    func testATornLedgerLineIsNotedInTheReportToo() async throws {
+        let r = rig(invoices: [fakeInvoice(1)])
+        _ = await KsefCore.run(r.options)
+        let ledger = r.dataDir.appendingPathComponent("ledger.jsonl")
+        let intact = try text(ledger)
+        try append(Data("{\"ksefNumber\":".utf8), to: ledger)
+
+        _ = await KsefCore.run(r.options)
+
+        XCTAssertEqual(try text(ledger), intact)
+        XCTAssertTrue(try text(reportURL(r.dataDir)).contains("Usunięto uszkodzoną ostatnią linię pliku ledger.jsonl."))
+        XCTAssertTrue(r.logs.value.contains("dropped a torn last line of ledger.jsonl"))
+        XCTAssertEqual(r.notifications.value.count, 1)
+    }
+
     func testAMarkThatCannotBeWrittenIsLoggedAndTheRunCompletes() async throws {
         let blocker = root.appendingPathComponent("file-not-dir")
         try Data().write(to: blocker)
@@ -1291,5 +2099,6 @@ final class RunTests: XCTestCase {
         let queries = await metadataQueries(r)
         XCTAssertEqual(queries, 1)
         XCTAssertTrue(r.logs.value.contains("ledger stopped: quit"))
+        XCTAssertNil(summary.ledgerProblem, "a quit is no problem")
     }
 }

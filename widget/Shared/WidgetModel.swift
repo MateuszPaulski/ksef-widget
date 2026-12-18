@@ -83,7 +83,7 @@ struct WidgetModel: Equatable {
             seller: sellerDisplayName(invoice.seller, nip: invoice.sellerNip, limit: 200),
             amount: invoice.amount,
             date: day.count == 3 ? "\(day[2]).\(day[1])" : invoice.issueDate,
-            url: URL(string: invoice.viewUrl).flatMap { KsefLink.isAllowed($0) ? $0 : nil }
+            url: KsefLink.allowedURL(invoice.viewUrl)
         )
     }
 }

@@ -7,6 +7,7 @@ private let attemptIntervalMs = 60_000
 
 /// Sends a correcting and a EUR invoice to KSeF TEST to learn the real sign and currency conventions of the metadata
 /// the ledger sums. Query budget for the seller's NIP: attempt 1 is 1 download + 4 + 4 ledger = 9, attempt 2 is 3.
+/// The seller also sends two buyers without a NIP (EU VAT number, no identifier) to learn how KSeF reports them.
 final class SummaryProbeE2ETests: XCTestCase {
     func testACorrectionIsNegativeAndAForeignInvoiceKeepsItsCurrency() async throws {
         continueAfterFailure = false
@@ -46,6 +47,12 @@ final class SummaryProbeE2ETests: XCTestCase {
         let foreign = try await sendTestInvoice(
             http: http, accessToken: token, xml: invoiceTemplate("fa3-invoice-eur.xml", replacing: values()), sleep: wait)
         trace("sent EUR invoice \(foreign.ksefNumber)")
+        let euBuyer = try await sendTestInvoice(
+            http: http, accessToken: token, xml: invoiceTemplate("fa3-invoice-eu-buyer.xml", replacing: values()), sleep: wait)
+        trace("sent EU buyer invoice \(euBuyer.ksefNumber)")
+        let anonymous = try await sendTestInvoice(
+            http: http, accessToken: token, xml: invoiceTemplate("fa3-invoice-no-buyer-id.xml", replacing: values()), sleep: wait)
+        trace("sent no-identifier invoice \(anonymous.ksefNumber)")
 
         await wait(hwmLagMs)
 
@@ -62,10 +69,10 @@ final class SummaryProbeE2ETests: XCTestCase {
             let result = await KsefCore.run(options)
             trace("attempt \(attempt): status=\(result.status.rawValue) reason=\(result.reason ?? "-")")
             lines = try ledgerLines(dataDir)
-            if lines.count == 3 { break }
+            if lines.count == 5 { break }
         }
         for line in lines { trace("ledger \(String(decoding: try JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]), as: UTF8.self))") }
-        guard lines.count == 3 else {
+        guard lines.count == 5 else {
             throw KsefError("ledger has \(lines.count) lines after \(maxAttempts) attempts\n\(logs.value.joined(separator: "\n"))")
         }
 
@@ -79,9 +86,20 @@ final class SummaryProbeE2ETests: XCTestCase {
         XCTAssertEqual(foreignLine["currency"] as? String, "EUR")
         XCTAssertEqual(foreignLine["netAmount"] as? Double, 100)
         XCTAssertEqual(foreignLine["grossAmount"] as? Double, 123)
+        let euLine = try XCTUnwrap(byNumber[euBuyer.ksefNumber])
+        trace("EU buyer counterpartyType=\(euLine["counterpartyType"] ?? "-") counterpartyId=\(euLine["counterpartyId"] ?? "-") counterpartyName=\(euLine["counterpartyName"] ?? "-")")
+        XCTAssertEqual(euLine["counterpartyType"] as? String, "VatUe")
+        XCTAssertEqual(euLine["counterpartyName"] as? String, "Kunde Testowy GmbH")
+        let anonymousLine = try XCTUnwrap(byNumber[anonymous.ksefNumber])
+        trace("no-identifier buyer counterpartyType=\(anonymousLine["counterpartyType"] ?? "-") counterpartyId=\(anonymousLine["counterpartyId"] ?? "-") counterpartyName=\(anonymousLine["counterpartyName"] ?? "-")")
+        XCTAssertEqual(anonymousLine["counterpartyType"] as? String, "None")
+        XCTAssertEqual(anonymousLine["counterpartyName"] as? String, "Jan Testowy")
+        for line in lines where line["counterpartyType"] as? String == "Nip" {
+            trace("NIP buyer counterpartyType=Nip counterpartyId=\(line["counterpartyId"] ?? "-") counterpartyName=\(line["counterpartyName"] ?? "-")")
+        }
         trace("EUR vatAmount=\(foreignLine["vatAmount"] ?? "?") (98.42 means PLN, 23 means EUR)")
 
         let summary = try snapshotYearSummary(snapshotURL)
-        XCTAssertEqual(summary.text, "\(issueDate.prefix(4)) netto · wydatki 0,00 PLN · przychody 0,00 PLN + 100,00 EUR")
+        XCTAssertEqual(summary.text, "\(issueDate.prefix(4)) netto · wydatki 0,00 PLN · przychody 87,20 PLN + 100,00 EUR")
     }
 }

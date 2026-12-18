@@ -576,6 +576,23 @@ ADR-0013's file stays untouched. Only its index row's status names the records t
 
 No ADR for UI or for the exclusion list: a private, optional file affecting only an estimate.
 
+### 7.15 Amendments from the PR B reviews (2026-12-17)
+
+These win over the text above where they differ.
+
+- **Announce mark.** It counts complete raw lines of `index.jsonl`, duplicates included, a cut torn tail excluded.
+- **Rebuild rule.** As amended in ADR-0018: also a folder without `identity.json` but with ledger files, and a version-2 folder whose `ledger-state.json` lost `since`. An interrupted upgrade (version 1, no ledger files, a `ledger-v1*` backup) still starts from the previous year. `ledger-state.json` is moved aside before `ledger.jsonl`, and a version-2 folder is marked version 1 first, so a stop between the steps is finished by the next run.
+- **Appends** start on their own line when the file does not end with a newline.
+- **Run order.** Purchases, announcement, ledger, snapshot (the widget is reloaded right then), sales XML.
+- **Sales XML.** The skip rule (invoices that failed before are tried after the others), the quiet stop on a rate limit and the cap of 30 with an unreadable sales index are in ADR-0019's amendment. Download counts ignore index lines dated in the future.
+- **Top lists.** After the five largest parties one more row, `Pozostali dostawcy` or `Pozostali klienci`, holds every other invoice of the year, so each purchase can be left out of the estimate. No party is dropped for a zero total. Ties end with the party's identifier.
+- **Party labels.** A name with nothing visible falls back to the identifier label, which is then shown once.
+- **Invoice rows.** The amount is its own column. A row links to KSeF only when its issue date and hash have the expected shape. A currency that is not three capital letters is shown as `?`.
+- **Sums.** An overflowing sum makes the summary unavailable (`Uszkodzony plik ledger.jsonl`), never a crash.
+- **Ledger step.** A ledger step that stops on an error other than a rate limit is a health warning and an orange notice in the window: `Podsumowanie nie zostało zaktualizowane: <reason>`. It is kept in memory, like the sales problem, and cleared only when a ledger step completes. When the access token is about to expire, the purchase step ends the download as partial (`Token dostępu wkrótce wygaśnie.`, announced) and the sales step stops without a log line or a problem; the ledger step sends the first query of each subject whatever the token's remaining time, then stops quietly (log line `ledger stopped: token expires soon`, no problem) and resumes in the next run. A token that has really expired by a subject's first query answers 401 there, which is an error stop and shows the warning until a later ledger step completes (normally the next hourly run).
+- **Exclusions.** A failed write shows `Nie udało się zapisać zmiany „Pomiń w szacunku”: <reason>` in the window.
+- **Accepted limits.** The invoice folder is trusted against other local software (symlinks inside it are followed). A `since` edited by hand fetches nothing (the ledger resumes from its checkpoint) and only changes which years the summary claims to cover. The sales problem is not persisted. The first-query exemption does not cover a window's later pages (more than 250 invoices on one side in a 90-day window, or a truncated result), so under a clock minutes ahead of KSeF's such a window cannot finish; unlikely at a sole proprietor's volumes.
+
 ## 8. Risks
 
 - **P1:** the at-least-once rule can repeat an announcement after a crash at the exact wrong moment. The 8-second quit bound can cut a long rate-limit wait; the mark covers it.

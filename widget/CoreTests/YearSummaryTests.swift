@@ -56,6 +56,21 @@ final class YearSummaryTests: XCTestCase {
         )
     }
 
+    func testAnUnexpectedCurrencyIsShownAsAQuestionMarkInTheYearLine() throws {
+        let one = try folder([entry(.buyer, "2026-11-20", net: 43.6), entry(.seller, "2026-10-02", net: 500, currency: "eur")])
+        XCTAssertEqual(
+            yearSummary(dataDir: one, ledgerCompleted: true, now: NOW),
+            YearSummaryLine(text: "2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN + 500,00 ?", warning: false)
+        )
+
+        let two = try folder([entry(.seller, "2026-10-02", net: 500, currency: "eur"), entry(.seller, "2026-10-03", net: 700, currency: "X\u{202E}Y")])
+        XCTAssertEqual(
+            yearSummary(dataDir: two, ledgerCompleted: true, now: NOW),
+            YearSummaryLine(text: "2026 netto · wydatki 0,00 PLN · przychody 0,00 PLN + 700,00 ? + 500,00 ?", warning: false),
+            "two different bad codes stay two sums, in the order of the raw codes"
+        )
+    }
+
     func testBehindShowsStanNaRightAfterTheYear() throws {
         let line = yearSummary(dataDir: try folder(yearsLines()), ledgerCompleted: false, now: NOW)
 

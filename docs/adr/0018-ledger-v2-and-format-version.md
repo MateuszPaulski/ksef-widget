@@ -1,7 +1,7 @@
 # ADR-0018 — Ledger v2 lines, a folder format version, a rebuild from the previous year, dedupe on read and a tolerated torn last line
 
 Date: 2026-12-15
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -44,5 +44,12 @@ This amends ADR-0013's line format and its append-only rule (the one-time rename
 **Cost.** The upgrade run spends up to 17 metadata queries, 19 from 22 December, 11 in January. The summary line says "w przygotowaniu" until both sides complete once. The v1 files stay as a backup.
 
 **Rollback.** A rollback to the installed build reads the v2 lines and ignores `formatVersion`. It rewrites `ledger-state.json` without `since`, so the previous year is hidden until the next rebuild.
+
+**Amendment (2026-12-17, from a rollback probe and the reviews).** No rebuild followed such a rollback on its own: the returning build pinned `since` to the current year and kept the old-shape lines the installed build had appended. The rebuild rule is therefore wider than the upgrade above. The ledger files are moved aside (`ledger-state.json` first, then `ledger.jsonl`) and rebuilt from the previous year when ledger files exist and any of these holds:
+- the identity is version 1;
+- there is no `identity.json`;
+- the identity is version 2 and `ledger-state.json` has no `since`, which only a build without `since` writes.
+
+A version-2 folder is marked version 1 before the first rename, so a stop between the steps is finished by the next run. A later backup gets the next free suffix (`ledger-v1-2.jsonl`). The cost is that of the upgrade. A refusal of a newer folder still appends the run's failure section to that folder's report, as every refused folder does.
 
 **Counterparty shapes.** They are stored verbatim, so a different shape on PROD needs no migration.

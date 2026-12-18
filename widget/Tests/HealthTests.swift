@@ -6,11 +6,12 @@ final class HealthTests: XCTestCase {
 
     private func facts(
         runStartedAt: Date? = nil, notificationsAllowed: Bool? = true, alertStyleNone: Bool = false,
-        loginItem: LoginItemFact = .enabled, credential: CredentialFact? = nil
+        loginItem: LoginItemFact = .enabled, credential: CredentialFact? = nil, salesProblem: String? = nil,
+        ledgerProblem: String? = nil
     ) -> HealthFacts {
         HealthFacts(
             runStartedAt: runStartedAt, notificationsAllowed: notificationsAllowed, alertStyleNone: alertStyleNone,
-            loginItem: loginItem, credential: credential
+            loginItem: loginItem, credential: credential, salesProblem: salesProblem, ledgerProblem: ledgerProblem
         )
     }
 
@@ -34,6 +35,59 @@ final class HealthTests: XCTestCase {
             "KSeF nie uruchomi się po zalogowaniu — włącz to w Ustawieniach…",
         ])
         XCTAssertEqual(issues.map(\.severity), [.error, .error, .error, .warning, .error, .warning, .warning])
+    }
+
+    func testSalesProblemIsAWarning() {
+        let all = facts(
+            notificationsAllowed: false, credential: CredentialFact(menuLine: "Certyfikat KSeF wygasa za 5 dni (31.12.2026 19:29)", expired: false),
+            salesProblem: "Skrót pobranej faktury X nie zgadza się z metadanymi KSeF"
+        )
+
+        let issues = health(.success(Fixtures.snapshot()), facts: all, now: Fixtures.now)
+
+        XCTAssertEqual(issues.map(\.kind), [.credentialExpiring, .salesDownload, .notificationsOff])
+        XCTAssertEqual(issues[1], HealthIssue(
+            kind: .salesDownload, text: "Nie pobrano faktur sprzedaży: Skrót pobranej faktury X nie zgadza się z metadanymi KSeF", severity: .warning
+        ))
+        XCTAssertFalse(iconWarns([issues[1]]))
+    }
+
+    func testSalesProblemTextIsDisplaySafe() {
+        let hostile = health(.success(Fixtures.snapshot()), facts: facts(salesProblem: "a\u{202E}b\nc"), now: Fixtures.now)
+        XCTAssertEqual(hostile.map(\.text), ["Nie pobrano faktur sprzedaży: ab c"])
+
+        let invisible = health(.success(Fixtures.snapshot()), facts: facts(salesProblem: "\u{200E}"), now: Fixtures.now)
+        XCTAssertEqual(invisible.map(\.text), ["Nie pobrano faktur sprzedaży."])
+
+        XCTAssertEqual(health(.success(Fixtures.snapshot()), facts: facts(), now: Fixtures.now), [])
+        XCTAssertEqual(health(.success(Fixtures.snapshot()), facts: nil, now: Fixtures.now), [])
+    }
+
+    func testLedgerProblemIsAWarningRightAfterTheSalesOne() {
+        let all = facts(
+            notificationsAllowed: false, credential: CredentialFact(menuLine: "Certyfikat KSeF wygasa za 5 dni (31.12.2026 19:29)", expired: false),
+            salesProblem: "S", ledgerProblem: "KSeF odpowiedział 500 na POST /invoices/query/metadata: boom"
+        )
+
+        let issues = health(.success(Fixtures.snapshot()), facts: all, now: Fixtures.now)
+
+        XCTAssertEqual(issues.map(\.kind), [.credentialExpiring, .salesDownload, .ledgerUpdate, .notificationsOff])
+        XCTAssertEqual(issues[2], HealthIssue(
+            kind: .ledgerUpdate, text: "Podsumowanie nie zostało zaktualizowane: KSeF odpowiedział 500 na POST /invoices/query/metadata: boom",
+            severity: .warning
+        ))
+        XCTAssertFalse(iconWarns([issues[2]]))
+    }
+
+    func testLedgerProblemTextIsDisplaySafe() {
+        let hostile = health(.success(Fixtures.snapshot()), facts: facts(ledgerProblem: "a\u{202E}b\nc"), now: Fixtures.now)
+        XCTAssertEqual(hostile.map(\.text), ["Podsumowanie nie zostało zaktualizowane: ab c"])
+
+        let long = health(.success(Fixtures.snapshot()), facts: facts(ledgerProblem: String(repeating: "x", count: 300)), now: Fixtures.now)
+        XCTAssertEqual(long.map(\.text), ["Podsumowanie nie zostało zaktualizowane: " + String(repeating: "x", count: 199) + "…"])
+
+        let invisible = health(.success(Fixtures.snapshot()), facts: facts(ledgerProblem: "\u{200E}"), now: Fixtures.now)
+        XCTAssertEqual(invisible.map(\.text), ["Podsumowanie nie zostało zaktualizowane."])
     }
 
     func testWidgetUsesTheSnapshotOnly() {

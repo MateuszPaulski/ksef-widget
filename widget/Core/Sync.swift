@@ -4,7 +4,7 @@ import Foundation
 private let maxWindowDays: Int64 = 90
 let maxDownloadsPerHour = 60
 private let hourMillis: Int64 = 3_600_000
-private let minDownloadIntervalMs = 4_000
+let minDownloadIntervalMs = 4_000
 private let tokenMarginMs: Int64 = 60_000
 // KSeF error code: `from` is later than the HWM, i.e. nothing has been settled yet.
 private let fromAfterHwmCode = "21183"
@@ -68,6 +68,8 @@ struct SyncDeps {
     let sleep: @Sendable (Int) async -> Void  // milliseconds
     let onSaved: (InvoiceMetadata) -> Void
     var stopRequested: @Sendable () -> Bool = { false }
+    /// Downloads allowed in the rolling hour, both indexes counted.
+    var hourlyCap = maxDownloadsPerHour
 }
 
 enum SyncOutcome: Equatable {
@@ -112,6 +114,22 @@ func walkWindows(
     }
 }
 
+func verifyInvoiceHash(_ bytes: Data, ksefNumber: String, expected: String) throws {
+    guard Data(SHA256.hash(data: bytes)).base64EncodedString() == expected else {
+        throw KsefError("Skrót pobranej faktury \(ksefNumber) nie zgadza się z metadanymi KSeF")
+    }
+}
+
+func downloadsInLastHour(_ store: any SyncStore, now: Date) -> Int {
+    store.savedSince(now.addingTimeInterval(-Double(hourMillis) / 1000))
+}
+
+/// False when `validUntil` does not parse; `now` is read only when it does.
+func tokenExpiresSoon(_ validUntil: String, now: () -> Date) -> Bool {
+    guard let until = KsefTime.millis(validUntil) else { return false }
+    return until - KsefTime.millis(now()) < tokenMarginMs
+}
+
 func syncInvoices(_ deps: SyncDeps) async throws -> SyncOutcome {
     let store = deps.store
     var lastDownloadAt: Int64?
@@ -128,8 +146,7 @@ func syncInvoices(_ deps: SyncDeps) async throws -> SyncOutcome {
                 guard invoice.issueDate.wholeMatch(of: issueDatePattern) != nil else {
                     throw KsefError("Nieprawidłowa data wystawienia w odpowiedzi API: \(quoted(invoice.issueDate))")
                 }
-                if let validUntil = KsefTime.millis(deps.tokenValidUntil),
-                   validUntil - KsefTime.millis(deps.now()) < tokenMarginMs {
+                if tokenExpiresSoon(deps.tokenValidUntil, now: deps.now) {
                     return .partial("Token dostępu wkrótce wygaśnie.")
                 }
                 if let last = lastDownloadAt {
@@ -137,14 +154,12 @@ func syncInvoices(_ deps: SyncDeps) async throws -> SyncOutcome {
                     if wait > 0 { await deps.sleep(Int(wait)) }
                 }
                 // Counted after the pause, against the current time: KSeF's limit is a rolling hour across runs.
-                if store.savedSince(deps.now().addingTimeInterval(-Double(hourMillis) / 1000)) >= maxDownloadsPerHour {
-                    return .partial("Limit \(maxDownloadsPerHour) pobrań na godzinę.")
+                if downloadsInLastHour(store, now: deps.now()) >= deps.hourlyCap {
+                    return .partial("Limit \(deps.hourlyCap) pobrań na godzinę.")
                 }
                 lastDownloadAt = KsefTime.millis(deps.now())
                 let bytes = try await deps.download(invoice.ksefNumber)
-                guard Data(SHA256.hash(data: bytes)).base64EncodedString() == invoice.invoiceHash else {
-                    throw KsefError("Skrót pobranej faktury \(invoice.ksefNumber) nie zgadza się z metadanymi KSeF")
-                }
+                try verifyInvoiceHash(bytes, ksefNumber: invoice.ksefNumber, expected: invoice.invoiceHash)
                 try store.saveInvoice(invoice, xml: bytes)
                 deps.onSaved(invoice)
             }
