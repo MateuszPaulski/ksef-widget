@@ -9,7 +9,7 @@ func forbiddenSourceLines(in text: String) -> [String] {
 
 /// Every way the app could put something on a pasteboard, drag it or share it, other than through `PlainTextPasteboard`.
 let pasteboardTokens = [
-    "NSPasteboard", "setString(", ".pasteboard", ".onCopyCommand", ".draggable", "NSItemProvider", "ShareLink", "NSSharingService",
+    "NSPasteboard", "setString(", ".pasteboard", ".onCopyCommand", ".draggable", ".onDrag(", ".copyable(", ".cuttable(", "NSItemProvider", "ShareLink", "NSSharingService",
     "writeObjects(", "setData(", ".rtf", ".html", "NSPasteboard.PasteboardType(",
 ]
 
@@ -64,6 +64,9 @@ final class SourceCheckTests: XCTestCase {
     func testThePasteboardMatcherCatchesEveryRoute() {
         for token in pasteboardTokens {
             XCTAssertTrue(forbiddenPasteboardTokens(in: "let x = y\(token) // z").contains(token), token)
+        }
+        for snippet in ["Text(x).copyable([x])", "List {}.cuttable(for: X.self) { [] }", "Text(x).onDrag { provider }"] {
+            XCTAssertFalse(forbiddenPasteboardTokens(in: snippet).isEmpty, snippet)
         }
         XCTAssertEqual(forbiddenPasteboardTokens(in: "let plain = PlainTextPasteboard.general\nplain.write(text)"), [])
     }

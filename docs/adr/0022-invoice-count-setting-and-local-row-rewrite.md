@@ -9,7 +9,7 @@ ADR-0006 fixed "the newest 8" for the menu and the widget. The owner wants one s
 
 ## Decision
 
-1. **The setting.** `settings.json` gains the optional `visibleInvoices` (1–20; missing means 8). It is clamped on read and never refused, because `Settings.validate` failing would make the whole file "damaged" and stop every run. It is written last, and only when set (ADR-0015).
+1. **The setting.** `settings.json` gains the optional `visibleInvoices` (1–20; missing means 8). An out-of-range value is clamped on read and never refused, and a value of the wrong type (text, a fraction, `null`, `true`, overflow) is read as missing, that is 8, because `Settings.validate` failing would make the whole file "damaged" and stop every run. It is written last, and only when set (ADR-0015).
 2. **The snapshot carries exactly that many newest invoices; no snapshot key is added.**
    - The menu lists every row it finds.
    - The widget shows min(rows, what its size fits): the medium widget 3 less the banner and the footer, the large one 8.
