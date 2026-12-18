@@ -69,7 +69,7 @@ final class InvoiceWindowController {
     private let openLink: (URL) -> Void
     private let openFolder: (URL) -> Void
     private let settings: () -> KsefCore.Settings?
-    private let pasteboard: PlainTextPasteboard
+    private let plainText: PlainTextPasteboard
     private var resetCopied: Task<Void, Never>?
     private var window: NSWindow?
     private var refs: [InvoiceRef] = []
@@ -87,7 +87,7 @@ final class InvoiceWindowController {
         self.openLink = openLink
         self.openFolder = openFolder
         self.settings = settings
-        self.pasteboard = pasteboard
+        plainText = pasteboard
     }
 
     /// A new request replaces the refs the window holds.
@@ -132,11 +132,11 @@ final class InvoiceWindowController {
     // MARK: copy
 
     private func copyKsefNumber(_ document: InvoiceDocument) {
-        if pasteboard.writeKsefNumber(document.ksefNumber) { flash(.ksefNumber) }
+        if plainText.writeKsefNumber(document.ksefNumber) { flash(.ksefNumber) }
     }
 
     private func copyInvoice(_ document: InvoiceDocument) {
-        pasteboard.write(invoicePlainText(document))
+        plainText.write(invoicePlainText(document))
         flash(.invoice)
     }
 

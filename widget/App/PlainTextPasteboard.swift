@@ -6,7 +6,9 @@ import KsefCore
 struct PlainTextPasteboard {
     static var general: PlainTextPasteboard { PlainTextPasteboard(pasteboard: .general) }
 
-    let pasteboard: NSPasteboard
+    private let pasteboard: NSPasteboard
+
+    init(pasteboard: NSPasteboard) { self.pasteboard = pasteboard }
 
     func write(_ text: String) {
         pasteboard.clearContents()

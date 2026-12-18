@@ -26,7 +26,7 @@ A personal macOS tool: `KSeF.app`, a native menu-bar app that every hour fetches
 - Never commit `config.json`, keys, certificates or an invoice folder. Never print or log tokens, passwords or key material.
 - The snapshot path lives in three places that change together: `widget/Core/AppPaths.swift`, `widget/Extension/Extension.entitlements` and `widget/Shared/Snapshot.swift`.
 - Tests never write under the real home: `run()` takes `snapshotURL` and `AppPaths(home:)` takes a temp folder.
-- The pasteboard is written only through `PlainTextPasteboard` (one plain-text item, never RTF or HTML), and a KSeF number only after `copyableKsefNumber` accepts it.
+- The app's own copy actions (the buttons, ⇧⌘C, the menu's ⌃ row) write the pasteboard only through `PlainTextPasteboard` (one plain-text item, never RTF or HTML), and a KSeF number only after `copyableKsefNumber` accepts it; `SourceCheckTests` forbids every other pasteboard, drag and share API in `widget/App/` and `widget/Shared/`. The system ⌘C of a text selection is written by macOS, not by the app, and may carry styled text of the same characters (never a link: all invoice text is `Text(verbatim:)`).
 - Refer to the owner as "they" or "the owner".
 
 ## Before handing work to the owner

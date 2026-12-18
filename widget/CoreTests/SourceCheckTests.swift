@@ -7,6 +7,16 @@ func forbiddenSourceLines(in text: String) -> [String] {
     }
 }
 
+/// Every way the app could put something on a pasteboard, drag it or share it, other than through `PlainTextPasteboard`.
+let pasteboardTokens = [
+    "NSPasteboard", "setString(", ".pasteboard", ".onCopyCommand", ".draggable", "NSItemProvider", "ShareLink", "NSSharingService",
+    "writeObjects(", "setData(", ".rtf", ".html", "NSPasteboard.PasteboardType(",
+]
+
+func forbiddenPasteboardTokens(in text: String) -> [String] {
+    pasteboardTokens.filter { text.contains($0) }
+}
+
 final class SourceCheckTests: XCTestCase {
     private let widgetDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
@@ -36,18 +46,26 @@ final class SourceCheckTests: XCTestCase {
 
     func testOnlyThePlainTextWriterTouchesThePasteboard() throws {
         let writer = "PlainTextPasteboard.swift"
-        let files = swiftFiles(in: "App")
-        XCTAssertTrue(files.contains { $0.lastPathComponent == writer })
-        for file in files {
-            let text = try String(contentsOf: file, encoding: .utf8)
-            XCTAssertEqual(text.contains("NSPasteboard"), file.lastPathComponent == writer, file.lastPathComponent)
-            for forbidden in ["setData(", "writeObjects(", ".rtf", ".html", "NSPasteboard.PasteboardType("] {
-                XCTAssertFalse(text.contains(forbidden), "\(file.lastPathComponent): \(forbidden)")
-            }
+        let files = swiftFiles(in: "App") + swiftFiles(in: "Shared")
+        XCTAssertEqual(files.filter { $0.lastPathComponent == writer }.count, 1)
+        for file in files where file.lastPathComponent != writer {
+            XCTAssertEqual(forbiddenPasteboardTokens(in: try String(contentsOf: file, encoding: .utf8)), [], file.lastPathComponent)
         }
         let text = try String(contentsOf: try XCTUnwrap(files.first { $0.lastPathComponent == writer }), encoding: .utf8)
+        XCTAssertTrue(text.contains("NSPasteboard"))
         XCTAssertEqual(text.components(separatedBy: "setString(").count - 1, 1)
         XCTAssertTrue(text.contains("forType: .string"))
+        XCTAssertTrue(text.contains("private let pasteboard"), "the writer keeps its pasteboard private")
+        for forbidden in ["setData(", "writeObjects(", ".rtf", ".html", "NSPasteboard.PasteboardType("] {
+            XCTAssertFalse(text.contains(forbidden), forbidden)
+        }
+    }
+
+    func testThePasteboardMatcherCatchesEveryRoute() {
+        for token in pasteboardTokens {
+            XCTAssertTrue(forbiddenPasteboardTokens(in: "let x = y\(token) // z").contains(token), token)
+        }
+        XCTAssertEqual(forbiddenPasteboardTokens(in: "let plain = PlainTextPasteboard.general\nplain.write(text)"), [])
     }
 
     func testTheMatcherCatchesAPlantedImport() {
