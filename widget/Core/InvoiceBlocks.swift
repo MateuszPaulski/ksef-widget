@@ -71,12 +71,15 @@ public func paginate(heights: [Double], pageHeight: Double, headers: [Int: Close
 
 private let fileNameBytes = 200
 private let fileNameTrim = CharacterSet(charactersIn: ".- ")
+/// The limit `displayText` applies per Character; removing format scalars here puts runs that it capped separately on one letter.
+private let fileNameMarksPerLetter = 4
 
 /// Decides per scalar, never per Character: a Prepend letter such as U+0D4E joins the next scalar into one Character, so a
 /// Character-level test let "/" and ":" ride through behind it.
 private func fileNamePart(_ text: String) -> String {
     var part = String.UnicodeScalarView()
     var anchored = false
+    var marks = 0
     for scalar in displayText(text, limit: 60).unicodeScalars {
         let properties = scalar.properties
         var mapped: Unicode.Scalar
@@ -84,7 +87,7 @@ private func fileNamePart(_ text: String) -> String {
         case .format:
             continue
         case .nonspacingMark, .spacingMark, .enclosingMark:
-            if anchored { part.append(scalar) }
+            if anchored, marks < fileNameMarksPerLetter { part.append(scalar); marks += 1 }
             continue
         case .control, .lineSeparator, .paragraphSeparator:
             mapped = " "
@@ -95,6 +98,7 @@ private func fileNamePart(_ text: String) -> String {
         if mapped == "-" || mapped == " ", part.last == mapped { continue }
         part.append(mapped)
         anchored = properties.isAlphabetic || properties.numericType == .decimal
+        marks = 0
     }
     return String(part).trimmingCharacters(in: fileNameTrim)
 }

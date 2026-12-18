@@ -119,10 +119,22 @@ final class InvoiceBlocksTests: XCTestCase {
         XCTAssertEqual(name("a" + String(repeating: "\u{200D}", count: 300)), "Faktura 2026-12-10 a.pdf")
     }
 
+    func testPdfFileNameKeepsAtMostFourMarksPerLetterWhenFormatScalarsSplitTheRuns() {
+        let n = "1234567890-20261210-ABCDEF012345-01"
+        func name(_ number: String) -> String {
+            pdfFileName(issueDate: "2026-12-10", invoiceNumber: number, ksefNumber: n)
+        }
+        let marks = String(repeating: "\u{301}", count: 4)
+        let four = "Faktura 2026-12-10 a" + marks + ".pdf"
+        XCTAssertEqual(name("a" + String(repeating: "\u{200B}" + marks, count: 20)), four)
+        XCTAssertEqual(name("a" + String(repeating: "\u{0600}" + marks, count: 2)), four)
+        XCTAssertEqual(name("a\u{200B}\u{301}\u{301}\u{200D}\u{301}\u{301}\u{2060}\u{301}b" ), "Faktura 2026-12-10 a" + marks + "b.pdf")
+    }
+
     func testPdfFileNameOfPseudoRandomTextHasNoSeparatorControlOrBidiScalar() {
         let n = "1234567890-20261210-ABCDEF012345-01"
         let alphabet: [Unicode.Scalar] = Array("abcXYZ0123456789/\\:. ".unicodeScalars)
-            + [0x0D4E, 0x0600, 0x200D, 0x202E, 0x0301, 0x1100, 0x1F600, 0x2028, 0x0000].compactMap(Unicode.Scalar.init)
+            + [0x0D4E, 0x0600, 0x200B, 0x200D, 0x202E, 0x0301, 0x1100, 0x1F600, 0x2028, 0x0000].compactMap(Unicode.Scalar.init)
         var state: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next() -> Int {
             state &+= 0x9E37_79B9_7F4A_7C15
@@ -143,6 +155,14 @@ final class InvoiceBlocksTests: XCTestCase {
                 XCTAssertFalse([0x2028, 0x2029].contains(scalar.value) || bidi.contains(scalar.value), label)
             }
             XCTAssertLessThanOrEqual(name.utf8.count, 200, label)
+            var run = 0
+            for scalar in name.unicodeScalars {
+                switch scalar.properties.generalCategory {
+                case .nonspacingMark, .spacingMark, .enclosingMark: run += 1
+                default: run = 0
+                }
+                XCTAssertLessThanOrEqual(run, 4, label)
+            }
             XCTAssertTrue(
                 name.unicodeScalars.starts(with: prefix.unicodeScalars) && name.unicodeScalars.reversed().starts(with: ".pdf".unicodeScalars.reversed()),
                 label
