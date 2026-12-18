@@ -24,13 +24,15 @@ public enum InvoiceLabels {
     public static func vatColumns(plnVat: Bool) -> [String] { ["Stawka", "Netto", "VAT"] + (plnVat ? ["VAT w PLN"] : []) }
 }
 
-/// A value can never forge a cell, a row or a line: the only tabs and newlines in the text are the app's own.
+/// A value can never forge a cell, a row or a line: the only tabs and newlines in the text are the app's own. Invisible
+/// (default-ignorable) scalars are dropped so a pasted value cannot differ unseen from the shown one; the balanced isolates stay.
 private func flat(_ text: String) -> String {
     var result = String.UnicodeScalarView()
     for scalar in text.unicodeScalars {
         switch scalar.value {
         case 0x09, 0x0A, 0x0D, 0x2028, 0x2029: result.append(" ")
-        default: result.append(scalar)
+        case 0x2068, 0x2069: result.append(scalar)
+        default: if !scalar.properties.isDefaultIgnorableCodePoint { result.append(scalar) }
         }
     }
     return String(result)

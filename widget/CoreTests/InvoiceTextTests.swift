@@ -38,12 +38,12 @@ final class InvoiceTextTests: XCTestCase {
         )
     }
 
-    private func handBuilt() -> InvoiceDocument {
+    private func handBuilt(seller: String = "Acme\t\n\r\u{2028}Sp", issuerValue: String = "v2") -> InvoiceDocument {
         InvoiceDocument(
             title: "Faktura nr X", notices: [SummaryNotice(text: "Uwaga", tone: .warning)],
             head: [
                 InvoiceSection(title: "Dane z KSeF", fields: [field("Numer KSeF", number)], style: .ksef),
-                InvoiceSection(title: "Sprzedawca", fields: [field("Nazwa", "Acme\t\n\r\u{2028}Sp"), field("NIP", "1234567890")], style: .plain),
+                InvoiceSection(title: "Sprzedawca", fields: [field("Nazwa", seller), field("NIP", "1234567890")], style: .plain),
             ],
             grossBased: false,
             lines: [line(1, "Usługa\t\n\r\u{2028}x"), line(2, "Towar", details: "opis", beforeCorrection: true)],
@@ -57,7 +57,7 @@ final class InvoiceTextTests: XCTestCase {
             total: [field("Do zapłaty", "12,30 EUR"), field("Razem", "15,00 EUR")],
             tail: [
                 InvoiceSection(title: "Dodatkowe informacje", fields: [field("Uwagi", "Pilne")], style: .plain),
-                InvoiceSection(title: "Opis wystawcy", fields: [field("Klucz", "war\ntość"), field("K2", "v2")], style: .issuer),
+                InvoiceSection(title: "Opis wystawcy", fields: [field("Klucz", "war\ntość"), field("K2", issuerValue)], style: .issuer),
             ],
             viewUrl: nil, fileURL: URL(fileURLWithPath: "/tmp/x.xml"), ksefNumber: number, issueDate: "2026-12-10", invoiceNumber: "FV/1"
         )
@@ -80,6 +80,18 @@ final class InvoiceTextTests: XCTestCase {
         ].joined(separator: "\n") + "\n"
 
         XCTAssertEqual(invoicePlainText(handBuilt()), expected)
+    }
+
+    func testInvisibleDefaultIgnorableCharactersDoNotSurviveButTheIsolatesDo() {
+        let seller = "A\u{200B}c\u{200D}m\u{FEFF}e\u{E0041}\u{00AD}\u{FE0F}\u{2060}"
+        let issuer = "\u{2068}ab\u{200B}\u{2069}"
+        let text = invoicePlainText(handBuilt(seller: seller, issuerValue: issuer))
+
+        XCTAssertTrue(text.contains("Nazwa: Acme\n"), text)
+        XCTAssertTrue(text.contains("| K2: \u{2068}ab\u{2069}\n"), text)
+        for scalar in text.unicodeScalars where scalar.properties.isDefaultIgnorableCodePoint {
+            XCTAssertTrue(scalar.value == 0x2068 || scalar.value == 0x2069, String(scalar.value, radix: 16))
+        }
     }
 
     func testPlainTextFollowsTheScreenBlocks() throws {
