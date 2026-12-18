@@ -5,7 +5,7 @@ import SwiftUI
 import XCTest
 
 private let number = "1234567890-20261210-ABCDEF012345-01"
-private let a4 = CGSize(width: 595.28, height: 841.89)
+private let verificationUrl = URL(string: "https://qr-test.ksef.mf.gov.pl/invoice/1234567890/10-12-2026/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE")!
 
 // In memory only: no window, no panel, no file. The PDF is made with ImageRenderer into a Quartz context over a Data consumer.
 @MainActor
@@ -59,15 +59,22 @@ final class InvoicePDFTests: XCTestCase {
     }
 
     private func lines(_ count: Int) throws -> InvoiceDocument {
-        let text = try fixture("fa3-minimal")
-        let start = try XCTUnwrap(text.range(of: "<FaWiersz>"))
-        let end = try XCTUnwrap(text.range(of: "</FaWiersz>"))
-        let row = String(text[start.lowerBound..<end.upperBound])
-        let rows = (1...count).map { row.replacingOccurrences(of: "<NrWierszaFa>1</NrWierszaFa>", with: "<NrWierszaFa>\($0)</NrWierszaFa>") }
-        return try document(xml: text.replacingOccurrences(of: row, with: rows.joined()))
+        try repeating("fa3-minimal", tag: "FaWiersz", count: count) {
+            $0.replacingOccurrences(of: "<NrWierszaFa>1</NrWierszaFa>", with: "<NrWierszaFa>\($1)</NrWierszaFa>")
+        }
     }
 
-    private func fiveHundredLines() throws -> InvoiceDocument { try lines(500) }
+    private func thirtyCorrectedInvoices() throws -> InvoiceDocument {
+        try repeating("fa3-kor", tag: "DaneFaKorygowanej", count: 30) {
+            $0.replacingOccurrences(of: "FV/2026/12/0101", with: "FV/2026/12/\(1000 + $1)")
+        }
+    }
+
+    private func fiftyIssuerDescriptions() throws -> InvoiceDocument {
+        try repeating("fa3-full", tag: "DodatkowyOpis", count: 50) {
+            $0.replacingOccurrences(of: "Numer seryjny", with: "Opis numer \($1)")
+        }
+    }
 
     private func pdf(_ data: Data) throws -> PDFDocument { try XCTUnwrap(PDFDocument(data: data)) }
 
@@ -87,7 +94,7 @@ final class InvoicePDFTests: XCTestCase {
     }
 
     /// Repeats the first `<tag>…</tag>` element `count` times; `vary` makes each copy distinct.
-    private func repeating(_ name: String, tag: String, count: Int, vary: (String, Int) -> String = { text, _ in text }) throws -> InvoiceDocument {
+    private func repeating(_ name: String, tag: String, count: Int, vary: (String, Int) -> String) throws -> InvoiceDocument {
         let text = try fixture(name)
         let start = try XCTUnwrap(text.range(of: "<\(tag)>"))
         let end = try XCTUnwrap(text.range(of: "</\(tag)>"))
@@ -106,6 +113,29 @@ final class InvoicePDFTests: XCTestCase {
         for page in 0..<pages {
             let drawn = height(of: InvoicePDF.pageContent(layout, page: page)) * InvoicePDF.scale
             XCTAssertLessThanOrEqual(drawn, InvoicePDF.pageHeight + 0.5, "page \(page + 1)", file: file, line: line)
+        }
+    }
+
+    // A key Quartz adds on another macOS version fails this check; a key missing there does not.
+    private func assertNoInvoiceMetadata(_ document: PDFDocument, file: StaticString = #filePath, line: UInt = #line) {
+        let quartzKeys: Set<String> = ["Producer", "CreationDate", "ModDate"]
+        let keys = Set((document.documentAttributes ?? [:]).keys.compactMap { $0 as? String })
+        let forbidden: [PDFDocumentAttribute] = [.titleAttribute, .authorAttribute, .subjectAttribute, .keywordsAttribute, .creatorAttribute]
+        for key in forbidden { XCTAssertFalse(keys.contains(key.rawValue), key.rawValue, file: file, line: line) }
+        XCTAssertTrue(keys.isSubset(of: quartzKeys), "\(keys.subtracting(quartzKeys).sorted())", file: file, line: line)
+    }
+
+    private func renderDirectory() throws -> URL {
+        guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
+            throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PDFs")
+        }
+        return URL(fileURLWithPath: directory)
+    }
+
+    private func writePages(_ made: PDFDocument, _ indices: some Sequence<Int>, name: String, to directory: URL) throws {
+        for index in indices {
+            let png = try XCTUnwrap(bitmap(try XCTUnwrap(made.page(at: index)), scale: 2).representation(using: .png, properties: [:]))
+            try png.write(to: directory.appendingPathComponent("pdf-\(name)-page-\(index + 1).png"))
         }
     }
 
@@ -130,7 +160,7 @@ final class InvoicePDFTests: XCTestCase {
     }
 
     func testFiveHundredLinesPaginateWithRepeatedHeaders() throws {
-        let document = try fiveHundredLines()
+        let document = try lines(500)
         let breaks = try XCTUnwrap(InvoicePDF.pageBreaks(for: document))
         let made = try pdf(InvoicePDF.make(document))
         XCTAssertEqual(made.pageCount, breaks.pages.count)
@@ -148,9 +178,7 @@ final class InvoicePDFTests: XCTestCase {
     // MARK: sections break between rows
 
     func testThirtyCorrectedInvoicesBreakBetweenRowsAndRepeatTheCaption() throws {
-        let document = try repeating("fa3-kor", tag: "DaneFaKorygowanej", count: 30) {
-            $0.replacingOccurrences(of: "FV/2026/12/0101", with: "FV/2026/12/\(1000 + $1)")
-        }
+        let document = try thirtyCorrectedInvoices()
         let section = try XCTUnwrap((document.head + document.tail).max { $0.fields.count < $1.fields.count })
         XCTAssertGreaterThanOrEqual(section.fields.count, 60)
         let made = try pdf(InvoicePDF.make(document))
@@ -173,9 +201,7 @@ final class InvoicePDFTests: XCTestCase {
     }
 
     func testTheIssuerCaptionRepeatsOnEveryPageOfThatPart() throws {
-        let document = try repeating("fa3-full", tag: "DodatkowyOpis", count: 50) {
-            $0.replacingOccurrences(of: "Numer seryjny", with: "Opis numer \($1)")
-        }
+        let document = try fiftyIssuerDescriptions()
         let heading = "Informacje od wystawcy faktury"
         let caption = "Tekst wpisany przez wystawcę — aplikacja go nie sprawdza."
         let texts = strings(try pdf(InvoicePDF.make(document))).map(normalized)
@@ -205,17 +231,12 @@ final class InvoicePDFTests: XCTestCase {
     }
 
     func testPdfCarriesNoInvoiceMetadata() throws {
-        let attributes = try pdf(InvoicePDF.make(document("fa3-full"))).documentAttributes ?? [:]
-        let keys = Set(attributes.keys.compactMap { $0 as? String })
-        let forbidden: [PDFDocumentAttribute] = [.titleAttribute, .authorAttribute, .subjectAttribute, .keywordsAttribute, .creatorAttribute]
-        for key in forbidden { XCTAssertFalse(keys.contains(key.rawValue), key.rawValue) }
-        XCTAssertTrue(keys.isSubset(of: quartzKeys), "\(keys.subtracting(quartzKeys).sorted())")
+        assertNoInvoiceMetadata(try pdf(InvoicePDF.make(document("fa3-full"))))
     }
 
     // An explicit allow-list: a key that Quartz adds on another macOS version fails here, and the reviewer decides whether it is inert.
     func testTheRawPdfHasNoActiveContent() throws {
-        let url = try XCTUnwrap(URL(string: "https://qr-test.ksef.mf.gov.pl/invoice/1234567890/10-12-2026/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"))
-        let data = try InvoicePDF.make(hostile(viewUrl: url))
+        let data = try InvoicePDF.make(hostile(viewUrl: verificationUrl))
         XCTAssertTrue(strings(try pdf(data)).joined().contains("Link weryfikacyjny"))
 
         let raw = String(decoding: data, as: UTF8.self)
@@ -340,13 +361,8 @@ final class InvoicePDFTests: XCTestCase {
     }
 
     func testEveryPageFitsItsBudget() throws {
-        for document in [try document("fa3-full"), try fiveHundredLines()] {
-            let layout = try XCTUnwrap(InvoicePDF.layout(for: document))
-            let pages = try XCTUnwrap(layout.breaks).pages.count
-            for page in 0..<pages {
-                let drawn = height(of: InvoicePDF.pageContent(layout, page: page)) * InvoicePDF.scale
-                XCTAssertLessThanOrEqual(drawn, InvoicePDF.pageHeight + 0.5, "page \(page + 1)")
-            }
+        for document in [try document("fa3-full"), try lines(500)] {
+            try assertEveryPageFits(document)
         }
     }
 
@@ -368,43 +384,24 @@ final class InvoicePDFTests: XCTestCase {
     }
 
     func testRenderPdfPages() throws {
-        guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
-            throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PDFs")
-        }
-        for (name, document) in [("full", try document("fa3-full")), ("hostile", try hostile()), ("500-lines", try fiveHundredLines())] {
+        let directory = try renderDirectory()
+        for (name, document) in [("full", try document("fa3-full")), ("hostile", try hostile()), ("500-lines", try lines(500))] {
             let data = try InvoicePDF.make(document)
-            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("pdf-\(name).pdf"))
+            try data.write(to: directory.appendingPathComponent("pdf-\(name).pdf"))
             let made = try pdf(data)
-            for index in Set([0, made.pageCount - 1]) {
-                let png = try XCTUnwrap(bitmap(try XCTUnwrap(made.page(at: index)), scale: 2).representation(using: .png, properties: [:]))
-                try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("pdf-\(name)-page-\(index + 1).png"))
-            }
+            try writePages(made, Set([0, made.pageCount - 1]), name: name, to: directory)
         }
     }
 
     func testRenderSectionPdfPages() throws {
-        guard let directory = ProcessInfo.processInfo.environment["SETTINGS_RENDER_DIR"] else {
-            throw XCTSkip("set TEST_RUNNER_SETTINGS_RENDER_DIR to render PDFs")
-        }
-        func write(_ document: InvoiceDocument, _ name: String, pages wanted: (PDFDocument) -> [Int]) throws {
-            let made = try pdf(InvoicePDF.make(document))
-            for index in wanted(made) {
-                let png = try XCTUnwrap(bitmap(try XCTUnwrap(made.page(at: index)), scale: 2).representation(using: .png, properties: [:]))
-                try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("pdf-\(name)-page-\(index + 1).png"))
-            }
-        }
-        let kor = try repeating("fa3-kor", tag: "DaneFaKorygowanej", count: 30) {
-            $0.replacingOccurrences(of: "FV/2026/12/0101", with: "FV/2026/12/\(1000 + $1)")
-        }
-        try write(kor, "kor30") { [1, $0.pageCount - 1] }
-        let issuer = try repeating("fa3-full", tag: "DodatkowyOpis", count: 50) {
-            $0.replacingOccurrences(of: "Numer seryjny", with: "Opis numer \($1)")
-        }
-        try write(issuer, "issuer50") { Array(1..<$0.pageCount) }
-        let url = try XCTUnwrap(URL(string: "https://qr-test.ksef.mf.gov.pl/invoice/1234567890/10-12-2026/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"))
-        try write(document(xml: fixture("fa3-full"), viewUrl: url), "full-link") { made in
-            [(0..<made.pageCount).first { made.page(at: $0)?.string?.contains("Link weryfikacyjny") == true } ?? 0]
-        }
+        let directory = try renderDirectory()
+        let kor = try pdf(InvoicePDF.make(thirtyCorrectedInvoices()))
+        try writePages(kor, [1, kor.pageCount - 1], name: "kor30", to: directory)
+        let issuer = try pdf(InvoicePDF.make(fiftyIssuerDescriptions()))
+        try writePages(issuer, 1..<issuer.pageCount, name: "issuer50", to: directory)
+        let link = try pdf(InvoicePDF.make(document(xml: fixture("fa3-full"), viewUrl: verificationUrl)))
+        let linkPage = (0..<link.pageCount).first { link.page(at: $0)?.string?.contains("Link weryfikacyjny") == true } ?? 0
+        try writePages(link, [linkPage], name: "full-link", to: directory)
     }
 
     // MARK: save and print
@@ -421,10 +418,9 @@ final class InvoicePDFTests: XCTestCase {
 
     // The sample documents above have no view URL, so their pages show no verification row; with one, the row is plain text.
     func testTheVerificationLinkIsPlainTextInThePdf() throws {
-        let url = try XCTUnwrap(URL(string: "https://qr-test.ksef.mf.gov.pl/invoice/1234567890/10-12-2026/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"))
         let without = try pdf(InvoicePDF.make(document("fa3-full")))
         XCTAssertFalse(strings(without).joined().contains("Link weryfikacyjny"))
-        let made = try pdf(InvoicePDF.make(document(xml: fixture("fa3-full"), viewUrl: url)))
+        let made = try pdf(InvoicePDF.make(document(xml: fixture("fa3-full"), viewUrl: verificationUrl)))
         let text = strings(made).joined()
         XCTAssertTrue(text.contains("Link weryfikacyjny"), text)
         XCTAssertTrue(text.contains("qr-test.ksef.mf.gov.pl"), text)
@@ -452,15 +448,7 @@ final class InvoicePDFTests: XCTestCase {
         XCTAssertTrue(text.contains("460,15"), text)
     }
 
-    // A key Quartz adds on another macOS version fails this test; a key missing there does not.
-    private let quartzKeys: Set<String> = ["Producer", "CreationDate", "ModDate"]
-
     func testQuartzDocumentAttributes() throws {
-        let document = try XCTUnwrap(PDFDocument(data: quartzPdf("x")))
-        let attributes = document.documentAttributes ?? [:]
-        let keys = Set(attributes.keys.compactMap { $0 as? String })
-        let forbidden: [PDFDocumentAttribute] = [.titleAttribute, .authorAttribute, .subjectAttribute, .keywordsAttribute, .creatorAttribute]
-        for key in forbidden { XCTAssertFalse(keys.contains(key.rawValue), key.rawValue) }
-        XCTAssertTrue(keys.isSubset(of: quartzKeys), "\(keys.subtracting(quartzKeys).sorted())")
+        assertNoInvoiceMetadata(try XCTUnwrap(PDFDocument(data: quartzPdf("x"))))
     }
 }

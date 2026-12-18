@@ -1,16 +1,6 @@
 import KsefCore
 import SwiftUI
 
-private extension InvoiceBlock {
-    /// A caption or table header is repeated at the top of every page that continues the rows it heads.
-    func heads(_ row: InvoiceBlock) -> Bool {
-        switch (self, row) {
-        case (.linesHeader, .line), (.linesHeader, .orderLine), (.sectionCaption, .sectionField), (.issuerCaption, .issuerField): true
-        default: false
-        }
-    }
-}
-
 /// The invoice as an A4 PDF, drawn in memory from the viewer's block views. The views are laid out at the width a 9 pt body
 /// needs and scaled down by `scale`, so the screen's column widths work unchanged. No file is written and no `Link` is drawn.
 @MainActor
@@ -18,10 +8,10 @@ enum InvoicePDF {
     static let pageSize = CGSize(width: 595.28, height: 841.89)
     static let margin: CGFloat = 36
     static let footerHeight: CGFloat = 22
-    static let pageHeight: Double = 841.89 - 2 * 36 - 22
+    static let pageHeight = Double(pageSize.height - 2 * margin - footerHeight)
     /// The system body font is 13 pt.
     static let scale: CGFloat = 9.0 / 13.0
-    static let layoutWidth: CGFloat = (595.28 - 2 * 36) / scale
+    static let layoutWidth = (pageSize.width - 2 * margin) / scale
 
     enum Failure: Error, Equatable, LocalizedError {
         case doesNotFit
@@ -78,7 +68,7 @@ enum InvoicePDF {
             while last + 1 < blocks.count, block.heads(blocks[last + 1]) { last += 1 }
             if last > index { headers[index] = (index + 1)...last }
         }
-        let sizes = blocks.indices.map { measure(InvoiceBlockView(document: document, block: blocks[$0]).padding(.bottom, gaps[$0])) }
+        let sizes = blocks.indices.map { measure(paddedBlock(document, blocks[$0], gap: gaps[$0])) }
         let heights = sizes.map { Double($0.height) * Double(scale) }
         let widest = (sizes.map { Double($0.width) }.max() ?? 0) * Double(scale)
         let fitsWidth = widest <= Double(layoutWidth * scale) + 0.5
@@ -95,7 +85,9 @@ enum InvoicePDF {
             indices.insert(header, at: 0)
         }
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(indices, id: \.self) { blockView(layout.document, layout.blocks[$0], gap: layout.gaps[$0]) }
+            ForEach(indices, id: \.self) {
+                paddedBlock(layout.document, layout.blocks[$0], gap: layout.gaps[$0]).frame(width: layoutWidth, alignment: .topLeading)
+            }
         }
         .frame(width: layoutWidth, alignment: .topLeading)
     }
@@ -112,10 +104,9 @@ enum InvoicePDF {
         .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
     }
 
-    private static func blockView(_ document: InvoiceDocument, _ block: InvoiceBlock, gap: CGFloat) -> some View {
-        InvoiceBlockView(document: document, block: block)
-            .padding(.bottom, gap)
-            .frame(width: layoutWidth, alignment: .topLeading)
+    /// The view both measured and drawn; only the drawn one is framed to the layout width.
+    private static func paddedBlock(_ document: InvoiceDocument, _ block: InvoiceBlock, gap: CGFloat) -> some View {
+        InvoiceBlockView(document: document, block: block).padding(.bottom, gap)
     }
 
     /// The block's own size when it is offered the layout width: a block that cannot shrink to it reports more.

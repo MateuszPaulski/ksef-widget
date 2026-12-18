@@ -143,13 +143,13 @@ private func screenGroups(_ blocks: [InvoiceBlock]) -> [ScreenGroup] {
         switch block {
         case .linesHeader:
             var rows: [InvoiceBlock] = []
-            while index < blocks.count, blocks[index].isLine {
+            while index < blocks.count, block.heads(blocks[index]) {
                 rows.append(blocks[index])
                 index += 1
             }
             groups.append(.lines(header: block, rows: rows))
         case .issuerCaption:
-            while index < blocks.count, case .issuerField = blocks[index] { index += 1 }
+            while index < blocks.count, block.heads(blocks[index]) { index += 1 }
             groups.append(.issuer)
         default:
             groups.append(.block(block))
@@ -159,9 +159,10 @@ private func screenGroups(_ blocks: [InvoiceBlock]) -> [ScreenGroup] {
 }
 
 extension InvoiceBlock {
-    var isLine: Bool {
-        switch self {
-        case .line, .orderLine: true
+    /// A caption or table header heads these rows: the screen groups them, the PDF repeats it on every page they continue.
+    func heads(_ row: InvoiceBlock) -> Bool {
+        switch (self, row) {
+        case (.linesHeader, .line), (.linesHeader, .orderLine), (.sectionCaption, .sectionField), (.issuerCaption, .issuerField): true
         default: false
         }
     }
@@ -196,10 +197,8 @@ struct InvoiceBlockView: View {
             }
         case .title:
             Text(verbatim: document.title).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-        case .section(.head(let index)):
-            InvoiceSectionView(section: document.head[index])
-        case .section(.tail(let index)):
-            InvoiceSectionView(section: document.tail[index])
+        case .section(let part):
+            InvoiceSectionView(section: section(part))
         case .linesHeader(let orders):
             InvoiceLinesHeader(title: orders ? "Pozycje zamówienia" : "Pozycje", gross: !orders && document.grossBased)
         case .line(let index):

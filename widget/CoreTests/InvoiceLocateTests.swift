@@ -295,8 +295,7 @@ final class InvoiceLocateTests: XCTestCase {
 
     func testInvoiceRefsFromUserInfoKeepOnlyValidNumbers() {
         let n1 = "1234567890-20261210-ABCDEF012345-01", n2 = "1234567890-20261210-ABCDEF012345-02"
-        func ref(_ number: String) -> InvoiceRef { InvoiceRef(side: .purchase, ksefNumber: number, knownViewUrl: nil) }
-        XCTAssertEqual(invoiceRefs(fromUserInfo: ["ksefNumbers": [n1, "../x", 5, n2, n1 + "\n", " " + n2]]), [ref(n1), ref(n2)])
+        XCTAssertEqual(invoiceRefs(fromUserInfo: ["ksefNumbers": [n1, "../x", 5, n2, n1 + "\n", " " + n2]]), [purchaseRef(n1), purchaseRef(n2)])
         XCTAssertEqual(invoiceRefs(fromUserInfo: [:]), [])
         XCTAssertEqual(invoiceRefs(fromUserInfo: ["ksefNumbers": "N1"]), [])
         XCTAssertEqual(invoiceRefs(fromUserInfo: ["other": [n1]]), [])
