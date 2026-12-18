@@ -117,7 +117,7 @@ final class SettingsTests: XCTestCase {
     func testVisibleInvoicesIsClampedNeverRefused() throws {
         let file = try temporaryDirectory().appendingPathComponent("settings.json")
         let valid = #"{"nip":"5265877635","environment":"prod","startDate":"2026-02-01","dataDir":"/tmp/x","verified":true"#
-        for (value, count) in [(0, 1), (21, 20), (-5, 1), (12, 12)] {
+        for (value, count) in [(0, 1), (101, 100), (-5, 1), (12, 12), (99, 99), (100, 100)] {
             try (valid + #","visibleInvoices":\#(value)}"#).write(to: file, atomically: true, encoding: .utf8)
             XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, count, "\(value)")
         }
@@ -132,7 +132,7 @@ final class SettingsTests: XCTestCase {
             try (valid + #","visibleInvoices":\#(value)}"#).write(to: file, atomically: true, encoding: .utf8)
             XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, 8, value)
         }
-        for (value, count) in [("-1", 1), ("21", 20), ("9223372036854775807", 20), ("-9223372036854775808", 1)] {
+        for (value, count) in [("-1", 1), ("101", 100), ("9223372036854775807", 100), ("-9223372036854775808", 1)] {
             try (valid + #","visibleInvoices":\#(value)}"#).write(to: file, atomically: true, encoding: .utf8)
             XCTAssertEqual(try SettingsFile.load(file)?.visibleInvoiceCount, count, value)
         }
@@ -157,7 +157,7 @@ final class SettingsTests: XCTestCase {
 
     func testSavingWritesTheClampedCountNeverTheStoredValue() throws {
         let file = try temporaryDirectory().appendingPathComponent("settings.json")
-        for (stored, written) in [(Int.max, 20), (Int.min, 1), (0, 1), (21, 20), (5, 5)] {
+        for (stored, written) in [(Int.max, 100), (Int.min, 1), (0, 1), (101, 100), (21, 21), (5, 5)] {
             var counting = settings()
             counting.visibleInvoices = stored
             try SettingsFile.save(counting, to: file)

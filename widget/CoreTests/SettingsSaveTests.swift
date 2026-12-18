@@ -239,7 +239,8 @@ final class SettingsSaveTests: XCTestCase {
         let secrets = FakeSecretStore()
         let previous = try save(draft(), secrets: secrets)
 
-        XCTAssertEqual(try save(draft(withFiles: false, visibleInvoices: 99), previous: previous, secrets: secrets).visibleInvoices, 20)
+        XCTAssertEqual(try save(draft(withFiles: false, visibleInvoices: 101), previous: previous, secrets: secrets).visibleInvoices, 100)
+        XCTAssertEqual(try save(draft(withFiles: false, visibleInvoices: 99), previous: previous, secrets: secrets).visibleInvoices, 99)
         XCTAssertEqual(try save(draft(withFiles: false, visibleInvoices: 0), previous: previous, secrets: secrets).visibleInvoices, 1)
     }
 
@@ -251,11 +252,12 @@ final class SettingsSaveTests: XCTestCase {
         }
 
         XCTAssertTrue(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12)))
+        XCTAssertTrue(snapshotRowsNeedRewrite(previous: settings(20), saved: settings(100)))
         XCTAssertTrue(snapshotRowsNeedRewrite(previous: settings(nil), saved: settings(3)))
         XCTAssertTrue(snapshotRowsNeedRewrite(previous: settings(12), saved: settings(nil)))
         XCTAssertFalse(snapshotRowsNeedRewrite(previous: nil, saved: settings(12)))
         XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(nil), saved: settings(8)))
-        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(30), saved: settings(20)))
+        XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(200), saved: settings(100)))
         XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, nip: "1234563218")))
         XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, environment: .test)))
         XCTAssertFalse(snapshotRowsNeedRewrite(previous: settings(8), saved: settings(12, dataDir: "/tmp/b")))

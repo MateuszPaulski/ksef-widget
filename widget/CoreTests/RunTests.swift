@@ -1872,9 +1872,13 @@ final class RunTests: XCTestCase {
         )
     }
 
-    func testASetupFailureKeepsAllPreviousRows() async throws {
+    func testASetupFailureKeepsAllPreviousRows() async throws { try await assertASetupFailureKeeps(rows: 12) }
+
+    func testASetupFailureKeepsAHundredPreviousRows() async throws { try await assertASetupFailureKeeps(rows: 100) }
+
+    private func assertASetupFailureKeeps(rows: Int) async throws {
         let url = try temporaryDirectory().appendingPathComponent("widget.json")
-        let entries = (1...12).map { n in
+        let entries = (1...rows).map { n in
             IndexEntry(
                 ksefNumber: "K\(n)", invoiceNumber: "FV/\(n)", issueDate: "2026-11-20", sellerNip: "1111111111", sellerName: "Sprzedawca \(n)",
                 grossAmount: 1230, currency: "PLN", permanentStorageDate: "2026-11-20T09:00:00.1234567+00:00",
@@ -1884,12 +1888,12 @@ final class RunTests: XCTestCase {
         try writeSnapshot(
             buildSnapshot(
                 status: .complete, reason: nil, failureKey: nil, invoices: entries.map { widgetInvoice($0, .test) },
-                now: START.addingTimeInterval(-3600), limit: 12
+                now: START.addingTimeInterval(-3600), limit: rows
             ),
             to: url
         )
         let before = try XCTUnwrap(try jsonObject(url)["invoices"] as? [[String: Any]]).map { $0["ksefNumber"] as? String }
-        XCTAssertEqual(before.count, 12)
+        XCTAssertEqual(before.count, rows)
 
         await reportSetupFailure(setupMessage, snapshotURL: url, certificateURL: nil, now: START, notify: { _, _ in }, log: { _ in })
 

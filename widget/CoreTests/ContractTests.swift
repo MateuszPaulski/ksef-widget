@@ -56,18 +56,18 @@ final class ContractTests: XCTestCase {
         XCTAssertNil(try roundTrip(yearSummary: nil, credentialNotice: notice).1.credentialExpired)
     }
 
-    func testTheWidgetDecodesTwentyRows() throws {
+    func testTheWidgetDecodesAHundredRows() throws {
         let written = buildSnapshot(
-            status: .complete, reason: nil, failureKey: nil, invoices: (1...25).map { widgetInvoice(entry($0), .prod) }, now: now, limit: 20
+            status: .complete, reason: nil, failureKey: nil, invoices: (1...120).map { widgetInvoice(entry($0), .prod) }, now: now, limit: 100
         )
         let url = try temporaryDirectory().appendingPathComponent("widget.json")
         try writeSnapshot(written, to: url)
 
         let decoded = try SnapshotFile.decode(Data(contentsOf: url))
 
-        XCTAssertEqual(written.invoices.count, 20)
+        XCTAssertEqual(written.invoices.count, 100)
         XCTAssertEqual(decoded.invoices.map(\.ksefNumber), written.invoices.map(\.ksefNumber))
-        XCTAssertEqual(decoded.invoices.first?.ksefNumber, "K25")
+        XCTAssertEqual(decoded.invoices.first?.ksefNumber, "K120")
     }
 
     func testTheWidgetStillDecodesTheFrozenSnapshot() throws {

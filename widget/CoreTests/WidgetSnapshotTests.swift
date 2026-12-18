@@ -316,6 +316,18 @@ final class WidgetSnapshotTests: XCTestCase {
         for limit in [3, 20, 0, 99] { XCTAssertEqual(rows(limit).savedToday, 10, "\(limit)") }
     }
 
+    func testKeepsAtMostAHundredRows() {
+        let many = (1...120).map { widgetInvoice(entry($0, "2026-11-26T12:00:00.000Z"), .prod) }
+        func rows(_ limit: Int) -> [String] {
+            buildSnapshot(status: .complete, reason: nil, failureKey: nil, invoices: many, now: now, limit: limit).invoices.map(\.ksefNumber)
+        }
+
+        XCTAssertEqual(rows(100), (21...120).reversed().map { "K\($0)" })
+        XCTAssertEqual(rows(101), rows(100))
+        XCTAssertEqual(rows(Int.max).count, 100)
+        XCTAssertEqual(rows(50).first, "K120")
+    }
+
     private let rewriteSummary = YearSummaryLine(text: "2026 netto · wydatki 43,60 PLN · przychody 0,00 PLN", warning: true)
     private let rewriteNotice = "Certyfikat KSeF wygasł 26.12.2026 19:29 — wybierz nowy w Ustawieniach."
 
@@ -350,6 +362,18 @@ final class WidgetSnapshotTests: XCTestCase {
         try writeSnapshot(rewriteSnapshot(limit: 3), to: expected)
         XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: expected))
         XCTAssertEqual(try jsonObject(url)["credentialExpired"] as? Bool, true)
+    }
+
+    func testRewritingCanFillAHundredRowsFromALongIndex() throws {
+        let dataDir = try temporaryDirectory().appendingPathComponent("data")
+        try writeIndex(dataDir, (1...120).map { entry($0, "2026-11-26T12:00:00.000Z").jsonLine }.joined())
+        let url = try snapshotFile()
+        try writeSnapshot(rewriteSnapshot(limit: 8), to: url)
+
+        XCTAssertTrue(rewriteSnapshotRows(at: url, settings: settings(in: dataDir, count: 100), log: { _ in }))
+
+        let invoices = try XCTUnwrap(try jsonObject(url)["invoices"] as? [[String: Any]])
+        XCTAssertEqual(invoices.map { $0["ksefNumber"] as? String }, (21...120).reversed().map { "K\($0)" })
     }
 
     func testRewritingCanGrowTheRowsFromTheIndex() throws {

@@ -166,7 +166,7 @@ struct SettingsView: View {
                         Text(verbatim: "\(form.visibleInvoices)").monospacedDigit()
                     }
                     .fixedSize()
-                    Text("Ile najnowszych faktur pokazują menu i widżet (od 1 do 20). Widżet pokazuje najwyżej tyle, ile się zmieści: średni do 3, duży do 8.")
+                    Text("Ile najnowszych faktur pokazują menu i widżet (od 1 do 100). Widżet pokazuje najwyżej tyle, ile się zmieści: średni do 3, duży do 8.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

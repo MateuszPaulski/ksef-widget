@@ -124,8 +124,8 @@ final class WidgetModelTests: XCTestCase {
     }
 
     func testALongerSnapshotStillShowsWhatFits() {
-        let model = make(Fixtures.snapshot(invoiceCount: 20))
-        XCTAssertEqual(model.rows.count, 20)
+        let model = make(Fixtures.snapshot(invoiceCount: 100))
+        XCTAssertEqual(model.rows.count, 100)
         XCTAssertEqual(model.rowLimit(isLarge: true), 8)
         XCTAssertEqual(model.rowLimit(isLarge: false), 3)
     }

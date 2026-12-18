@@ -5,7 +5,7 @@ public enum VatPeriod: String, Codable, Sendable {
 }
 
 public let defaultVisibleInvoices = 8
-public let visibleInvoicesRange = 1...20
+public let visibleInvoicesRange = 1...100
 
 func clampedVisibleInvoices(_ value: Int?) -> Int {
     min(max(value ?? defaultVisibleInvoices, visibleInvoicesRange.lowerBound), visibleInvoicesRange.upperBound)
