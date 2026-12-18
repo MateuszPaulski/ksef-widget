@@ -47,6 +47,15 @@ final class InvoiceBlocksTests: XCTestCase {
         XCTAssertEqual(invoiceBlocks(full), invoiceBlocks(full, splitSections: false))
     }
 
+    func testHeads() {
+        XCTAssertTrue(InvoiceBlock.linesHeader(orders: false).heads(.line(0)))
+        XCTAssertTrue(InvoiceBlock.linesHeader(orders: true).heads(.orderLine(0)))
+        XCTAssertTrue(InvoiceBlock.sectionCaption(.head(0)).heads(.sectionField(.head(0), 1)))
+        XCTAssertTrue(InvoiceBlock.issuerCaption.heads(.issuerField(0)))
+        XCTAssertFalse(InvoiceBlock.linesHeader(orders: false).heads(.issuerField(0)))
+        XCTAssertFalse(InvoiceBlock.title.heads(.line(0)))
+    }
+
     func testPaginate() {
         func pages(_ heights: [Double], _ headers: [Int: ClosedRange<Int>] = [:]) -> PageBreaks? {
             paginate(heights: heights, pageHeight: 700, headers: headers)

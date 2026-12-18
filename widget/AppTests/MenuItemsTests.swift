@@ -9,9 +9,11 @@ final class MenuItemsTests: XCTestCase {
     private let numberB = "1234567890-20261210-ABCDEF012345-02"
     private var opened: [InvoiceRef] = []
     private var links: [URL] = []
+    private var copied: [String] = []
     private lazy var builder = MenuItemBuilder(
         fetchNow: {}, openSummary: {}, openSettings: {}, openInvoiceFolder: {},
-        openLink: { [unowned self] in links.append($0) }, openInvoice: { [unowned self] in opened.append($0) }
+        openLink: { [unowned self] in links.append($0) }, openInvoice: { [unowned self] in opened.append($0) },
+        copyKsefNumber: { [unowned self] in copied.append($0) }
     )
 
     private func settings(verified: Bool = true) -> Settings {
@@ -60,7 +62,8 @@ final class MenuItemsTests: XCTestCase {
         XCTAssertEqual(labels(items), [
             "Jeszcze nie pobierano", "Certyfikat wygasa za 12 dni", "Pobrano częściowo", "2026 netto · wydatki 1,00 PLN", "-",
             "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12", "\u{2068}Dostawca Alfa\u{2069} — 1,00 PLN — 15.12 — w KSeF",
-            "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", "-",
+            "Kopiuj numer KSeF 1234567890-20261210-ABCDEF012345-01",
+            "\u{2068}Brak odnośnika\u{2069} — 2,00 PLN — 14.12", "Kopiuj numer KSeF 1234567890-20261210-ABCDEF012345-02", "-",
             "Pobierz teraz", "Podsumowanie…", "Ustawienia…", "Otwórz folder faktur", "-", "Wersja 1.0 (abc)", "Zakończ",
         ])
     }
@@ -139,18 +142,61 @@ final class MenuItemsTests: XCTestCase {
             MenuModel.Row(title: "Bez odnośnika", url: nil, ksefNumber: numberB),
         ]))
 
-        XCTAssertEqual(items.filter(\.isAlternate).count, 1, "only a row with a link has an alternate")
+        let browserAlternates = items.filter { $0.isAlternate && $0.keyEquivalentModifierMask == [.option] }
+        XCTAssertEqual(browserAlternates.count, 1, "only a row with a link has the option alternate")
         let primary = try XCTUnwrap(items.firstIndex { $0.title == "Z odnośnikiem" })
         XCTAssertFalse(items[primary].isAlternate)
         let alternate = items[primary + 1]
         XCTAssertEqual(alternate.title, "Z odnośnikiem — w KSeF")
+        XCTAssertEqual(items[primary + 2].title, "Kopiuj numer KSeF \(numberA)")
+        XCTAssertEqual(items[primary + 2].keyEquivalentModifierMask, [.control])
         XCTAssertTrue(alternate.isAlternate)
         XCTAssertEqual(alternate.keyEquivalentModifierMask, [.option])
         XCTAssertEqual(alternate.keyEquivalent, items[primary].keyEquivalent)
         XCTAssertEqual(alternate.keyEquivalent, "")
         let bare = try XCTUnwrap(items.firstIndex { $0.title == "Bez odnośnika" })
         XCTAssertFalse(items[bare].isAlternate)
-        XCTAssertFalse(items[bare + 1].isAlternate)
+        XCTAssertEqual(items[bare + 1].title, "Kopiuj numer KSeF \(numberB)", "the ⌃ alternate, not an option one")
+        XCTAssertEqual(items[bare + 1].keyEquivalentModifierMask, [.control])
+    }
+
+    func testCopyAlternatesNeedControlAndAValidNumber() throws {
+        let url = URL(string: "https://qr.ksef.mf.gov.pl/invoice/1")!
+        let items = build(content(rows: [
+            MenuModel.Row(title: "Z odnośnikiem", url: url, ksefNumber: numberA),
+            MenuModel.Row(title: "Bez odnośnika", url: nil, ksefNumber: numberB),
+            MenuModel.Row(title: "Zły numer", url: nil, ksefNumber: "K1"),
+        ]))
+
+        let copies = items.filter { $0.title.hasPrefix("Kopiuj numer KSeF ") }
+        XCTAssertEqual(copies.map(\.title), ["Kopiuj numer KSeF \(numberA)", "Kopiuj numer KSeF \(numberB)"])
+        for copy in copies {
+            XCTAssertTrue(copy.isAlternate)
+            XCTAssertEqual(copy.keyEquivalentModifierMask, [.control])
+            XCTAssertEqual(copy.keyEquivalent, "")
+        }
+        XCTAssertEqual(copies.map { $0.representedObject as? String }, [numberA, numberB])
+        let withLink = try XCTUnwrap(items.firstIndex { $0.title == "Z odnośnikiem" })
+        XCTAssertEqual(items[withLink + 2], copies[0], "it follows the option alternate")
+        let withoutLink = try XCTUnwrap(items.firstIndex { $0.title == "Bez odnośnika" })
+        XCTAssertEqual(items[withoutLink + 1], copies[1], "it follows its row when there is no option alternate")
+        let bad = try XCTUnwrap(items.firstIndex { $0.title == "Zły numer" })
+        XCTAssertFalse(items[bad + 1].isAlternate, "no copy item for an invalid number")
+    }
+
+    func testTheCopyAlternateCopiesOnlyTheNumber() throws {
+        let url = URL(string: "https://qr.ksef.mf.gov.pl/invoice/1")!
+        let items = build(content(rows: [MenuModel.Row(title: "Z odnośnikiem", url: url, ksefNumber: numberA)]))
+
+        let copy = try item("Kopiuj numer KSeF \(numberA)", in: items)
+        _ = (try XCTUnwrap(copy.target as? NSObject)).perform(try XCTUnwrap(copy.action), with: copy)
+        XCTAssertEqual(copied, [numberA])
+        XCTAssertEqual(opened, [])
+        XCTAssertEqual(links, [])
+
+        copy.representedObject = "../x" as NSString
+        _ = (try XCTUnwrap(copy.target as? NSObject)).perform(try XCTUnwrap(copy.action), with: copy)
+        XCTAssertEqual(copied, [numberA])
     }
 
     func testARowClickOpensTheViewerWithTheRef() throws {
@@ -190,7 +236,8 @@ final class MenuItemsTests: XCTestCase {
         XCTAssertEqual(
             enabled.map(\.title),
             [
-                "Certyfikat", "Z odnośnikiem", "Z odnośnikiem — w KSeF", "Bez odnośnika", "Pobierz teraz", "Podsumowanie…", "Ustawienia…",
+                "Certyfikat", "Z odnośnikiem", "Z odnośnikiem — w KSeF", "Kopiuj numer KSeF \(numberA)", "Bez odnośnika",
+                "Kopiuj numer KSeF \(numberB)", "Pobierz teraz", "Podsumowanie…", "Ustawienia…",
                 "Otwórz folder faktur", "Zakończ",
             ]
         )

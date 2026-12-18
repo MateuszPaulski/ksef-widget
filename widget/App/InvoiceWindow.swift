@@ -5,6 +5,9 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Which copy button just worked: it reads `Skopiowano` for a moment.
+enum InvoiceCopy: Equatable { case ksefNumber, invoice }
+
 @MainActor @Observable
 final class InvoiceViewState {
     enum Phase: Equatable {
@@ -16,17 +19,23 @@ final class InvoiceViewState {
     private(set) var phase: Phase
     var preparingPdf: Bool
     var stepper: InvoiceStepper
+    var copied: InvoiceCopy?
     @ObservationIgnored private var request = 0
 
-    init(phase: Phase = .loading, preparingPdf: Bool = false, stepper: InvoiceStepper = InvoiceStepper(count: 1, index: 0)) {
+    init(
+        phase: Phase = .loading, preparingPdf: Bool = false, stepper: InvoiceStepper = InvoiceStepper(count: 1, index: 0),
+        copied: InvoiceCopy? = nil
+    ) {
         self.phase = phase
         self.preparingPdf = preparingPdf
         self.stepper = stepper
+        self.copied = copied
     }
 
     func load(_ ref: InvoiceRef, settings: KsefCore.Settings) {
         request += 1
         let current = request
+        copied = nil
         phase = .loading
         Task { [weak self] in
             let result = await Task.detached { openInvoice(ref, settings: settings) }.value
@@ -35,6 +44,7 @@ final class InvoiceViewState {
     }
 
     func fail(_ failure: InvoiceFailure) {
+        copied = nil
         request += 1
         finish(.failure(failure), request: request)
     }
@@ -59,18 +69,25 @@ final class InvoiceWindowController {
     private let openLink: (URL) -> Void
     private let openFolder: (URL) -> Void
     private let settings: () -> KsefCore.Settings?
+    private let pasteboard: PlainTextPasteboard
+    private var resetCopied: Task<Void, Never>?
     private var window: NSWindow?
     private var refs: [InvoiceRef] = []
     private lazy var actions = InvoiceActions(
         openLink: openLink, showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0]) }, openFolder: openFolder,
         savePdf: { [weak self] in self?.savePdf($0) }, printPdf: { [weak self] in self?.printPdf($0) },
-        step: { [weak self] in self?.step($0) }
+        step: { [weak self] in self?.step($0) },
+        copyKsefNumber: { [weak self] in self?.copyKsefNumber($0) }, copyInvoice: { [weak self] in self?.copyInvoice($0) }
     )
 
-    init(openLink: @escaping (URL) -> Void, openFolder: @escaping (URL) -> Void, settings: @escaping () -> KsefCore.Settings?) {
+    init(
+        openLink: @escaping (URL) -> Void, openFolder: @escaping (URL) -> Void, settings: @escaping () -> KsefCore.Settings?,
+        pasteboard: PlainTextPasteboard = .general
+    ) {
         self.openLink = openLink
         self.openFolder = openFolder
         self.settings = settings
+        self.pasteboard = pasteboard
     }
 
     /// A new request replaces the refs the window holds.
@@ -110,6 +127,27 @@ final class InvoiceWindowController {
         window.setContentSize(NSSize(width: 820, height: 700))
         window.center()
         self.window = window
+    }
+
+    // MARK: copy
+
+    private func copyKsefNumber(_ document: InvoiceDocument) {
+        if pasteboard.writeKsefNumber(document.ksefNumber) { flash(.ksefNumber) }
+    }
+
+    private func copyInvoice(_ document: InvoiceDocument) {
+        pasteboard.write(invoicePlainText(document))
+        flash(.invoice)
+    }
+
+    private func flash(_ copy: InvoiceCopy) {
+        state.copied = copy
+        resetCopied?.cancel()
+        resetCopied = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let self, state.copied == copy else { return }
+            state.copied = nil
+        }
     }
 
     // MARK: PDF

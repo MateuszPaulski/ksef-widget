@@ -23,10 +23,12 @@ final class MenuItemBuilder: NSObject {
     private let openInvoiceFolder: () -> Void
     private let openLink: (URL) -> Void
     private let openInvoice: (InvoiceRef) -> Void
+    private let copyKsefNumber: (String) -> Void
 
     init(
         fetchNow: @escaping () -> Void, openSummary: @escaping () -> Void, openSettings: @escaping () -> Void,
-        openInvoiceFolder: @escaping () -> Void, openLink: @escaping (URL) -> Void, openInvoice: @escaping (InvoiceRef) -> Void
+        openInvoiceFolder: @escaping () -> Void, openLink: @escaping (URL) -> Void, openInvoice: @escaping (InvoiceRef) -> Void,
+        copyKsefNumber: @escaping (String) -> Void
     ) {
         self.fetchNow = fetchNow
         self.openSummary = openSummary
@@ -34,6 +36,7 @@ final class MenuItemBuilder: NSObject {
         self.openInvoiceFolder = openInvoiceFolder
         self.openLink = openLink
         self.openInvoice = openInvoice
+        self.copyKsefNumber = copyKsefNumber
     }
 
     func items(for content: MenuContent) -> [NSMenuItem] {
@@ -62,6 +65,13 @@ final class MenuItemBuilder: NSObject {
                     browser.isAlternate = true
                     browser.keyEquivalentModifierMask = [.option]
                     items.append(browser)
+                }
+                if let number = copyableKsefNumber(row.ksefNumber) {
+                    let copy = item("Kopiuj numer KSeF \(number)", #selector(copyKsefNumberClicked(_:)))
+                    copy.representedObject = number as NSString
+                    copy.isAlternate = true
+                    copy.keyEquivalentModifierMask = [.control]
+                    items.append(copy)
                 }
             }
             if let emptyText = content.menu.emptyText { items.append(disabled(emptyText)) }
@@ -106,6 +116,12 @@ final class MenuItemBuilder: NSObject {
     @objc private func openInvoiceClicked(_ sender: NSMenuItem) {
         guard let number = sender.representedObject as? String else { return }
         openInvoice(InvoiceRef(side: .purchase, ksefNumber: number, knownViewUrl: (sender as? RowItem)?.knownViewUrl))
+    }
+
+    /// The snapshot is writable by any process of the same user: the number is checked again here.
+    @objc private func copyKsefNumberClicked(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let number = copyableKsefNumber(raw) else { return }
+        copyKsefNumber(number)
     }
 
     @objc private func openRowClicked(_ sender: NSMenuItem) {

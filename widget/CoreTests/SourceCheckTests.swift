@@ -34,6 +34,22 @@ final class SourceCheckTests: XCTestCase {
         }
     }
 
+    func testOnlyThePlainTextWriterTouchesThePasteboard() throws {
+        let writer = "PlainTextPasteboard.swift"
+        let files = swiftFiles(in: "App")
+        XCTAssertTrue(files.contains { $0.lastPathComponent == writer })
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertEqual(text.contains("NSPasteboard"), file.lastPathComponent == writer, file.lastPathComponent)
+            for forbidden in ["setData(", "writeObjects(", ".rtf", ".html", "NSPasteboard.PasteboardType("] {
+                XCTAssertFalse(text.contains(forbidden), "\(file.lastPathComponent): \(forbidden)")
+            }
+        }
+        let text = try String(contentsOf: try XCTUnwrap(files.first { $0.lastPathComponent == writer }), encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "setString(").count - 1, 1)
+        XCTAssertTrue(text.contains("forType: .string"))
+    }
+
     func testTheMatcherCatchesAPlantedImport() {
         XCTAssertEqual(forbiddenSourceLines(in: "import WebKit\nlet x = 1"), ["import WebKit"])
         XCTAssertEqual(forbiddenSourceLines(in: "let markdown = 1"), [])

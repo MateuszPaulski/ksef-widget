@@ -6,9 +6,8 @@ import SwiftUI
 
 private let labelWidth: CGFloat = 160
 
-private let invoiceNote =
-    "Podgląd pliku XML faktury z KSeF przygotowany przez aplikację — to nie jest oficjalna wizualizacja KSeF. Fakturą jest plik XML zapisany w KSeF."
-private let issuerCaption = "Tekst wpisany przez wystawcę — aplikacja go nie sprawdza."
+private let invoiceNote = InvoiceLabels.note
+private let issuerCaption = InvoiceLabels.issuerCaption
 
 struct InvoiceActions {
     let openLink: (URL) -> Void
@@ -17,6 +16,15 @@ struct InvoiceActions {
     var savePdf: (InvoiceDocument) -> Void = { _ in }
     var printPdf: (InvoiceDocument) -> Void = { _ in }
     var step: (Int) -> Void = { _ in }
+    var copyKsefNumber: (InvoiceDocument) -> Void = { _ in }
+    var copyInvoice: (InvoiceDocument) -> Void = { _ in }
+}
+
+/// What the `Numer KSeF` row needs for its button. Only the screen builds it: the PDF never gets one.
+struct InvoiceKsefCopy {
+    let number: String
+    let copied: Bool
+    let action: () -> Void
 }
 
 private func actionButton(_ title: String, _ action: @escaping () -> Void) -> some View {
@@ -40,12 +48,18 @@ struct InvoiceView: View {
             case .document(let document):
                 toolbar(document)
                 Divider()
-                ScrollView { InvoiceBody(document: document).textSelection(.enabled) }
+                ScrollView { InvoiceBody(document: document, ksefCopy: ksefCopy(document)).textSelection(.enabled) }
             case .failure(let failure):
                 ScrollView { InvoiceFailureView(failure: failure, actions: actions) }
             }
         }
         .frame(minWidth: 640, minHeight: 480, alignment: .topLeading)
+    }
+
+    private func ksefCopy(_ document: InvoiceDocument) -> InvoiceKsefCopy? {
+        copyableKsefNumber(document.ksefNumber).map { number in
+            InvoiceKsefCopy(number: number, copied: state.copied == .ksefNumber) { actions.copyKsefNumber(document) }
+        }
     }
 
     private func stepper(_ stepper: InvoiceStepper) -> some View {
@@ -67,6 +81,9 @@ struct InvoiceView: View {
                     actionButton("Pokaż w Finderze") { actions.showInFinder(document.fileURL) }
                     actionButton("Zapisz PDF…") { actions.savePdf(document) }.keyboardShortcut("s")
                     actionButton("Drukuj…") { actions.printPdf(document) }.keyboardShortcut("p")
+                    actionButton(state.copied == .invoice ? "Skopiowano" : "Kopiuj całą fakturę") { actions.copyInvoice(document) }
+                        .keyboardShortcut("c", modifiers: [.command, .shift])
+                        .help(Text(verbatim: "Kopiuj treść faktury jako zwykły tekst (⇧⌘C)"))
                 }
                 .disabled(state.preparingPdf)
                 if state.preparingPdf { Text(verbatim: "Przygotowywanie PDF…").foregroundStyle(.secondary) }
@@ -104,13 +121,14 @@ struct InvoiceFailureView: View {
 /// The document part of the window. Only the line rows are lazy, so a very long invoice lays out what scrolls into view.
 struct InvoiceBody: View {
     let document: InvoiceDocument
+    var ksefCopy: InvoiceKsefCopy?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(screenGroups(invoiceBlocks(document)), id: \.self) { group in
                 switch group {
                 case .block(let block):
-                    InvoiceBlockView(document: document, block: block)
+                    InvoiceBlockView(document: document, block: block, ksefCopy: ksefCopy)
                 case .lines(let header, let rows):
                     VStack(alignment: .leading, spacing: 6) {
                         InvoiceBlockView(document: document, block: header)
@@ -119,7 +137,7 @@ struct InvoiceBody: View {
                         }
                     }
                 case .issuer:
-                    if let section = document.tail.first(where: { $0.style == .issuer }) { InvoiceSectionView(section: section) }
+                    if let section = document.tail.first(where: { $0.style == .issuer }) { InvoiceSectionView(section: section, ksefCopy: nil) }
                 }
             }
         }
@@ -159,16 +177,6 @@ private func screenGroups(_ blocks: [InvoiceBlock]) -> [ScreenGroup] {
     return groups
 }
 
-extension InvoiceBlock {
-    /// A caption or table header heads these rows: the screen groups them, the PDF repeats it on every page they continue.
-    func heads(_ row: InvoiceBlock) -> Bool {
-        switch (self, row) {
-        case (.linesHeader, .line), (.linesHeader, .orderLine), (.sectionCaption, .sectionField), (.issuerCaption, .issuerField): true
-        default: false
-        }
-    }
-}
-
 /// Pinned text, 7 pt: every PDF page says that it is not the official visualisation.
 struct InvoicePdfFooter: View {
     let ksefNumber: String
@@ -187,6 +195,7 @@ struct InvoicePdfFooter: View {
 struct InvoiceBlockView: View {
     let document: InvoiceDocument
     let block: InvoiceBlock
+    var ksefCopy: InvoiceKsefCopy?
 
     var body: some View {
         switch block {
@@ -199,9 +208,9 @@ struct InvoiceBlockView: View {
         case .title:
             Text(verbatim: document.title).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
         case .section(let part):
-            InvoiceSectionView(section: section(part))
+            InvoiceSectionView(section: section(part), ksefCopy: ksefCopy)
         case .linesHeader(let orders):
-            InvoiceLinesHeader(title: orders ? "Pozycje zamówienia" : "Pozycje", gross: !orders && document.grossBased)
+            InvoiceLinesHeader(title: InvoiceLabels.linesTitle(orders: orders), gross: !orders && document.grossBased)
         case .line(let index):
             InvoiceLineRow(line: document.lines[index])
         case .orderLine(let index):
@@ -259,6 +268,7 @@ private struct VerticalRule: Shape {
 private struct InvoiceFieldRows: View {
     let fields: [InvoiceField]
     var boldLabels = false
+    var ksefCopy: InvoiceKsefCopy?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -269,10 +279,21 @@ private struct InvoiceFieldRows: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: labelWidth, alignment: .leading)
-                    Text(verbatim: field.value)
+                    let value = Text(verbatim: field.value)
                         .font(field.monospaced ? .body.monospaced() : .body)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let ksefCopy, field.value == ksefCopy.number {
+                        HStack(spacing: 8) {
+                            value
+                            Button { ksefCopy.action() } label: { Text(verbatim: ksefCopy.copied ? "Skopiowano" : "Kopiuj") }
+                                .controlSize(.small)
+                                .help(Text(verbatim: "Kopiuj numer KSeF do schowka"))
+                                .textSelection(.disabled)
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        value.frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
         }
@@ -281,13 +302,14 @@ private struct InvoiceFieldRows: View {
 
 private struct InvoiceSectionView: View {
     let section: InvoiceSection
+    let ksefCopy: InvoiceKsefCopy?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: section.title).font(.headline)
             switch section.style {
             case .plain: InvoiceFieldRows(fields: section.fields)
-            case .ksef: InvoiceFieldRows(fields: section.fields, boldLabels: true)
+            case .ksef: InvoiceFieldRows(fields: section.fields, boldLabels: true, ksefCopy: ksefCopy)
             case .issuer: IssuerBox(fields: section.fields)
             }
         }
@@ -325,10 +347,8 @@ private struct InvoiceLinesHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: title).font(.headline)
-            lineCells(
-                "Lp.", "Nazwa", "Ilość", "J.m.", gross ? "Cena jedn. brutto" : "Cena jedn. netto", "Rabat", "Stawka",
-                gross ? "Wartość brutto" : "Wartość netto", header: true
-            )
+            let columns = InvoiceLabels.lineColumns(gross: gross)
+            lineCells(columns[0], columns[1], columns[2], columns[3], columns[4], columns[5], columns[6], columns[7], header: true)
             Divider()
         }
     }
@@ -354,7 +374,7 @@ private func lineCells(
         VStack(alignment: .leading, spacing: 2) {
             lineCell(name, alignment: .leading, header: header)
             if line?.beforeCorrection == true {
-                Text(verbatim: "przed korektą").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                Text(verbatim: InvoiceLabels.beforeCorrection).font(.caption.weight(.semibold)).foregroundStyle(.orange)
             }
             if let details = line?.details {
                 Text(verbatim: details).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -386,10 +406,11 @@ private struct InvoiceVatTable: View {
             Text(verbatim: document.vatTitle).font(.headline)
             Grid(alignment: .topTrailing, horizontalSpacing: 28, verticalSpacing: 4) {
                 GridRow {
-                    header("Stawka").gridColumnAlignment(.leading)
-                    header("Netto")
-                    header("VAT")
-                    if document.showsPlnVat { header("VAT w PLN") }
+                    let columns = InvoiceLabels.vatColumns(plnVat: document.showsPlnVat)
+                    header(columns[0]).gridColumnAlignment(.leading)
+                    header(columns[1])
+                    header(columns[2])
+                    if document.showsPlnVat { header(columns[3]) }
                 }
                 Divider()
                 ForEach(Array(document.vatRows.enumerated()), id: \.offset) { _, row in
